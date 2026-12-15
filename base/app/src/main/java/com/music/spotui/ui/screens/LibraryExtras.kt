@@ -7,7 +7,7 @@ import com.music.spotui.ui.theme.AppMuted
 
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Home
-import androidx.compose.material.icons.outlined.DriveFileMove
+import androidx.compose.material.icons.automirrored.outlined.DriveFileMove
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.RemoveCircleOutline
 import android.widget.Toast
@@ -470,6 +470,7 @@ fun LocalPlaylistScreen(navController: NavController, id: String) {
     val playlist = LocalPlaylists.playlists[id]
     var menu by remember { mutableStateOf(false) }
     var renaming by remember { mutableStateOf(false) }
+    var moving by remember { mutableStateOf(false) }
     if (playlist == null) {
         LaunchedEffect(Unit) { navController.navigateUp() }
         return
@@ -477,6 +478,9 @@ fun LocalPlaylistScreen(navController: NavController, id: String) {
     if (menu) com.music.spotui.ui.components.LookSheet(onDismissRequest = { menu = false }, containerColor = SheetColor) {
         Column(Modifier.navigationBarsPadding().padding(bottom = 12.dp)) {
             SheetRow(Icons.Outlined.Edit, stringResource(R.string.local_rename)) { menu = false; renaming = true }
+            if (LocalPlaylists.folders.isNotEmpty() || playlist.folderId != null) {
+                SheetRow(Icons.AutoMirrored.Outlined.DriveFileMove, stringResource(R.string.library_move_to_folder)) { menu = false; moving = true }
+            }
             SheetRow(Icons.Outlined.Delete, stringResource(R.string.local_delete_playlist)) {
                 menu = false
                 navController.navigateUp()
@@ -486,6 +490,7 @@ fun LocalPlaylistScreen(navController: NavController, id: String) {
     }
     if (renaming) NameDialog(stringResource(R.string.local_rename), playlist.name, stringResource(R.string.local_rename),
         onDismiss = { renaming = false }) { renaming = false; LocalPlaylists.rename(id, it) }
+    if (moving) MoveLocalPlaylistSheet(playlist = playlist, onDismiss = { moving = false })
     Column(Modifier.fillMaxSize().background(com.music.spotui.ui.theme.PageFill)) {
         PageHeader(playlist.name, stringResource(R.string.local_playlist_subtitle) + " • " +
             pluralStringResource(R.plurals.add_to_playlist_subtitle_songs_count, playlist.items.size, playlist.items.size.toString()),
@@ -647,7 +652,7 @@ fun LibraryItemSheet(entry: LibraryEntry, onDismiss: () -> Unit, onChanged: () -
                 if (entry.uri.startsWith("spotify:")) SheetRow(Icons.Outlined.PushPin, stringResource(if (entry.pinned) R.string.library_unpin else R.string.library_pin)) {
                     act(LibraryEdits.Pin(entry.uri, !entry.pinned)) { if (entry.pinned) api.library.unpin(entry.uri) else api.library.pin(entry.uri) }
                 }
-                if (entry.uri.startsWith("spotify:") && (entry.isPlaylist || entry.isFolder)) SheetRow(Icons.Outlined.DriveFileMove, stringResource(R.string.library_move_to_folder)) { moving = true }
+                if (entry.uri.startsWith("spotify:") && (entry.isPlaylist || entry.isFolder)) SheetRow(Icons.AutoMirrored.Outlined.DriveFileMove, stringResource(R.string.library_move_to_folder)) { moving = true }
                 // A saved playlist or album: all its songs into another playlist of yours.
                 if (entry.uri.startsWith("spotify:playlist:") || entry.uri.startsWith("spotify:album:"))
                     SheetRow(Icons.AutoMirrored.Filled.PlaylistAdd, stringResource(R.string.context_menu_add_to_playlist)) { merging = true }

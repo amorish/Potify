@@ -43,7 +43,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -182,17 +181,13 @@ fun LiveRadioScreen(navController: NavController) {
                         CircularProgressIndicator(color = AppAccent)
                     }
                 }
-                results?.isEmpty() == true && !state.error && state.unplayable == 0 -> item {
+                results?.isEmpty() == true && !state.error -> item {
                     Text(stringResource(R.string.live_radio_no_results), color = AppMuted, fontSize = 14.sp,
                         modifier = Modifier.fillMaxWidth().padding(32.dp), textAlign = TextAlign.Center)
                 }
                 else -> itemsIndexed(results.orEmpty(), key = { _, s -> s.stationUuid }) { _, s ->
                     StationRow(s)
                 }
-            }
-            if (state.unplayable > 0) item {
-                Text(pluralStringResource(R.plurals.lib_radio_unplayable, state.unplayable, state.unplayable), color = AppMuted,
-                    fontSize = 14.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 16.dp))
             }
         }
         }

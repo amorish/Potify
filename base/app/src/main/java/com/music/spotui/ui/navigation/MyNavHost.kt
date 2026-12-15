@@ -263,6 +263,42 @@ fun MyNavHost(
         }
 
         page(
+            "${Routes.LocalArtist.route}?key={key}",
+            arguments = listOf(navArgument("key") { defaultValue = "" }),
+        ) { navBackStackEntry ->
+            val key = navBackStackEntry.arguments?.getString("key").orEmpty()
+            com.music.spotui.ui.screens.LocalArtistScreen(navHostController, key)
+        }
+
+        page(
+            "${Routes.LocalAlbum.route}?key={key}",
+            arguments = listOf(navArgument("key") { defaultValue = "" }),
+        ) { navBackStackEntry ->
+            val key = navBackStackEntry.arguments?.getString("key").orEmpty()
+            com.music.spotui.ui.screens.LocalAlbumScreen(navHostController, key)
+        }
+
+        page(
+            "${Routes.LocalDeviceFolder.route}?path={path}",
+            arguments = listOf(navArgument("path") { defaultValue = "" }),
+        ) { navBackStackEntry ->
+            val path = navBackStackEntry.arguments?.getString("path").orEmpty()
+            com.music.spotui.ui.screens.LocalDeviceFolderScreen(navHostController, path)
+        }
+
+        page("${Routes.LocalPlaylistFolder.route}/{id}") { navBackStackEntry ->
+            navBackStackEntry.arguments?.getString("id")?.let {
+                com.music.spotui.ui.screens.LocalPlaylistFolderScreen(navHostController, it)
+            }
+        }
+
+        page("${Routes.LocalAudiobook.route}/{id}") { navBackStackEntry ->
+            navBackStackEntry.arguments?.getString("id")?.let {
+                com.music.spotui.ui.screens.LocalAudiobookScreen(navHostController, it)
+            }
+        }
+
+        page(
             "${Routes.ArtistReleases.route}/{aString}?id={artistId}",
             arguments = listOf(navArgument("artistId") { defaultValue = "" }),
         ) { navBackStackEntry ->

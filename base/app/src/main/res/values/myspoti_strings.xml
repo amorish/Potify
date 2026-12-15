@@ -1006,4 +1006,51 @@
     <string name="update_later">Later</string>
     <string name="update_download_install">Download &amp; Install</string>
     <string name="update_recommended_tag">Recommended update</string>
+
+    <!-- Local Files categories, playlist folders, and local audiobooks -->
+    <string name="local_tab_songs">Songs</string>
+    <string name="local_tab_artists">Artists</string>
+    <string name="local_tab_albums">Albums</string>
+    <string name="local_tab_playlist_folders">Playlist folders</string>
+    <string name="local_tab_audiobooks">Audiobooks</string>
+    <string name="local_unknown_artist">Unknown artist</string>
+    <string name="local_unknown_album">Unknown album</string>
+    <string name="local_unknown_author">Unknown author</string>
+    <string name="local_songs_empty">No music tracks found on this device.</string>
+    <string name="local_artists_empty">No local artists found.</string>
+    <string name="local_albums_empty">No local albums found.</string>
+    <string name="local_playlist_folders_section">Playlist folders</string>
+    <string name="local_playlists_section">Playlists</string>
+    <string name="local_device_folders_section">Device folders</string>
+    <string name="local_new_folder">New folder</string>
+    <string name="local_new_playlist">New playlist</string>
+    <string name="local_playlist_folder_empty">No playlists in this folder yet.</string>
+    <string name="local_playlist_folder_subtitle">Local folder</string>
+    <string name="local_playlist_move_root">Top level (no folder)</string>
+    <string name="local_save_as_playlist">Save as playlist</string>
+    <string name="local_saved_as_playlist">Saved “%1$s” as a local playlist</string>
+    <string name="local_audiobooks_manage_folders">Audiobook folders</string>
+    <string name="local_audiobooks_folders_title">Audiobook folders</string>
+    <string name="local_audiobooks_folders_detail">Mark device folders that contain audiobooks. Files tagged as audiobooks, .m4b files, and Audiobooks folders are detected automatically.</string>
+    <string name="local_audiobooks_empty_title">No local audiobooks found</string>
+    <string name="local_audiobooks_empty_detail">Add .m4b files, put chapters in an Audiobooks folder, or mark any device folder as audiobooks.</string>
+    <string name="local_audiobook_resume">Resume</string>
+    <string name="local_audiobook_restart">Restart</string>
+    <string name="local_audiobook_play_again">Play again</string>
+    <string name="local_audiobook_finished">Finished</string>
+    <string name="local_audiobook_mark_finished">Mark as finished</string>
+    <string name="local_audiobook_mark_unstarted">Mark as not started</string>
+    <string name="local_audiobook_reset_progress">Reset progress</string>
+    <string name="local_audiobook_chapter_index">Chapter %1$d</string>
+    <string name="local_audiobook_left">%1$s left</string>
+    <string name="local_audiobook_chapters_header">Chapters</string>
+    <string name="local_audiobook_resume_at">Resume from %1$s</string>
+    <plurals name="local_audiobook_chapters_count">
+        <item quantity="one">%d chapter</item>
+        <item quantity="other">%d chapters</item>
+    </plurals>
+    <plurals name="local_albums_count">
+        <item quantity="one">%d album</item>
+        <item quantity="other">%d albums</item>
+    </plurals>
 </resources>

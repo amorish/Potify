@@ -28,9 +28,6 @@ internal class LiveRadioState(query: String = "", genre: String = "") {
         private set
     var loading by mutableStateOf(false)
         private set
-    /** How many more stations matched the search that the app cannot play: said under the list. */
-    var unplayable by mutableStateOf(0)
-        private set
     /** The directory did not answer the last ask: said on the screen, even over the curated picks. */
     var error by mutableStateOf(false)
         private set
@@ -72,7 +69,6 @@ internal class LiveRadioState(query: String = "", genre: String = "") {
     suspend fun load() {
         val q = query; val g = genre
         error = false
-        unplayable = 0
         if (q.isBlank() && g.isBlank()) {
             // A new random draw of the directory every time the screen opens or is pulled down. What
             // showed before stays until the new one is there (and when it cannot be had, with the error said).
@@ -91,11 +87,10 @@ internal class LiveRadioState(query: String = "", genre: String = "") {
         loading = true
         // A station's uuid pasted from the directory's site is looked up as such, a name otherwise.
         val uuid = RadioBrowserApi.asStationUuid(q)
-        val found = uuid?.let { ask { RadioBrowserApi.byUuid(it) }?.takeIf { r -> r.stations.isNotEmpty() || r.unplayable > 0 } }
+        val found = uuid?.let { ask { RadioBrowserApi.byUuid(it) }?.takeIf { r -> r.stations.isNotEmpty() } }
             ?: ask { RadioBrowserApi.search(query = q, tag = g) }
         results = found?.stations
         showsRandom = false
-        unplayable = found?.unplayable ?: 0
         loading = false
         refreshing = false
     }

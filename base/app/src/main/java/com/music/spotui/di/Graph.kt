@@ -35,6 +35,7 @@ object Graph {
         SongPlayer.startLibraryOutbox(application)
         com.music.spotui.data.offline.OfflineCollections.refreshAll(application)
         com.music.spotui.data.local.LocalPlaylists.init(application)
+        com.music.spotui.data.local.LocalAudiobookProgress.init(application)
         com.music.spotui.data.local.LibraryOrder.init(application)
         runCatching { com.music.spotui.data.DataSaverGlide.install(application) }
         com.music.spotui.data.offline.OfflineDownloader.resumePending()

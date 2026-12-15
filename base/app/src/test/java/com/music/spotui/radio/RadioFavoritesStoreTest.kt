@@ -44,20 +44,21 @@ class RadioFavoritesStoreTest {
 
     @Test fun aStationThatCannotPlayIsNeverKept() {
         RadioFavoritesStore.load(file())
-        RadioFavoritesStore.add(station("cleartext", "http://radio.example.com/live"))
+        RadioFavoritesStore.add(station("unsupported", "rtsp://radio.example.com/live"))
         assertTrue(ids().isEmpty())
         // One in the file all the same (written before the check): left out, the others kept.
         val f = file()
         val saved = JSONArray()
-            .put(JSONObject().put("uuid", "x").put("url", "http://radio.example.com/x").put("added", 9))
+            .put(JSONObject().put("uuid", "w").put("url", "rtsp://radio.example.com/w").put("added", 9))
+            .put(JSONObject().put("uuid", "x").put("url", "http://radio.example.com/x").put("added", 8))
             .put(JSONObject().put("uuid", "y").put("url", "https://radio.example.com/y").put("added", 5))
             .put(JSONObject().put("uuid", "z").put("url", "https://radio.example.com/z.m3u8").put("added", 7))
             .put(JSONObject().put("name", "no uuid").put("url", "https://radio.example.com/n"))
         f.writeText(JSONObject().put("version", 1).put("favorites", saved).toString())
         RadioFavoritesStore.load(f)
-        // "x" stays out (http); "z" is HLS, which plays: kept, and known as HLS (newest first).
-        assertEquals(listOf("z", "y"), ids())
-        assertTrue(RadioFavoritesStore.list().first().hls)
+        // "w" stays out (rtsp); "x" (http), "z" (HLS), and "y" (https) are kept (newest first).
+        assertEquals(listOf("x", "z", "y"), ids())
+        assertTrue(RadioFavoritesStore.list()[1].hls)
     }
 
     @Test fun aDamagedFileOrAnotherVersionReadsAsNoFavorite() {

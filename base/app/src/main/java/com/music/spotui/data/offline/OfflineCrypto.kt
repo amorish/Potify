@@ -125,7 +125,10 @@ object OfflineCrypto {
     /** The player's data source: decrypts downloaded files, reads anything else as usual. */
     @OptIn(UnstableApi::class)
     class Factory(private val context: Context) : DataSource.Factory {
-        private val fallback = DefaultDataSource.Factory(context)
+        private val fallback = DefaultDataSource.Factory(
+            context,
+            androidx.media3.datasource.DefaultHttpDataSource.Factory().setAllowCrossProtocolRedirects(true),
+        )
         override fun createDataSource(): DataSource = Switching(context, fallback.createDataSource())
     }
 

@@ -1,45 +1,58 @@
 package com.music.spotui.ui.screens
 
-import com.music.spotui.ui.theme.headerTint
-import com.music.spotui.ui.theme.tone
-import com.music.spotui.ui.theme.AppText
-import com.music.spotui.ui.theme.AppMuted
-import com.music.spotui.ui.theme.AppAccent
-
-import kotlinx.coroutines.launch
-import androidx.compose.foundation.layout.navigationBarsPadding
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
+import androidx.compose.material.icons.automirrored.outlined.DriveFileMove
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.outlined.AutoStories
+import androidx.compose.material.icons.outlined.CreateNewFolder
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -63,14 +76,54 @@ import app.myspoti.engine.R
 import com.bumptech.glide.integration.compose.ExperimentalGlideComposeApi
 import com.bumptech.glide.integration.compose.GlideImage
 import com.bumptech.glide.integration.compose.placeholder
+import com.music.spotui.data.local.LocalAlbum
+import com.music.spotui.data.local.LocalArtist
+import com.music.spotui.data.local.LocalAudiobook
+import com.music.spotui.data.local.LocalAudiobookFolders
+import com.music.spotui.data.local.LocalAudiobookProgress
+import com.music.spotui.data.local.LocalDeviceFolder
+import com.music.spotui.data.local.LocalFolders
+import com.music.spotui.data.local.LocalLibrary
 import com.music.spotui.data.local.LocalMusic
+import com.music.spotui.data.local.LocalPlaylist
+import com.music.spotui.data.local.LocalPlaylistFolder
+import com.music.spotui.data.local.LocalPlaylists
 import com.music.spotui.data.local.LocalTrack
 import com.music.spotui.di.LocalPlayer
 import com.music.spotui.di.SongPlayer
+import com.music.spotui.ui.components.FindInListEmpty
+import com.music.spotui.ui.components.FindInListField
+import com.music.spotui.ui.components.LookSheet
+import com.music.spotui.ui.components.PlayPauseIcon
+import com.music.spotui.ui.components.bottomBarsSpace
+import com.music.spotui.ui.components.matchesFind
 import com.music.spotui.ui.components.pressable
+import com.music.spotui.ui.navigation.localAlbumRoute
+import com.music.spotui.ui.navigation.localArtistRoute
+import com.music.spotui.ui.navigation.localAudiobookRoute
+import com.music.spotui.ui.navigation.localDeviceFolderRoute
+import com.music.spotui.ui.navigation.localPlaylistFolderRoute
+import com.music.spotui.ui.navigation.localPlaylistRoute
+import com.music.spotui.ui.theme.AppAccent
 import com.music.spotui.ui.theme.AppBackground
+import com.music.spotui.ui.theme.AppDestructive
+import com.music.spotui.ui.theme.AppMuted
+import com.music.spotui.ui.theme.AppText
+import com.music.spotui.ui.theme.PageFade
+import com.music.spotui.ui.theme.PageFill
+import com.music.spotui.ui.theme.headerTint
+import com.music.spotui.ui.theme.tone
+import kotlinx.coroutines.launch
 
-/** "Local Files": the device's own audio files, played by [LocalPlayer]. */
+enum class LocalFilesTab {
+    SONGS,
+    ARTISTS,
+    ALBUMS,
+    PLAYLIST_FOLDERS,
+    AUDIOBOOKS,
+}
+
+/** "Local Files": the device's own audio files, folders, playlists, and audiobooks, played by [LocalPlayer]. */
 @OptIn(ExperimentalGlideComposeApi::class)
 @Composable
 fun LocalFilesScreen(navController: NavController) {
@@ -79,6 +132,8 @@ fun LocalFilesScreen(navController: NavController) {
     var askedOnce by remember { mutableStateOf(false) }
     var tracks by remember { mutableStateOf<List<LocalTrack>?>(null) }
     var find by remember { mutableStateOf("") }
+    var activeTab by rememberSaveable { mutableStateOf(LocalFilesTab.SONGS) }
+
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
         granted = ok; askedOnce = true
     }
@@ -89,14 +144,106 @@ fun LocalFilesScreen(navController: NavController) {
     val playingLocal = LocalPlayer.active.value
     var adding by remember { mutableStateOf<LocalTrack?>(null) }
     adding?.let { t -> AddLocalToPlaylistSheet(t, onDismiss = { adding = null }) }
+
     var choosingFolders by remember { mutableStateOf(false) }
-    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var choosingAudiobookFolders by remember { mutableStateOf(false) }
+    var creatingPlaylistFolder by remember { mutableStateOf(false) }
+    var creatingPlaylist by remember { mutableStateOf(false) }
+    var editingFolder by remember { mutableStateOf<LocalPlaylistFolder?>(null) }
+    var renamingFolder by remember { mutableStateOf<LocalPlaylistFolder?>(null) }
+    var editingPlaylist by remember { mutableStateOf<LocalPlaylist?>(null) }
+    var renamingPlaylist by remember { mutableStateOf<LocalPlaylist?>(null) }
+    var movingPlaylist by remember { mutableStateOf<LocalPlaylist?>(null) }
+
+    val scope = rememberCoroutineScope()
     if (choosingFolders) LocalFoldersSheet(
         onChanged = { scope.launch { tracks = LocalMusic.tracks(context) } },
         onDismiss = { choosingFolders = false },
     )
+    if (choosingAudiobookFolders) LocalAudiobookFoldersSheet(
+        onChanged = { scope.launch { tracks = LocalMusic.tracks(context) } },
+        onDismiss = { choosingAudiobookFolders = false },
+    )
+    if (creatingPlaylistFolder) NameDialog(
+        title = stringResource(R.string.local_new_folder),
+        initial = stringResource(R.string.create_folder_name_suggested_folder_name),
+        confirm = stringResource(R.string.create_playlist_create_button),
+        onDismiss = { creatingPlaylistFolder = false },
+    ) { name ->
+        creatingPlaylistFolder = false
+        LocalPlaylists.createFolder(name)
+    }
+    if (creatingPlaylist) NameDialog(
+        title = stringResource(R.string.local_playlist_new),
+        initial = context.getString(R.string.my_playlist),
+        confirm = stringResource(R.string.create_playlist_create_button),
+        onDismiss = { creatingPlaylist = false },
+    ) { name ->
+        creatingPlaylist = false
+        val p = LocalPlaylists.create(name)
+        navController.navigate(localPlaylistRoute(p.id))
+    }
 
-    Box(Modifier.fillMaxSize().background(com.music.spotui.ui.theme.PageFill)) {
+    editingFolder?.let { folder ->
+        LocalPlaylistFolderMenuSheet(
+            folder = folder,
+            onRename = { editingFolder = null; renamingFolder = folder },
+            onDelete = { editingFolder = null; LocalPlaylists.deleteFolder(folder.id) },
+            onDismiss = { editingFolder = null },
+        )
+    }
+    renamingFolder?.let { folder ->
+        NameDialog(
+            title = stringResource(R.string.context_menu_rename_folder),
+            initial = folder.name,
+            confirm = stringResource(R.string.local_rename),
+            onDismiss = { renamingFolder = null },
+        ) { newName ->
+            renamingFolder = null
+            LocalPlaylists.renameFolder(folder.id, newName)
+        }
+    }
+    editingPlaylist?.let { playlist ->
+        LocalPlaylistMenuSheet(
+            playlist = playlist,
+            onRename = { editingPlaylist = null; renamingPlaylist = playlist },
+            onMove = { editingPlaylist = null; movingPlaylist = playlist },
+            onDelete = { editingPlaylist = null; LocalPlaylists.delete(playlist.id) },
+            onDismiss = { editingPlaylist = null },
+        )
+    }
+    renamingPlaylist?.let { playlist ->
+        NameDialog(
+            title = stringResource(R.string.local_rename),
+            initial = playlist.name,
+            confirm = stringResource(R.string.local_rename),
+            onDismiss = { renamingPlaylist = null },
+        ) { newName ->
+            renamingPlaylist = null
+            LocalPlaylists.rename(playlist.id, newName)
+        }
+    }
+    movingPlaylist?.let { playlist ->
+        MoveLocalPlaylistSheet(
+            playlist = playlist,
+            onDismiss = { movingPlaylist = null },
+        )
+    }
+
+    val unknownArtist = stringResource(R.string.local_unknown_artist)
+    val unknownAlbum = stringResource(R.string.local_unknown_album)
+    val unknownAuthor = stringResource(R.string.local_unknown_author)
+
+    val allTracks = tracks.orEmpty()
+    val songs = remember(allTracks) { LocalLibrary.songs(allTracks) }
+    val artists = remember(songs, unknownArtist, unknownAlbum) { LocalLibrary.groupArtists(songs, unknownArtist, unknownAlbum) }
+    val albums = remember(songs, unknownAlbum, unknownArtist) { LocalLibrary.groupAlbums(songs, unknownAlbum, unknownArtist) }
+    val deviceFolders = remember(allTracks) { LocalLibrary.groupFolders(allTracks) }
+    val audiobooks = remember(allTracks, unknownAuthor) { LocalLibrary.groupAudiobooks(allTracks, unknownAuthor) }
+    val playlistFolders = LocalPlaylists.folderList()
+    val rootPlaylists = LocalPlaylists.playlistsInFolder(null)
+
+    Box(Modifier.fillMaxSize().background(PageFill)) {
         when {
             !granted -> EmptyState(
                 title = stringResource(R.string.local_files_empty_section_title),
@@ -106,36 +253,61 @@ fun LocalFilesScreen(navController: NavController) {
                 if (askedOnce) context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")))
                 else launcher.launch(LocalMusic.permission)
             }
-            tracks?.isEmpty() == true -> EmptyState(
+            tracks?.isEmpty() == true && playlistFolders.isEmpty() && rootPlaylists.isEmpty() -> EmptyState(
                 title = stringResource(R.string.local_files_empty_section_no_files_title),
                 subtitle = stringResource(R.string.local_files_none_subtitle),
                 button = null,
             ) {}
             else -> LazyColumn(Modifier.fillMaxSize()) {
-                item {
+                item(key = "header") {
                     Column(
-                        Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(headerTint(Color(0xFF202F72), 0f), com.music.spotui.ui.theme.PageFade)))
+                        Modifier.fillMaxWidth()
+                            .background(Brush.verticalGradient(listOf(headerTint(Color(0xFF202F72), 0f), PageFade)))
                             .statusBarsPadding().padding(horizontal = 16.dp),
                     ) {
                         Spacer(Modifier.height(56.dp))
                         Image(
                             painterResource(R.drawable.local_files_cover), null,
-                            modifier = Modifier.align(Alignment.CenterHorizontally).size(200.dp).clip(RoundedCornerShape(6.dp)),
+                            modifier = Modifier.align(Alignment.CenterHorizontally).size(188.dp).clip(RoundedCornerShape(6.dp)),
                         )
-                        Text(stringResource(R.string.local_files_title), color = AppText, fontSize = 26.sp, fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(top = 20.dp))
-                        val n = tracks?.size ?: 0
-                        Text(pluralStringResource(R.plurals.local_files_count, n, n), color = AppMuted, fontSize = 14.sp,
-                            modifier = Modifier.padding(top = 4.dp))
+                        Text(
+                            stringResource(R.string.local_files_title),
+                            color = AppText, fontSize = 26.sp, fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(top = 20.dp),
+                        )
+                        val countSummary = buildString {
+                            val songCount = songs.size
+                            append(pluralStringResource(R.plurals.local_files_count, songCount, songCount))
+                            if (audiobooks.isNotEmpty()) {
+                                append(" • ")
+                                append(audiobooks.size)
+                                append(" ")
+                                append(stringResource(R.string.local_tab_audiobooks).lowercase())
+                            }
+                        }
+                        Text(countSummary, color = AppMuted, fontSize = 14.sp, modifier = Modifier.padding(top = 4.dp))
                         Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                            androidx.compose.material3.OutlinedButton(
+                            OutlinedButton(
                                 onClick = { choosingFolders = true },
-                                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF7F7F7F)),
+                                border = BorderStroke(1.dp, Color(0xFF7F7F7F)),
                             ) { Text(stringResource(R.string.local_folders_button), color = AppText, fontSize = 13.sp) }
                             Spacer(Modifier.weight(1f))
-                            Icon(painterResource(R.drawable.ic_player_shuffle), stringResource(R.string.play_mode_item_shuffle_title), tint = AppText,
-                                modifier = Modifier.size(28.dp).pressable { tracks?.let { if (it.isNotEmpty()) LocalPlayer.play(it, it.indices.random(), shuffle = true) } })
-                            Spacer(Modifier.width(20.dp))
+                            val headerPlayList = if (activeTab == LocalFilesTab.AUDIOBOOKS && audiobooks.isNotEmpty()) {
+                                audiobooks.first().chapters
+                            } else {
+                                songs.ifEmpty { allTracks }
+                            }
+                            if (activeTab != LocalFilesTab.AUDIOBOOKS) {
+                                Icon(
+                                    painterResource(R.drawable.ic_player_shuffle),
+                                    stringResource(R.string.play_mode_item_shuffle_title),
+                                    tint = AppText,
+                                    modifier = Modifier.size(28.dp).pressable {
+                                        if (headerPlayList.isNotEmpty()) LocalPlayer.play(headerPlayList, headerPlayList.indices.random(), shuffle = true)
+                                    },
+                                )
+                                Spacer(Modifier.width(20.dp))
+                            }
                             val localBuffering = playingLocal && SongPlayer.isBuffering && !SongPlayer.adPlaying
                             Box(
                                 contentAlignment = Alignment.Center,
@@ -144,47 +316,203 @@ fun LocalFilesScreen(navController: NavController) {
                                         when {
                                             playingLocal && (SongPlayer.isPlaying() || localBuffering) -> SongPlayer.pause()
                                             playingLocal -> SongPlayer.play()
-                                            else -> tracks?.let { LocalPlayer.play(it, 0) }
+                                            activeTab == LocalFilesTab.AUDIOBOOKS && audiobooks.isNotEmpty() -> {
+                                                val book = audiobooks.first()
+                                                val (idx, pos) = LocalAudiobookProgress.resolveResume(book)
+                                                LocalPlayer.play(
+                                                    book.chapters, idx,
+                                                    context = book.title,
+                                                    contextUri = "${LocalAudiobookProgress.CONTEXT_PREFIX}${book.id}",
+                                                    startMs = pos,
+                                                )
+                                            }
+                                            headerPlayList.isNotEmpty() -> LocalPlayer.play(headerPlayList, 0)
                                         }
                                     }
-                                    .clip(CircleShape).background(com.music.spotui.ui.theme.AppAccent),
+                                    .clip(CircleShape).background(AppAccent),
                             ) {
-                                com.music.spotui.ui.components.PlayPauseIcon(playingLocal && SongPlayer.isPlaying(),
-                                    stringResource(R.string.content_description_play_button), tint = Color.Black, modifier = Modifier.size(26.dp), loading = localBuffering)
+                                PlayPauseIcon(
+                                    playingLocal && SongPlayer.isPlaying(),
+                                    stringResource(R.string.content_description_play_button),
+                                    tint = Color.Black, modifier = Modifier.size(26.dp), loading = localBuffering,
+                                )
                             }
                         }
                     }
                 }
+
+                item(key = "tabs") {
+                    LocalFilesCategoryRow(activeTab) { activeTab = it }
+                }
+
                 item(key = "find") {
-                    com.music.spotui.ui.components.FindInListField(find, { find = it }, stringResource(R.string.local_files_find_hint),
-                        Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+                    FindInListField(
+                        find, { find = it },
+                        stringResource(R.string.local_files_find_hint),
+                        Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                    )
                 }
-                val shown = tracks.orEmpty().filter { com.music.spotui.ui.components.matchesFind(find, it.title, it.artist, it.album) }
-                if (shown.isEmpty() && find.isNotBlank()) item(key = "find-empty") {
-                    com.music.spotui.ui.components.FindInListEmpty(stringResource(R.string.assisted_curation_search_empty_view_no_result_title, find.trim()))
-                }
-                itemsIndexed(shown, key = { _, t -> t.id }) { _, t ->
-                    val current = playingLocal && np.uri == "local:${t.id}"
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        // The whole folder plays from this song, even when the list is filtered.
-                        modifier = Modifier.fillMaxWidth().pressable(0.97f) { tracks?.let { all -> LocalPlayer.play(all, all.indexOf(t).coerceAtLeast(0)) } }
-                            .padding(horizontal = 16.dp, vertical = 8.dp),
-                    ) {
-                        GlideImage(
-                            model = t.artUri, contentDescription = null, contentScale = ContentScale.Crop,
-                            loading = placeholder(R.drawable.placeholder), failure = placeholder(R.drawable.local_files_cover),
-                            modifier = Modifier.size(48.dp).clip(RoundedCornerShape(4.dp)),
-                        )
-                        Column(Modifier.padding(start = 12.dp).weight(1f)) {
-                            Text(t.title, color = if (current) com.music.spotui.ui.theme.AppAccent else AppText, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            if (t.artist.isNotBlank()) Text(t.artist, color = AppMuted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+
+                when (activeTab) {
+                    LocalFilesTab.SONGS -> {
+                        val shown = songs.filter { matchesFind(find, it.title, it.artist, it.album) }
+                        if (songs.isEmpty()) {
+                            item(key = "songs-empty") {
+                                SectionEmptyNote(stringResource(R.string.local_songs_empty))
+                            }
+                        } else if (shown.isEmpty() && find.isNotBlank()) {
+                            item(key = "find-empty") {
+                                FindInListEmpty(stringResource(R.string.assisted_curation_search_empty_view_no_result_title, find.trim()))
+                            }
+                        } else {
+                            itemsIndexed(shown, key = { _, t -> "song:${t.id}" }) { _, t ->
+                                val current = playingLocal && np.uri == "local:${t.id}"
+                                LocalTrackRow(
+                                    track = t,
+                                    current = current,
+                                    onClick = { LocalPlayer.play(songs, songs.indexOf(t).coerceAtLeast(0)) },
+                                    onAdd = { adding = t },
+                                )
+                            }
                         }
-                        Icon(painterResource(R.drawable.ic_add), stringResource(R.string.context_menu_add_to_playlist), tint = AppText,
-                            modifier = Modifier.size(24.dp).pressable(0.92f) { adding = t })
+                    }
+
+                    LocalFilesTab.ARTISTS -> {
+                        val shown = artists.filter { matchesFind(find, it.name) }
+                        if (artists.isEmpty()) {
+                            item(key = "artists-empty") {
+                                SectionEmptyNote(stringResource(R.string.local_artists_empty))
+                            }
+                        } else if (shown.isEmpty() && find.isNotBlank()) {
+                            item(key = "find-empty") {
+                                FindInListEmpty(stringResource(R.string.assisted_curation_search_empty_view_no_result_title, find.trim()))
+                            }
+                        } else {
+                            items(shown, key = { "artist:${it.key}" }) { artist ->
+                                LocalArtistRow(artist) { navController.navigate(localArtistRoute(artist.key)) }
+                            }
+                        }
+                    }
+
+                    LocalFilesTab.ALBUMS -> {
+                        val shown = albums.filter { matchesFind(find, it.name, it.artist) }
+                        if (albums.isEmpty()) {
+                            item(key = "albums-empty") {
+                                SectionEmptyNote(stringResource(R.string.local_albums_empty))
+                            }
+                        } else if (shown.isEmpty() && find.isNotBlank()) {
+                            item(key = "find-empty") {
+                                FindInListEmpty(stringResource(R.string.assisted_curation_search_empty_view_no_result_title, find.trim()))
+                            }
+                        } else {
+                            items(shown, key = { "album:${it.key}" }) { album ->
+                                LocalAlbumRow(album) { navController.navigate(localAlbumRoute(album.key)) }
+                            }
+                        }
+                    }
+
+                    LocalFilesTab.PLAYLIST_FOLDERS -> {
+                        item(key = "pf-actions") {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                            ) {
+                                ActionPillButton(
+                                    icon = Icons.Outlined.CreateNewFolder,
+                                    label = stringResource(R.string.local_new_folder),
+                                    modifier = Modifier.weight(1f),
+                                ) { creatingPlaylistFolder = true }
+                                ActionPillButton(
+                                    icon = Icons.AutoMirrored.Filled.PlaylistAdd,
+                                    label = stringResource(R.string.local_new_playlist),
+                                    modifier = Modifier.weight(1f),
+                                ) { creatingPlaylist = true }
+                            }
+                        }
+
+                        val shownFolders = playlistFolders.filter { matchesFind(find, it.name) }
+                        val shownPlaylists = rootPlaylists.filter { matchesFind(find, it.name) }
+                        val shownDeviceFolders = deviceFolders.filter { matchesFind(find, it.name, it.path) }
+
+                        if (shownFolders.isNotEmpty()) {
+                            item(key = "hdr-pf") { SectionHeader(stringResource(R.string.local_playlist_folders_section)) }
+                            items(shownFolders, key = { "pf:${it.id}" }) { folder ->
+                                val count = LocalPlaylists.playlistsInFolder(folder.id).size
+                                LocalPlaylistFolderRow(
+                                    folder = folder,
+                                    playlistCount = count,
+                                    onClick = { navController.navigate(localPlaylistFolderRoute(folder.id)) },
+                                    onMenu = { editingFolder = folder },
+                                )
+                            }
+                        }
+
+                        if (shownPlaylists.isNotEmpty()) {
+                            item(key = "hdr-pl") { SectionHeader(stringResource(R.string.local_playlists_section)) }
+                            items(shownPlaylists, key = { "pl:${it.id}" }) { playlist ->
+                                LocalPlaylistItemRow(
+                                    playlist = playlist,
+                                    onClick = { navController.navigate(localPlaylistRoute(playlist.id)) },
+                                    onMenu = { editingPlaylist = playlist },
+                                )
+                            }
+                        }
+
+                        if (shownDeviceFolders.isNotEmpty()) {
+                            item(key = "hdr-df") { SectionHeader(stringResource(R.string.local_device_folders_section)) }
+                            items(shownDeviceFolders, key = { "df:${it.path}" }) { df ->
+                                LocalDeviceFolderRow(df) { navController.navigate(localDeviceFolderRoute(df.path)) }
+                            }
+                        }
+
+                        if (shownFolders.isEmpty() && shownPlaylists.isEmpty() && shownDeviceFolders.isEmpty() && find.isNotBlank()) {
+                            item(key = "find-empty") {
+                                FindInListEmpty(stringResource(R.string.assisted_curation_search_empty_view_no_result_title, find.trim()))
+                            }
+                        }
+                    }
+
+                    LocalFilesTab.AUDIOBOOKS -> {
+                        item(key = "book-folders-btn") {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                            ) {
+                                ActionPillButton(
+                                    icon = Icons.Outlined.AutoStories,
+                                    label = stringResource(R.string.local_audiobooks_manage_folders),
+                                ) { choosingAudiobookFolders = true }
+                            }
+                        }
+                        val shownBooks = audiobooks.filter { matchesFind(find, it.title, it.author) }
+                        if (audiobooks.isEmpty()) {
+                            item(key = "books-empty") {
+                                Column(
+                                    modifier = Modifier.fillMaxWidth().padding(16.dp)
+                                        .clip(RoundedCornerShape(10.dp)).background(tone(0xFF242424))
+                                        .padding(16.dp),
+                                ) {
+                                    Text(stringResource(R.string.local_audiobooks_empty_title), color = AppText, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                                    Text(stringResource(R.string.local_audiobooks_empty_detail), color = AppMuted, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
+                                }
+                            }
+                        } else if (shownBooks.isEmpty() && find.isNotBlank()) {
+                            item(key = "find-empty") {
+                                FindInListEmpty(stringResource(R.string.assisted_curation_search_empty_view_no_result_title, find.trim()))
+                            }
+                        } else {
+                            items(shownBooks, key = { "book:${it.id}" }) { book ->
+                                LocalAudiobookRow(
+                                    book = book,
+                                    playingNow = playingLocal && LocalPlayer.contextUri == "${LocalAudiobookProgress.CONTEXT_PREFIX}${book.id}",
+                                    onClick = { navController.navigate(localAudiobookRoute(book.id)) },
+                                )
+                            }
+                        }
                     }
                 }
-                item { Spacer(Modifier.height(com.music.spotui.ui.components.bottomBarsSpace())) }
+
+                item(key = "bottom-space") { Spacer(Modifier.height(bottomBarsSpace())) }
             }
         }
         Box(
@@ -198,6 +526,355 @@ fun LocalFilesScreen(navController: NavController) {
 }
 
 @Composable
+private fun LocalFilesCategoryRow(selected: LocalFilesTab, onSelect: (LocalFilesTab) -> Unit) {
+    val tabs = listOf(
+        LocalFilesTab.SONGS to R.string.local_tab_songs,
+        LocalFilesTab.ARTISTS to R.string.local_tab_artists,
+        LocalFilesTab.ALBUMS to R.string.local_tab_albums,
+        LocalFilesTab.PLAYLIST_FOLDERS to R.string.local_tab_playlist_folders,
+        LocalFilesTab.AUDIOBOOKS to R.string.local_tab_audiobooks,
+    )
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 6.dp),
+    ) {
+        tabs.forEach { (tab, labelRes) ->
+            val on = tab == selected
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(if (on) AppAccent else tone(0xFF282828))
+                    .clickable { onSelect(tab) }
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+            ) {
+                Text(
+                    stringResource(labelRes),
+                    color = if (on) Color.Black else AppText,
+                    fontSize = 13.sp,
+                    fontWeight = if (on) FontWeight.Bold else FontWeight.Medium,
+                    maxLines = 1,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SectionHeader(title: String) {
+    Text(
+        title,
+        color = AppText,
+        fontSize = 16.sp,
+        fontWeight = FontWeight.Bold,
+        modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 6.dp),
+    )
+}
+
+@Composable
+private fun SectionEmptyNote(text: String) {
+    Text(text, color = AppMuted, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 20.dp))
+}
+
+@Composable
+private fun ActionPillButton(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center,
+        modifier = modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(tone(0xFF262626))
+            .pressable(0.97f, onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+    ) {
+        Icon(icon, null, tint = AppText, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(8.dp))
+        Text(label, color = AppText, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@OptIn(ExperimentalGlideComposeApi::class)
+@Composable
+private fun LocalArtistRow(artist: LocalArtist, onClick: () -> Unit) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth().pressable(0.97f, onClick = onClick).padding(horizontal = 16.dp, vertical = 8.dp),
+    ) {
+        GlideImage(
+            model = artist.artUri, contentDescription = null, contentScale = ContentScale.Crop,
+            loading = placeholder(R.drawable.placeholder), failure = placeholder(R.drawable.local_files_cover),
+            modifier = Modifier.size(52.dp).clip(CircleShape),
+        )
+        Column(Modifier.padding(start = 12.dp).weight(1f)) {
+            Text(artist.name, color = AppText, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            val sub = pluralStringResource(R.plurals.local_albums_count, artist.albums.size, artist.albums.size) +
+                " • " + pluralStringResource(R.plurals.local_files_count, artist.tracks.size, artist.tracks.size)
+            Text(sub, color = AppMuted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+@OptIn(ExperimentalGlideComposeApi::class)
+@Composable
+internal fun LocalAlbumRow(album: LocalAlbum, onClick: () -> Unit) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth().pressable(0.97f, onClick = onClick).padding(horizontal = 16.dp, vertical = 8.dp),
+    ) {
+        GlideImage(
+            model = album.artUri, contentDescription = null, contentScale = ContentScale.Crop,
+            loading = placeholder(R.drawable.placeholder), failure = placeholder(R.drawable.local_files_cover),
+            modifier = Modifier.size(52.dp).clip(RoundedCornerShape(4.dp)),
+        )
+        Column(Modifier.padding(start = 12.dp).weight(1f)) {
+            Text(album.name, color = AppText, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            val sub = album.artist + " • " + pluralStringResource(R.plurals.local_files_count, album.tracks.size, album.tracks.size)
+            Text(sub, color = AppMuted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+@Composable
+internal fun LocalPlaylistFolderRow(
+    folder: LocalPlaylistFolder,
+    playlistCount: Int,
+    onClick: () -> Unit,
+    onMenu: () -> Unit,
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth().pressable(0.97f, onClick = onClick).padding(horizontal = 16.dp, vertical = 8.dp),
+    ) {
+        Image(
+            painterResource(R.drawable.folder_cover), null,
+            modifier = Modifier.size(52.dp).clip(RoundedCornerShape(4.dp)),
+        )
+        Column(Modifier.padding(start = 12.dp).weight(1f)) {
+            Text(folder.name, color = AppText, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            val sub = stringResource(R.string.local_playlist_folder_subtitle) + " • " +
+                pluralStringResource(R.plurals.add_to_playlist_folder_subtitle_playlists_count, playlistCount, playlistCount.toString())
+            Text(sub, color = AppMuted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Icon(
+            Icons.Default.MoreVert,
+            stringResource(R.string.content_description_context_menu),
+            tint = AppMuted,
+            modifier = Modifier.size(24.dp).pressable(0.92f, onClick = onMenu),
+        )
+    }
+}
+
+@Composable
+internal fun LocalPlaylistItemRow(
+    playlist: LocalPlaylist,
+    onClick: () -> Unit,
+    onMenu: () -> Unit,
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth().pressable(0.97f, onClick = onClick).padding(horizontal = 16.dp, vertical = 8.dp),
+    ) {
+        Image(
+            painterResource(R.drawable.local_files_cover), null,
+            modifier = Modifier.size(52.dp).clip(RoundedCornerShape(4.dp)),
+        )
+        Column(Modifier.padding(start = 12.dp).weight(1f)) {
+            Text(playlist.name, color = AppText, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            val sub = stringResource(R.string.local_playlist_subtitle) + " • " +
+                pluralStringResource(R.plurals.add_to_playlist_subtitle_songs_count, playlist.items.size, playlist.items.size.toString())
+            Text(sub, color = AppMuted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Icon(
+            Icons.Default.MoreVert,
+            stringResource(R.string.content_description_context_menu),
+            tint = AppMuted,
+            modifier = Modifier.size(24.dp).pressable(0.92f, onClick = onMenu),
+        )
+    }
+}
+
+@Composable
+private fun LocalDeviceFolderRow(folder: LocalDeviceFolder, onClick: () -> Unit) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth().pressable(0.97f, onClick = onClick).padding(horizontal = 16.dp, vertical = 8.dp),
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.size(52.dp).clip(RoundedCornerShape(4.dp)).background(tone(0xFF282828)),
+        ) {
+            Icon(Icons.Outlined.Folder, null, tint = AppText, modifier = Modifier.size(26.dp))
+        }
+        Column(Modifier.padding(start = 12.dp).weight(1f)) {
+            Text(folder.name, color = AppText, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            val displayPath = folder.path.ifBlank { "/" }
+            val sub = "$displayPath • " + pluralStringResource(R.plurals.local_files_count, folder.tracks.size, folder.tracks.size)
+            Text(sub, color = AppMuted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+@OptIn(ExperimentalGlideComposeApi::class)
+@Composable
+private fun LocalAudiobookRow(
+    book: LocalAudiobook,
+    playingNow: Boolean,
+    onClick: () -> Unit,
+) {
+    val saved = LocalAudiobookProgress.progress[book.id]
+    val fraction = LocalAudiobookProgress.progressFraction(book, saved)
+    val remaining = LocalAudiobookProgress.remainingMs(book, saved)
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth().pressable(0.97f, onClick = onClick).padding(horizontal = 16.dp, vertical = 10.dp),
+    ) {
+        GlideImage(
+            model = book.artUri, contentDescription = null, contentScale = ContentScale.Crop,
+            loading = placeholder(R.drawable.placeholder), failure = placeholder(R.drawable.local_files_cover),
+            modifier = Modifier.size(56.dp).clip(RoundedCornerShape(4.dp)),
+        )
+        Column(Modifier.padding(start = 12.dp).weight(1f)) {
+            Text(
+                book.title,
+                color = if (playingNow) AppAccent else AppText,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            val statusText = when {
+                saved?.finished == true -> stringResource(R.string.local_audiobook_finished)
+                saved != null && remaining > 0L -> stringResource(R.string.local_audiobook_left, formatReadableDuration(remaining))
+                else -> formatReadableDuration(book.totalDurationMs)
+            }
+            val chapText = pluralStringResource(R.plurals.local_audiobook_chapters_count, book.chapters.size, book.chapters.size)
+            Text(
+                "${book.author} • $chapText • $statusText",
+                color = AppMuted,
+                fontSize = 13.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(top = 2.dp),
+            )
+            if (fraction > 0f) {
+                Box(
+                    Modifier.padding(top = 6.dp).fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp)).background(Color(0x33FFFFFF)),
+                ) {
+                    Box(Modifier.fillMaxWidth(fraction).fillMaxHeight().background(AppAccent))
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun LocalPlaylistFolderMenuSheet(
+    folder: LocalPlaylistFolder,
+    onRename: () -> Unit,
+    onDelete: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    LookSheet(onDismissRequest = onDismiss, containerColor = tone(0xFF282828)) {
+        Column(Modifier.navigationBarsPadding().padding(bottom = 12.dp)) {
+            Text(
+                folder.name,
+                color = AppText, fontSize = 18.sp, fontWeight = FontWeight.Bold,
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(20.dp, 0.dp, 20.dp, 8.dp),
+            )
+            LocalSheetOptionRow(Icons.Outlined.Edit, stringResource(R.string.local_rename), onClick = onRename)
+            LocalSheetOptionRow(Icons.Outlined.Delete, stringResource(R.string.folder_delete), tint = AppDestructive, onClick = onDelete)
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun LocalPlaylistMenuSheet(
+    playlist: LocalPlaylist,
+    onRename: () -> Unit,
+    onMove: () -> Unit,
+    onDelete: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    LookSheet(onDismissRequest = onDismiss, containerColor = tone(0xFF282828)) {
+        Column(Modifier.navigationBarsPadding().padding(bottom = 12.dp)) {
+            Text(
+                playlist.name,
+                color = AppText, fontSize = 18.sp, fontWeight = FontWeight.Bold,
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(20.dp, 0.dp, 20.dp, 8.dp),
+            )
+            LocalSheetOptionRow(Icons.Outlined.Edit, stringResource(R.string.local_rename), onClick = onRename)
+            LocalSheetOptionRow(Icons.AutoMirrored.Outlined.DriveFileMove, stringResource(R.string.library_move_to_folder), onClick = onMove)
+            LocalSheetOptionRow(Icons.Outlined.Delete, stringResource(R.string.local_delete_playlist), tint = AppDestructive, onClick = onDelete)
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun MoveLocalPlaylistSheet(playlist: LocalPlaylist, onDismiss: () -> Unit) {
+    val folders = LocalPlaylists.folderList()
+    LookSheet(onDismissRequest = onDismiss, containerColor = tone(0xFF282828)) {
+        Column(Modifier.navigationBarsPadding().padding(bottom = 12.dp)) {
+            Text(
+                stringResource(R.string.library_move_to_folder),
+                color = AppText, fontSize = 18.sp, fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(20.dp, 0.dp, 20.dp, 8.dp),
+            )
+            LocalSheetOptionRow(
+                icon = Icons.Outlined.Folder,
+                label = stringResource(R.string.local_playlist_move_root),
+                selected = playlist.folderId == null,
+            ) {
+                LocalPlaylists.moveToFolder(playlist.id, null)
+                onDismiss()
+            }
+            folders.forEach { f ->
+                LocalSheetOptionRow(
+                    icon = Icons.Outlined.Folder,
+                    label = f.name,
+                    selected = playlist.folderId == f.id,
+                ) {
+                    LocalPlaylists.moveToFolder(playlist.id, f.id)
+                    onDismiss()
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun LocalSheetOptionRow(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    tint: Color = AppText,
+    selected: Boolean = false,
+    onClick: () -> Unit,
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 20.dp, vertical = 14.dp),
+    ) {
+        Icon(icon, null, tint = if (selected) AppAccent else tint, modifier = Modifier.size(22.dp))
+        Spacer(Modifier.width(16.dp))
+        Text(
+            label,
+            color = if (selected) AppAccent else tint,
+            fontSize = 16.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+        )
+    }
+}
+
+@Composable
 private fun EmptyState(title: String, subtitle: String, button: String?, onClick: () -> Unit) {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -205,57 +882,119 @@ private fun EmptyState(title: String, subtitle: String, button: String?, onClick
         modifier = Modifier.fillMaxSize().padding(horizontal = 32.dp),
     ) {
         Image(painterResource(R.drawable.local_files_cover), null, modifier = Modifier.size(120.dp).clip(RoundedCornerShape(6.dp)))
-        Text(title, color = AppText, fontSize = 22.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center,
-            modifier = Modifier.padding(top = 24.dp))
+        Text(
+            title, color = AppText, fontSize = 22.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center,
+            modifier = Modifier.padding(top = 24.dp),
+        )
         Text(subtitle, color = AppMuted, fontSize = 14.sp, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 8.dp))
         if (button != null) Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier.padding(top = 24.dp).height(48.dp).pressable(0.96f, onClick = onClick)
                 .clip(RoundedCornerShape(50)).background(AppText).padding(horizontal = 28.dp),
         ) {
-            Text(button, color = com.music.spotui.ui.theme.AppBackground, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+            Text(button, color = AppBackground, fontSize = 15.sp, fontWeight = FontWeight.Bold)
         }
     }
 }
 
-
 /** The phone's music folders, each shown in Local Files or left out (WhatsApp audio…). */
-@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun LocalFoldersSheet(onChanged: () -> Unit, onDismiss: () -> Unit) {
     val context = LocalContext.current
     var folders by remember { mutableStateOf<List<Pair<String, Int>>>(emptyList()) }
     var version by remember { mutableStateOf(0) }
     LaunchedEffect(Unit) { folders = LocalMusic.folders(context) }
-    com.music.spotui.ui.components.LookSheet(onDismissRequest = onDismiss, containerColor = tone(0xFF282828)) {
+    LookSheet(onDismissRequest = onDismiss, containerColor = tone(0xFF282828)) {
         Column(Modifier.navigationBarsPadding().padding(bottom = 16.dp)) {
-            Text(stringResource(R.string.local_folders_title), color = AppText, fontSize = 18.sp, fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(horizontal = 20.dp))
-            Text(stringResource(R.string.local_folders_detail), color = AppMuted, fontSize = 13.sp,
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp))
+            Text(
+                stringResource(R.string.local_folders_title), color = AppText, fontSize = 18.sp, fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(horizontal = 20.dp),
+            )
+            Text(
+                stringResource(R.string.local_folders_detail), color = AppMuted, fontSize = 13.sp,
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
+            )
             LazyColumn {
                 items(folders.size) { i ->
                     val (folder, count) = folders[i]
                     @Suppress("UNUSED_EXPRESSION") version
-                    val shown = !com.music.spotui.data.local.LocalFolders.isExcluded(context, folder)
+                    val shown = !LocalFolders.isExcluded(context, folder)
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
                     ) {
                         Column(Modifier.weight(1f)) {
-                            val name = folder.trimEnd('/').substringAfterLast('/').ifBlank { folder.ifBlank { "/" } }
-                            Text(name, color = AppText, fontSize = 15.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                            Text("$folder · ${pluralStringResource(R.plurals.local_files_count, count, count)}", color = Color(0xFF9A9A9A),
-                                fontSize = 12.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                            val name = LocalLibrary.folderDisplayName(folder)
+                            Text(name, color = AppText, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                "$folder · ${pluralStringResource(R.plurals.local_files_count, count, count)}",
+                                color = Color(0xFF9A9A9A),
+                                fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            )
                         }
-                        androidx.compose.material3.Switch(
+                        Switch(
                             checked = shown,
                             onCheckedChange = {
-                                com.music.spotui.data.local.LocalFolders.set(context, folder, it)
+                                LocalFolders.set(context, folder, it)
                                 version++
                                 onChanged()
                             },
-                            colors = androidx.compose.material3.SwitchDefaults.colors(checkedTrackColor = AppAccent),
+                            colors = SwitchDefaults.colors(checkedTrackColor = AppAccent),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Allows users to mark/unmark any visible device folder as an Audiobook folder. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun LocalAudiobookFoldersSheet(onChanged: () -> Unit, onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    var folders by remember { mutableStateOf<List<LocalDeviceFolder>>(emptyList()) }
+    var version by remember { mutableStateOf(0) }
+    LaunchedEffect(Unit) {
+        folders = LocalLibrary.groupFolders(LocalMusic.tracks(context))
+    }
+    LookSheet(onDismissRequest = onDismiss, containerColor = tone(0xFF282828)) {
+        Column(Modifier.navigationBarsPadding().padding(bottom = 16.dp)) {
+            Text(
+                stringResource(R.string.local_audiobooks_folders_title), color = AppText, fontSize = 18.sp, fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(horizontal = 20.dp),
+            )
+            Text(
+                stringResource(R.string.local_audiobooks_folders_detail), color = AppMuted, fontSize = 13.sp,
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
+            )
+            LazyColumn {
+                items(folders, key = { it.path }) { df ->
+                    @Suppress("UNUSED_EXPRESSION") version
+                    val autoDetected = df.tracks.any { LocalMusic.isAudiobookFile(it.folder, it.fileName, it.isAudiobook) }
+                    val enabled = LocalAudiobookFolders.isAudiobookFolder(context, df.path, autoDetected)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(df.name, color = AppText, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            val count = df.tracks.size
+                            Text(
+                                "${df.path.ifBlank { "/" }} · ${pluralStringResource(R.plurals.local_files_count, count, count)}",
+                                color = Color(0xFF9A9A9A),
+                                fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        Switch(
+                            checked = enabled,
+                            onCheckedChange = {
+                                LocalAudiobookFolders.set(context, df.path, it)
+                                version++
+                                onChanged()
+                            },
+                            colors = SwitchDefaults.colors(checkedTrackColor = AppAccent),
                         )
                     }
                 }

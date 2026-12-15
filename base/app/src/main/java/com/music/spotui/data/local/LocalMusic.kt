@@ -35,6 +35,12 @@ data class LocalTrack(
     val speech: Boolean = false,
     /** The stream's MIME type when its address does not tell it (an HLS radio station), null otherwise. */
     val mimeType: String? = null,
+    /** MediaStore album id (0 when unknown or not from MediaStore). */
+    val albumId: Long = 0L,
+    /** Display file name on the device (used for .m4b detection and natural chapter sorting). */
+    val fileName: String = "",
+    /** True when the track is a local audiobook file or lives in a folder marked as audiobooks. */
+    val isAudiobook: Boolean = false,
 )
 
 /** The device's music files, read through MediaStore (no file access beyond audio). */
@@ -48,14 +54,42 @@ object LocalMusic {
 
     @Volatile private var cache: List<LocalTrack>? = null
 
+    private val audiobookPathRegex = Regex(
+        """(?i)(audiobooks?|audio ?books?|livres? audio|hörbücher|hörbuch|audiolibros?|audiolibri)"""
+    )
+
+    internal fun isAudiobookFile(folder: String, fileName: String, isAudiobookFlag: Boolean): Boolean {
+        if (isAudiobookFlag) return true
+        if (fileName.endsWith(".m4b", ignoreCase = true)) return true
+        return folder.split('/').any { seg ->
+            val clean = seg.trim()
+            clean.isNotEmpty() && audiobookPathRegex.matches(clean)
+        }
+    }
+
     /** The tracks shown in Local Files: all of them but those of the folders left out ([LocalFolders]). */
     suspend fun tracks(context: Context, refresh: Boolean = false): List<LocalTrack> {
         val all = allTracks(context, refresh)
         val out = LocalFolders.excluded(context, all.map { it.folder }.toSet())
-        return if (out.isEmpty()) all else all.filter { it.folder !in out }
+        val visible = if (out.isEmpty()) all else all.filter { it.folder !in out }
+        val includedBooks = LocalAudiobookFolders.included(context)
+        val excludedBooks = LocalAudiobookFolders.excluded(context)
+        if (includedBooks.isEmpty() && excludedBooks.isEmpty()) return visible
+        return visible.map { t ->
+            val effectiveBook = when {
+                t.folder in includedBooks -> true
+                t.folder in excludedBooks -> false
+                else -> t.isAudiobook
+            }
+            if (effectiveBook == t.isAudiobook) t
+            else t.copy(
+                isAudiobook = effectiveBook,
+                speech = effectiveBook || (t.speech && !t.isAudiobook),
+            )
+        }
     }
 
-    /** Every folder holding music, with its number of tracks, by name. */
+    /** Every folder holding audio files, with its number of tracks, by name. */
     suspend fun folders(context: Context): List<Pair<String, Int>> =
         allTracks(context).groupingBy { it.folder }.eachCount().toList().sortedBy { it.first.lowercase() }
 
@@ -68,6 +102,7 @@ object LocalMusic {
             MediaStore.Audio.Media.ALBUM, MediaStore.Audio.Media.DURATION, MediaStore.Audio.Media.ALBUM_ID,
             MediaStore.Audio.Media.RELATIVE_PATH, MediaStore.Audio.Media.TRACK,
             MediaStore.Audio.Media.IS_PODCAST, MediaStore.Audio.Media.IS_AUDIOBOOK,
+            MediaStore.Audio.Media.DISPLAY_NAME,
         )
         val out = ArrayList<LocalTrack>()
         // Android's index decides what is "music": a phone full of recorded or downloaded audio can
@@ -77,6 +112,7 @@ object LocalMusic {
         val notSystem = listOf("Ringtones", "Notifications", "Alarms", "Android")
             .joinToString(" AND ") { "${MediaStore.Audio.Media.RELATIVE_PATH} NOT LIKE '$it/%'" }
         val selection = "(${MediaStore.Audio.Media.IS_MUSIC} != 0 AND ${MediaStore.Audio.Media.DURATION} >= 30000)" +
+            " OR (${MediaStore.Audio.Media.IS_AUDIOBOOK} != 0 AND ${MediaStore.Audio.Media.DURATION} >= 5000)" +
             " OR (${MediaStore.Audio.Media.DURATION} >= 20000" +
             " AND ${MediaStore.Audio.Media.RELATIVE_PATH} IS NOT NULL AND $notSystem)"
         context.contentResolver.query(
@@ -94,9 +130,16 @@ object LocalMusic {
             val iTrack = c.getColumnIndex(MediaStore.Audio.Media.TRACK)
             val iPodcast = c.getColumnIndex(MediaStore.Audio.Media.IS_PODCAST)
             val iBook = c.getColumnIndex(MediaStore.Audio.Media.IS_AUDIOBOOK)
+            val iDisplay = c.getColumnIndex(MediaStore.Audio.Media.DISPLAY_NAME)
             while (c.moveToNext()) {
                 val id = c.getLong(iId)
+                val albumId = c.getLong(iAlbumId)
                 val artist = c.getString(iArtist)?.takeIf { it != MediaStore.UNKNOWN_STRING }.orEmpty()
+                val folder = if (iPath >= 0) c.getString(iPath).orEmpty() else ""
+                val fileName = if (iDisplay >= 0) c.getString(iDisplay).orEmpty() else ""
+                val isPodcast = iPodcast >= 0 && c.getInt(iPodcast) != 0
+                val isBookFlag = iBook >= 0 && c.getInt(iBook) != 0
+                val isBook = isAudiobookFile(folder, fileName, isBookFlag)
                 out += LocalTrack(
                     id = id,
                     uri = ContentUris.withAppendedId(collection, id),
@@ -104,10 +147,13 @@ object LocalMusic {
                     artist = artist,
                     album = c.getString(iAlbum).orEmpty(),
                     durationMs = c.getLong(iDur),
-                    artUri = ContentUris.withAppendedId(Uri.parse("content://media/external/audio/albumart"), c.getLong(iAlbumId)),
-                    folder = if (iPath >= 0) c.getString(iPath).orEmpty() else "",
+                    artUri = ContentUris.withAppendedId(Uri.parse("content://media/external/audio/albumart"), albumId),
+                    folder = folder,
                     trackNo = if (iTrack >= 0 && !c.isNull(iTrack)) c.getInt(iTrack).coerceAtLeast(0) else 0,
-                    speech = (iPodcast >= 0 && c.getInt(iPodcast) != 0) || (iBook >= 0 && c.getInt(iBook) != 0),
+                    speech = isPodcast || isBook,
+                    albumId = albumId,
+                    fileName = fileName,
+                    isAudiobook = isBook,
                 )
             }
         }
@@ -164,5 +210,43 @@ object LocalFolders {
         val out = p.getStringSet(KEY_OUT, emptySet()).orEmpty().toMutableSet()
         if (shown) out -= folder else out += folder
         p.edit().putStringSet(KEY_OUT, out).apply()
+    }
+}
+
+/**
+ * Folders explicitly marked (or unmarked) as local audiobooks by the user, complementing
+ * automatic metadata/path detection ([LocalMusic.isAudiobookFile]).
+ */
+object LocalAudiobookFolders {
+    private const val PREFS = "local_audiobook_folders"
+    private const val KEY_IN = "included"
+    private const val KEY_OUT = "excluded"
+
+    private fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    fun included(context: Context): Set<String> =
+        prefs(context).getStringSet(KEY_IN, emptySet()).orEmpty()
+
+    fun excluded(context: Context): Set<String> =
+        prefs(context).getStringSet(KEY_OUT, emptySet()).orEmpty()
+
+    fun isAudiobookFolder(context: Context, folder: String, autoDetected: Boolean = false): Boolean = when (folder) {
+        in included(context) -> true
+        in excluded(context) -> false
+        else -> autoDetected
+    }
+
+    fun set(context: Context, folder: String, audiobook: Boolean) {
+        val p = prefs(context)
+        val inc = p.getStringSet(KEY_IN, emptySet()).orEmpty().toMutableSet()
+        val exc = p.getStringSet(KEY_OUT, emptySet()).orEmpty().toMutableSet()
+        if (audiobook) {
+            inc += folder
+            exc -= folder
+        } else {
+            inc -= folder
+            exc += folder
+        }
+        p.edit().putStringSet(KEY_IN, inc).putStringSet(KEY_OUT, exc).apply()
     }
 }

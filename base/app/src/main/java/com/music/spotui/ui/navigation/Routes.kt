@@ -31,6 +31,11 @@ sealed class Routes(
     object Equalizer : Routes(0, "Equalizer", "equalizer")
     object Folder : Routes(0, "Folder", "folder")
     object LocalPlaylist : Routes(0, "LocalPlaylist", "localplaylist")
+    object LocalArtist : Routes(0, "LocalArtist", "localartist")
+    object LocalAlbum : Routes(0, "LocalAlbum", "localalbum")
+    object LocalDeviceFolder : Routes(0, "LocalDeviceFolder", "localdevicefolder")
+    object LocalPlaylistFolder : Routes(0, "LocalPlaylistFolder", "localplaylistfolder")
+    object LocalAudiobook : Routes(0, "LocalAudiobook", "localaudiobook")
     object Category : Routes(0, "Category", "category")
     object NewReleases : Routes(0, "NewReleases", "newreleases")
     object Episodes : Routes(0, "Episodes", "episodes")
@@ -76,6 +81,21 @@ fun folderRoute(uri: String, name: String): String =
 
 /** A playlist kept on this phone (LocalPlaylists id). */
 fun localPlaylistRoute(id: String): String = "${Routes.LocalPlaylist.route}/${android.net.Uri.encode(id)}"
+
+/** A local artist detail screen inside Local Files. */
+fun localArtistRoute(key: String): String = "${Routes.LocalArtist.route}?key=${android.net.Uri.encode(key)}"
+
+/** A local album detail screen inside Local Files. */
+fun localAlbumRoute(key: String): String = "${Routes.LocalAlbum.route}?key=${android.net.Uri.encode(key)}"
+
+/** A device storage folder detail screen inside Local Files. */
+fun localDeviceFolderRoute(path: String): String = "${Routes.LocalDeviceFolder.route}?path=${android.net.Uri.encode(path)}"
+
+/** A user-created local playlist folder inside Local Files. */
+fun localPlaylistFolderRoute(id: String): String = "${Routes.LocalPlaylistFolder.route}/${android.net.Uri.encode(id)}"
+
+/** A local audiobook detail screen inside Local Files. */
+fun localAudiobookRoute(id: String): String = "${Routes.LocalAudiobook.route}/${android.net.Uri.encode(id)}"
 
 /** Builds a podcast-show route carrying the Spotify show id (and a display name). */
 fun showRoute(id: String, name: String = ""): String =

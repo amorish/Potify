@@ -231,11 +231,17 @@ object LocalPlayer {
             log("state ${stateName(state)} at ${p.currentPosition} ms, item ${p.currentMediaItemIndex + 1}/${p.mediaItemCount}")
             // Casting: this player keeps the queue only, stopped; the song plays on the device.
             if (CastPlayback.active && state != Player.STATE_IDLE) { p.stop(); return }
-            if (state == Player.STATE_READY) checkLength(p)
+            if (state == Player.STATE_READY) {
+                audiobookSeekSettled = true
+                checkLength(p)
+            }
             // A station's server that closes the stream: a drop like any other, never "the end".
             val station = current()?.takeIf { it.isRadio }
             if (state == Player.STATE_ENDED && station != null) { reconnectRadio(p, station); return }
-            if (state == Player.STATE_ENDED && !playAgain(p)) atEnd(p)
+            if (state == Player.STATE_ENDED && !playAgain(p)) {
+                if (!p.hasNextMediaItem()) saveAudiobookProgress(force = true, finished = true)
+                atEnd(p)
+            }
         }
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
             log("playWhenReady $playWhenReady (${PLAY_WHEN_READY_REASONS.getOrElse(reason - 1) { "reason $reason" }})")
@@ -251,7 +257,11 @@ object LocalPlayer {
         // Moves the player makes by itself (not a seek, not a song's end): logged, so a song
         // jumping elsewhere shows where it went and why.
         override fun onPositionDiscontinuity(old: Player.PositionInfo, new: Player.PositionInfo, reason: Int) {
-            if (reason == Player.DISCONTINUITY_REASON_SEEK) { mixMoved(); return }
+            if (reason == Player.DISCONTINUITY_REASON_SEEK) {
+                mixMoved()
+                saveAudiobookProgress(force = true)
+                return
+            }
             if (reason == Player.DISCONTINUITY_REASON_AUTO_TRANSITION) return
             log("moved by the player from ${old.positionMs} to ${new.positionMs} ms (reason $reason), item ${new.mediaItemIndex + 1}")
         }
@@ -261,6 +271,12 @@ object LocalPlayer {
             log("isPlaying $isPlaying at ${p.currentPosition} ms")
             if (isPlaying) errors.played()
             if (isPlaying) tick.run()
+            handler.removeCallbacks(audiobookTick)
+            if (isPlaying && listUri.startsWith(com.music.spotui.data.local.LocalAudiobookProgress.CONTEXT_PREFIX)) {
+                handler.postDelayed(audiobookTick, AUDIOBOOK_SAVE_MS)
+            } else if (!isPlaying) {
+                saveAudiobookProgress(force = true)
+            }
             // A station that plays on for a while has its reconnect tries back (see reconnectRadio).
             handler.removeCallbacks(radioSteady)
             if (isPlaying && current()?.isRadio == true) handler.postDelayed(radioSteady, RADIO_STEADY_MS)
@@ -282,6 +298,7 @@ object LocalPlayer {
             // A song to play again that the player went past by itself: put back, never followed.
             if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO && wentPastRepeat(p, p.previousMediaItemIndex)) return
             if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO || reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT) startsAtZero(p)
+            saveAudiobookProgress(force = true)
             if (skipHidden(p, reason)) return
             prefetchNext(p); continueIfLast(p)
         }
@@ -510,6 +527,8 @@ object LocalPlayer {
      * is put there paused (another source picked for it while it was paused), the user's play starts it.
      */
     fun play(list: List<LocalTrack>, index: Int, shuffle: Boolean = false, context: String? = null, contextUri: String = "", startMs: Long = 0L, continues: Boolean = false, paused: Boolean = false) {
+        saveAudiobookProgress(force = true)
+        handler.removeCallbacks(audiobookTick)
         MixedPlaylistQueue.clear()
         if (list.isEmpty()) return
         // Another song picked: repeat once was for the song left.
@@ -541,6 +560,7 @@ object LocalPlayer {
         if (whole) { tracks.clear(); tracks.addAll(order); unshuffled = all.filterNot(isQueued) }
         listName = context ?: Graph.app.getString(app.myspoti.engine.R.string.local_files_title)
         listUri = contextUri
+        audiobookSeekSettled = startMs <= 0L
         active.value = true
         endFade()
         val p = player()
@@ -566,6 +586,8 @@ object LocalPlayer {
     /** Back to Spotify: stop and forget the local queue. */
     fun stop() {
         if (!active.value) return
+        saveAudiobookProgress(force = true)
+        handler.removeCallbacks(audiobookTick)
         CastPlayback.stop(back = false)
         endFade()
         active.value = false
@@ -1682,7 +1704,10 @@ object LocalPlayer {
     }
     /** The sleep timer's fade: the player's volume (a crossfade owns it while it runs, the fade then goes on after it). */
     fun setGain(gain: Float) { if (outgoing == null && mix == null) exo?.volume = gain }
-    fun pause() { if (CastPlayback.active) CastPlayback.pause() else exo?.pause() }
+    fun pause() {
+        saveAudiobookProgress(force = true)
+        if (CastPlayback.active) CastPlayback.pause() else exo?.pause()
+    }
     private var lastNextAtMs = 0L
     fun next() {
         val now = android.os.SystemClock.elapsedRealtime()
@@ -1752,7 +1777,9 @@ object LocalPlayer {
             // Within the length the player knows: Spotify's (or an extension's) is not the audio's.
             val to = LocalRepeat.seekTarget(ms, known)
             if (to != ms) log("seek to $ms ms kept within the audio's $known ms")
+            audiobookSeekSettled = true
             p.seekTo(to)
+            saveAudiobookProgress(force = true, overridePosMs = to)
             // The crossfade's next look was timed from the old place.
             if (p.isPlaying) { handler.removeCallbacks(tick); handler.post(tick) }
         }
@@ -2337,5 +2364,41 @@ object LocalPlayer {
         SongPlayer.onLocalQueue(t, upcoming(), queuedCount())
         AccountSync.localQueueChanged()
         updateCue()
+    }
+
+    // ── Local Audiobook Resume Tracking ──
+
+    private const val AUDIOBOOK_SAVE_MS = 5_000L
+    private var lastAudiobookSaveAtMs = 0L
+    private var audiobookSeekSettled = true
+
+    private val audiobookTick: Runnable = object : Runnable {
+        override fun run() {
+            handler.removeCallbacks(this)
+            if (!active.value || !listUri.startsWith(com.music.spotui.data.local.LocalAudiobookProgress.CONTEXT_PREFIX)) return
+            saveAudiobookProgress(force = false)
+            if (isPlaying()) handler.postDelayed(this, AUDIOBOOK_SAVE_MS)
+        }
+    }
+
+    private fun saveAudiobookProgress(force: Boolean, finished: Boolean = false, overridePosMs: Long? = null) {
+        if (!active.value) return
+        if (!listUri.startsWith(com.music.spotui.data.local.LocalAudiobookProgress.CONTEXT_PREFIX)) return
+        if (!audiobookSeekSettled && !finished && overridePosMs == null) return
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (!force && now - lastAudiobookSaveAtMs < 4_000L) return
+        val t = current() ?: return
+        val bookId = listUri.removePrefix(com.music.spotui.data.local.LocalAudiobookProgress.CONTEXT_PREFIX)
+        val pos = (overridePosMs ?: position()).coerceAtLeast(0L)
+        val dur = duration().coerceAtLeast(t.durationMs)
+        lastAudiobookSaveAtMs = now
+        com.music.spotui.data.local.LocalAudiobookProgress.save(
+            bookId = bookId,
+            chapterUri = t.uri.toString(),
+            chapterTitle = t.title,
+            positionMs = pos,
+            durationMs = dur,
+            finished = finished,
+        )
     }
 }
