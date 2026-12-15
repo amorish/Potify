@@ -52,7 +52,7 @@
 
 ## Download & Setup
 
-1. Grab the latest APK matching your device (`arm64`, `arm32`, `universal`, or `TV`) from [GitHub Releases](https://github.com/amorish/Potify/releases/latest), or track this repository in **Obtainium**.
+1. Grab the latest APK matching your device (`arm64`, `arm32`, `universal`, or `TV`) from [GitHub Releases](https://github.com/jasonbburks/Potify/releases/latest), or track this repository in **Obtainium**.
 2. Install on **Android 10+** and sign in with your Spotify account (or choose **No account** for offline/extension playback).
 3. In-app updates can also be checked anytime inside **Settings -> About**.
 
