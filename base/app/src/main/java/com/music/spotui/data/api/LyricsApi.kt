@@ -31,7 +31,7 @@ import java.net.URLEncoder
  */
 object LyricsApi {
     private const val LRCLIB = "https://lrclib.net/api"
-    private const val UA = "Potify (https://github.com/amorish/Potify)"
+    private const val UA = "Potify (https://github.com/jasonbburks/Potify)"
 
     /** What the resolver needs to know about a track. */
     data class Track(
