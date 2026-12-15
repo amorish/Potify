@@ -52,18 +52,29 @@
 
 ## Download & Setup
 
-### Direct APK Downloads (Latest Release)
+<!-- RELEASE_LINKS_START -->
+### Direct APK Downloads (Latest Release: `v1.4.1`)
 
-| Architecture | Description | Release Asset |
+| Architecture | Description | Direct Download |
 | :--- | :--- | :--- |
-| **ARMv8 (`arm64-v8a`)** | Modern 64-bit Android phones & tablets (recommended) | [`Potify-<version>-arm64.apk`](https://github.com/jasonbburks/Potify/releases/latest) |
-| **ARMv7 (`armeabi-v7a`)** | Older 32-bit Android devices | [`Potify-<version>-arm32.apk`](https://github.com/jasonbburks/Potify/releases/latest) |
-| **Universal** | Both ARMv8 + ARMv7 in one APK | [`Potify-<version>-universal.apk`](https://github.com/jasonbburks/Potify/releases/latest) |
-| **Android TV** | TV build | [`Potify-<version>-TV.apk`](https://github.com/jasonbburks/Potify/releases/latest) |
+| **ARMv8 (`arm64-v8a`)** | Modern 64-bit Android phones & tablets (recommended) | [`Potify-1.4.1-arm64.apk`](https://github.com/jasonbburks/Potify/releases/download/v1.4.1/Potify-1.4.1-arm64.apk) |
+| **ARMv7 (`armeabi-v7a`)** | Older 32-bit Android devices | [`Potify-1.4.1-arm32.apk`](https://github.com/jasonbburks/Potify/releases/download/v1.4.1/Potify-1.4.1-arm32.apk) |
+| **Universal** | Both ARMv8 + ARMv7 in one APK | [`Potify-1.4.1-universal.apk`](https://github.com/jasonbburks/Potify/releases/download/v1.4.1/Potify-1.4.1-universal.apk) |
+| **Android TV** | TV build | [`Potify-1.4.1-TV.apk`](https://github.com/jasonbburks/Potify/releases/download/v1.4.1/Potify-1.4.1-TV.apk) |
+<!-- RELEASE_LINKS_END -->
 
-1. Download the APK matching your device from [GitHub Releases](https://github.com/jasonbburks/Potify/releases/latest), track this repository in **Obtainium**, or download debug APKs (`potify-debug-armv8`, `potify-debug-armv7`, or `potify-debug-universal`) from [GitHub Actions](https://github.com/jasonbburks/Potify/actions).
+### Latest Development Builds (`main`, unwrapped `.apk`)
+
+| Architecture | Direct Download |
+| :--- | :--- |
+| **ARMv8 (`arm64-v8a`)** | [`Potify-Debug-arm64.apk`](https://github.com/jasonbburks/Potify/releases/download/nightly/Potify-Debug-arm64.apk) |
+| **ARMv7 (`armeabi-v7a`)** | [`Potify-Debug-arm32.apk`](https://github.com/jasonbburks/Potify/releases/download/nightly/Potify-Debug-arm32.apk) |
+| **Universal** | [`Potify-Debug-universal.apk`](https://github.com/jasonbburks/Potify/releases/download/nightly/Potify-Debug-universal.apk) |
+| **Android TV** | [`Potify-Debug-TV.apk`](https://github.com/jasonbburks/Potify/releases/download/nightly/Potify-Debug-TV.apk) |
+
+1. Download the APK matching your device above (or browse all builds on [GitHub Releases](https://github.com/jasonbburks/Potify/releases)), or track this repository in **Obtainium**.
 2. Install on **Android 10+** and sign in with your Spotify account (or choose **No account** for offline/extension playback).
-3. In-app updates can also be checked anytime inside **Settings -> About**.
+3. Release builds check for in-app updates automatically and anytime inside **Settings -> About**.
 
 ## Building
 

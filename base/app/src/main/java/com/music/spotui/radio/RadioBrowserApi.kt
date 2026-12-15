@@ -72,7 +72,7 @@ object RadioBrowserApi {
     private const val SHUFFLE_DRAWS = 2
     private const val SHUFFLE_POOL = 30
     private const val SHUFFLE_MIN_VOTES = 5
-    private const val USER_AGENT = "Potify/1.0 (Live Radio module; +https://github.com/amorish/Potify)"
+    private const val USER_AGENT = "Potify/1.0 (Live Radio module; +https://github.com/jasonbburks/Potify)"
     private val UUID = Regex("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
 
     private val json = Json { ignoreUnknownKeys = true }

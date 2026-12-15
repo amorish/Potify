@@ -2,6 +2,12 @@
 
 Each release on GitHub shows its section below. The app shows it too when it offers the update. Every detail: [docs/CHANGELOG-full.md](docs/CHANGELOG-full.md).
 
+## 1.4.2
+
+- **Local Files Library & Audiobooks**: Added organized Local Files tabs (songs, playlists, albums, artists, audiobooks, and folders), playlist folder support, and saved audiobook playback progress.
+- **HTTP Live Radio Support**: Allowed HTTP Live Radio streams alongside HTTPS stations in the radio directory and player.
+- **Updater & Release Polish**: Filtered direct-download sections from in-app update notes, updated repository links for `jasonbburks/Potify`, and split CI debug APK builds by ABI.
+
 ## 1.4.1
 
 - **Room (Listen Together)**: Added Room listening sessions inside Devices & Connect, allowing you to scan a QR code or paste an invite link to join friends, with clearer error notices when a link is invalid.

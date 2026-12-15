@@ -81,6 +81,90 @@ jobs:
           retention-days: 14
           if-no-files-found: error
 
+  nightly:
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && !startsWith(github.ref, 'refs/tags/v'))
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: nightly-release-${{ github.repository }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Download ARMv8 Debug APK
+        uses: actions/download-artifact@v7
+        with:
+          name: potify-debug-armv8
+          path: nightly-raw/armv8
+
+      - name: Download ARMv7 Debug APK
+        uses: actions/download-artifact@v7
+        with:
+          name: potify-debug-armv7
+          path: nightly-raw/armv7
+
+      - name: Download Universal Debug APK
+        uses: actions/download-artifact@v7
+        with:
+          name: potify-debug-universal
+          path: nightly-raw/universal
+
+      - name: Prepare unwrapped debug APKs
+        working-directory: .
+        run: |
+          mkdir -p nightly-apks
+          find nightly-raw/armv8 -type f -name '*arm64-v8a*.apk' -exec cp {} nightly-apks/Potify-Debug-arm64.apk \;
+          find nightly-raw/armv7 -type f -name '*armeabi-v7a*.apk' -exec cp {} nightly-apks/Potify-Debug-arm32.apk \;
+          find nightly-raw/universal -type f -name '*universal*.apk' -exec cp {} nightly-apks/Potify-Debug-universal.apk \;
+          cp nightly-apks/Potify-Debug-universal.apk nightly-apks/Potify-Debug-TV.apk
+          for f in Potify-Debug-arm64.apk Potify-Debug-arm32.apk Potify-Debug-universal.apk Potify-Debug-TV.apk; do
+            test -s "nightly-apks/$f" || { echo "::error::Missing nightly-apks/$f"; exit 1; }
+          done
+          ls -lh nightly-apks/
+
+      - name: Remove previous nightly APKs and move tag
+        working-directory: .
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          DELETED_ASSETS=$(gh api "/repos/$GITHUB_REPOSITORY/releases/tags/nightly" --jq '[.assets[] | select(.name | endswith(".apk")) | "\(.id)=\(.download_count)"] | join(",")' 2>/dev/null || true)
+          if gh release view "nightly" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            for asset in $(gh release view "nightly" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name | select(endswith(".apk"))'); do
+              gh release delete-asset "nightly" "$asset" --repo "$GITHUB_REPOSITORY" --yes
+            done
+          fi
+          echo "DELETED_ASSETS=$DELETED_ASSETS" >> "$GITHUB_ENV"
+          git tag -f nightly "${{ github.sha }}"
+          git push -f origin nightly
+
+      - uses: softprops/action-gh-release@v3
+        with:
+          tag_name: nightly
+          name: Nightly Debug Builds (main)
+          files: nightly-apks/*.apk
+          prerelease: true
+          body: |
+            Automated unwrapped debug APKs built from `${{ github.sha }}` on `main`.
+
+            - **ARMv8 (`arm64-v8a`)**: `Potify-Debug-arm64.apk`
+            - **ARMv7 (`armeabi-v7a`)**: `Potify-Debug-arm32.apk`
+            - **Universal**: `Potify-Debug-universal.apk`
+            - **Android TV**: `Potify-Debug-TV.apk`
+
+            > Debug builds use the debug signing key and do not check for in-app updates.
+
+      - name: Update downloads badge
+        working-directory: .
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cp .github/scripts/update_downloads_badge.py /tmp/update_downloads_badge.py
+          python3 /tmp/update_downloads_badge.py --publish \
+            --commit-message "Preserve replaced nightly APK downloads and update badge" \
+            --deleted-assets "${DELETED_ASSETS:-}"
+
   release:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: build
@@ -153,7 +237,7 @@ jobs:
           awk -v v="$VERSION" '$0 == "## " v {f=1; next} /^## / && f {exit} f' ../CHANGELOG.md > release-notes-body.md
           # A beta without its own section: the CHANGELOG lines added since the previous tag,
           # else (first beta) the section of the version it leads to.
-          PREVIOUS="$(git describe --tags --abbrev=0 "$GITHUB_REF_NAME^" 2>/dev/null || true)"
+          PREVIOUS="$(git describe --tags --match "v*" --abbrev=0 "$GITHUB_REF_NAME^" 2>/dev/null || true)"
           if [ ! -s release-notes-body.md ] && [ "$VERSION" != "${VERSION%%-*}" ] && [ -n "$PREVIOUS" ]; then
             git diff "$PREVIOUS" "$GITHUB_REF_NAME" -- ../CHANGELOG.md | grep '^+- ' | sed 's/^+//' > release-notes-body.md || true
           fi
@@ -206,5 +290,33 @@ jobs:
           python3 /tmp/update_downloads_badge.py --publish \
             --commit-message "Preserve replaced APK downloads and update badge" \
             --deleted-assets "${DELETED_ASSETS:-}"
+
+      - name: Update README download links
+        if: ${{ !contains(github.ref_name, '-') }}
+        working-directory: .
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          for attempt in 1 2 3; do
+            git fetch origin main
+            git checkout -f -B main origin/main
+            python3 .github/scripts/update_readme_downloads.py \
+              --repo "$GITHUB_REPOSITORY" \
+              --tag "$GITHUB_REF_NAME" \
+              --version "$VERSION"
+            if git diff --quiet README.md; then
+              echo "README.md already up to date for $GITHUB_REF_NAME."
+              exit 0
+            fi
+            git add README.md
+            git commit -m "Update README download links for $GITHUB_REF_NAME [skip ci]"
+            if git push origin main; then
+              echo "Updated README.md download links on main for $GITHUB_REF_NAME."
+              exit 0
+            fi
+          done
+          echo "::error::Failed to push README.md update after 3 attempts"
+          exit 1
 
 
