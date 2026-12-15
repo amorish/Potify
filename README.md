@@ -54,14 +54,14 @@
 
 ### Direct APK Downloads (Latest Release)
 
-| Architecture | Description | Download |
+| Architecture | Description | Release Asset |
 | :--- | :--- | :--- |
-| **ARMv8 (`arm64-v8a`)** | Modern 64-bit Android phones & tablets (recommended) | [Download `Potify-ARMv8.apk`](https://github.com/jasonbburks/Potify/releases/latest/download/Potify-ARMv8.apk) |
-| **ARMv7 (`armeabi-v7a`)** | Older 32-bit Android devices | [Download `Potify-ARMv7.apk`](https://github.com/jasonbburks/Potify/releases/latest/download/Potify-ARMv7.apk) |
-| **Universal** | Both ARMv8 + ARMv7 in one APK | [Download `Potify-universal.apk`](https://github.com/jasonbburks/Potify/releases/latest/download/Potify-universal.apk) |
-| **Android TV** | TV build | [Download `Potify-TV.apk`](https://github.com/jasonbburks/Potify/releases/latest/download/Potify-TV.apk) |
+| **ARMv8 (`arm64-v8a`)** | Modern 64-bit Android phones & tablets (recommended) | [`Potify-<version>-arm64.apk`](https://github.com/jasonbburks/Potify/releases/latest) |
+| **ARMv7 (`armeabi-v7a`)** | Older 32-bit Android devices | [`Potify-<version>-arm32.apk`](https://github.com/jasonbburks/Potify/releases/latest) |
+| **Universal** | Both ARMv8 + ARMv7 in one APK | [`Potify-<version>-universal.apk`](https://github.com/jasonbburks/Potify/releases/latest) |
+| **Android TV** | TV build | [`Potify-<version>-TV.apk`](https://github.com/jasonbburks/Potify/releases/latest) |
 
-1. Download the APK matching your device above (or browse all builds on [GitHub Releases](https://github.com/jasonbburks/Potify/releases/latest)), track this repository in **Obtainium**, or download split debug APKs (`potify-debug-armv8` / `potify-debug-armv7`) from [GitHub Actions](https://github.com/jasonbburks/Potify/actions).
+1. Download the APK matching your device from [GitHub Releases](https://github.com/jasonbburks/Potify/releases/latest), track this repository in **Obtainium**, or download debug APKs (`potify-debug-armv8`, `potify-debug-armv7`, or `potify-debug-universal`) from [GitHub Actions](https://github.com/jasonbburks/Potify/actions).
 2. Install on **Android 10+** and sign in with your Spotify account (or choose **No account** for offline/extension playback).
 3. In-app updates can also be checked anytime inside **Settings -> About**.
 

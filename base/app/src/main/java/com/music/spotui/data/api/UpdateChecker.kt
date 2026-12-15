@@ -208,7 +208,9 @@ object UpdateChecker {
      * without GitHub's generated part, Markdown emphasis or link syntax.
      */
     fun cleanNotes(body: String): String = body
-        .substringBefore("**Full Changelog**").substringBefore("## What's Changed")
+        .substringBefore("### Direct APK Downloads")
+        .substringBefore("**Full Changelog**")
+        .substringBefore("## What's Changed")
         .lines().map { it.trimEnd() }
         .map { line ->
             line.replace(Regex("!\\[[^]]*]\\([^)]+\\)"), "")

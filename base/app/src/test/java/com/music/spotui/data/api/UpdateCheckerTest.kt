@@ -59,7 +59,7 @@ class UpdateCheckerTest {
         assertTrue(UpdateChecker.isNewer("2.0.2-beta.1", "2.0.1-beta.9"))
     }
     @Test fun notesKeepTheChangelogSectionAsPlainLines() {
-        val body = "![Potify](https://example.com/banner.png)\n\n- **Local Files**: a `folder`\n  - nested [link](https://x.y)\n\n**Full Changelog**: https://github.com/a/b/compare/v1...v2"
+        val body = "![Potify](https://example.com/banner.png)\n\n- **Local Files**: a `folder`\n  - nested [link](https://x.y)\n\n### Direct APK Downloads\n- **ARMv8**: [Potify-1.4.1-arm64.apk](https://x.y/a.apk)\n\n**Full Changelog**: https://github.com/a/b/compare/v1...v2"
         assertEquals("• Local Files: a folder\n  • nested link", UpdateChecker.cleanNotes(body))
     }
     @Test fun findsThisAppsApkForThisChannelAndAbi() {

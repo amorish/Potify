@@ -138,12 +138,6 @@ jobs:
             -PappVersionName="$VERSION" \
             -PappVersionCode="$VERSION_CODE" \
             -PupdateRepo="$GITHUB_REPOSITORY"
-          if [[ "$VERSION" != *-* ]]; then
-            cp "app/build/release-apks/Potify-$VERSION-arm64.apk" "app/build/release-apks/Potify-ARMv8.apk"
-            cp "app/build/release-apks/Potify-$VERSION-arm32.apk" "app/build/release-apks/Potify-ARMv7.apk"
-            cp "app/build/release-apks/Potify-$VERSION-universal.apk" "app/build/release-apks/Potify-universal.apk"
-            cp "app/build/release-apks/Potify-$VERSION-TV.apk" "app/build/release-apks/Potify-TV.apk"
-          fi
 
       - name: Verify release APKs
         run: |
