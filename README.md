@@ -11,14 +11,14 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/amorish/Potify/releases/latest"><img src="https://raw.githubusercontent.com/rubenpgrady/get-it-on-github/refs/heads/main/get-it-on-github.png" height="54" alt="Get it on GitHub" /></a>
-  <a href="https://apps.obtainium.imranr.dev/redirect?r=obtainium%3A%2F%2Fadd%2Fhttps%3A%2F%2Fgithub.com%2Famorish%2FPotify"><img src="https://raw.githubusercontent.com/ImranR98/Obtainium/refs/heads/main/assets/graphics/badge_obtainium.png" height="54" alt="Get it on Obtainium" /></a>
+  <a href="https://github.com/jasonbburks/Potify/releases/latest"><img src="https://raw.githubusercontent.com/rubenpgrady/get-it-on-github/refs/heads/main/get-it-on-github.png" height="54" alt="Get it on GitHub" /></a>
+  <a href="https://apps.obtainium.imranr.dev/redirect?r=obtainium%3A%2F%2Fadd%2Fhttps%3A%2F%2Fgithub.com%2Fjasonbburks%2FPotify"><img src="https://raw.githubusercontent.com/ImranR98/Obtainium/refs/heads/main/assets/graphics/badge_obtainium.png" height="54" alt="Get it on Obtainium" /></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/amorish/Potify/releases"><img src="https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Famorish%2FPotify%2Fbadges%2Fdownloads.json&style=flat-square" alt="Total Downloads" /></a>
-  <a href="https://github.com/amorish/Potify/releases/latest"><img src="https://img.shields.io/github/v/release/amorish/Potify?style=flat-square&color=1ED760&label=Release" alt="Latest Release" /></a>
-  <a href="LICENSE"><img src="https://img.shields.io/github/license/amorish/Potify?style=flat-square" alt="License: GPL-3.0" /></a>
+  <a href="https://github.com/jasonbburks/Potify/releases"><img src="https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fjasonbburks%2FPotify%2Fbadges%2Fdownloads.json&style=flat-square" alt="Total Downloads" /></a>
+  <a href="https://github.com/jasonbburks/Potify/releases/latest"><img src="https://img.shields.io/github/v/release/jasonbburks/Potify?style=flat-square&color=1ED760&label=Release" alt="Latest Release" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/jasonbburks/Potify?style=flat-square" alt="License: GPL-3.0" /></a>
   <img src="https://img.shields.io/badge/Android-10%2B-3DDC84?style=flat-square&logo=android&logoColor=white" alt="Android 10+" />
 </p>
 
@@ -42,17 +42,26 @@
 
 ## Star History
 
-<a href="https://star-history.com/#amorish/Potify&Date">
+<a href="https://star-history.com/#jasonbburks/Potify&Date">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=amorish/Potify&type=Date&theme=dark" />
-    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=amorish/Potify&type=Date" />
-    <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=amorish/Potify&type=Date" />
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=jasonbburks/Potify&type=Date&theme=dark" />
+    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=jasonbburks/Potify&type=Date" />
+    <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=jasonbburks/Potify&type=Date" />
   </picture>
 </a>
 
 ## Download & Setup
 
-1. Grab the latest APK matching your device (`arm64`, `arm32`, `universal`, or `TV`) from [GitHub Releases](https://github.com/amorish/Potify/releases/latest), or track this repository in **Obtainium**.
+### Direct APK Downloads (Latest Release)
+
+| Architecture | Description | Download |
+| :--- | :--- | :--- |
+| **ARMv8 (`arm64-v8a`)** | Modern 64-bit Android phones & tablets (recommended) | [Download `Potify-ARMv8.apk`](https://github.com/jasonbburks/Potify/releases/latest/download/Potify-ARMv8.apk) |
+| **ARMv7 (`armeabi-v7a`)** | Older 32-bit Android devices | [Download `Potify-ARMv7.apk`](https://github.com/jasonbburks/Potify/releases/latest/download/Potify-ARMv7.apk) |
+| **Universal** | Both ARMv8 + ARMv7 in one APK | [Download `Potify-universal.apk`](https://github.com/jasonbburks/Potify/releases/latest/download/Potify-universal.apk) |
+| **Android TV** | TV build | [Download `Potify-TV.apk`](https://github.com/jasonbburks/Potify/releases/latest/download/Potify-TV.apk) |
+
+1. Download the APK matching your device above (or browse all builds on [GitHub Releases](https://github.com/jasonbburks/Potify/releases/latest)), track this repository in **Obtainium**, or download split debug APKs (`potify-debug-armv8` / `potify-debug-armv7`) from [GitHub Actions](https://github.com/jasonbburks/Potify/actions).
 2. Install on **Android 10+** and sign in with your Spotify account (or choose **No account** for offline/extension playback).
 3. In-app updates can also be checked anytime inside **Settings -> About**.
 

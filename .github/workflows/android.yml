@@ -54,12 +54,32 @@ jobs:
         if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
         run: ./gradlew assembleDebug
 
-      - uses: actions/upload-artifact@v7
+      - name: Upload ARMv8 (arm64-v8a) Debug APK
         if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+        uses: actions/upload-artifact@v7
         with:
-          name: potify-debug
-          path: base/app/build/outputs/apk/debug/*.apk
+          name: potify-debug-armv8
+          path: base/app/build/outputs/apk/debug/*arm64-v8a*.apk
           retention-days: 14
+          if-no-files-found: error
+
+      - name: Upload ARMv7 (armeabi-v7a) Debug APK
+        if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: potify-debug-armv7
+          path: base/app/build/outputs/apk/debug/*armeabi-v7a*.apk
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: Upload Universal Debug APK
+        if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: potify-debug-universal
+          path: base/app/build/outputs/apk/debug/*universal*.apk
+          retention-days: 14
+          if-no-files-found: error
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
@@ -118,6 +138,12 @@ jobs:
             -PappVersionName="$VERSION" \
             -PappVersionCode="$VERSION_CODE" \
             -PupdateRepo="$GITHUB_REPOSITORY"
+          if [[ "$VERSION" != *-* ]]; then
+            cp "app/build/release-apks/Potify-$VERSION-arm64.apk" "app/build/release-apks/Potify-ARMv8.apk"
+            cp "app/build/release-apks/Potify-$VERSION-arm32.apk" "app/build/release-apks/Potify-ARMv7.apk"
+            cp "app/build/release-apks/Potify-$VERSION-universal.apk" "app/build/release-apks/Potify-universal.apk"
+            cp "app/build/release-apks/Potify-$VERSION-TV.apk" "app/build/release-apks/Potify-TV.apk"
+          fi
 
       - name: Verify release APKs
         run: |
@@ -139,10 +165,21 @@ jobs:
           fi
           [ -s release-notes-body.md ] || awk -v v="${VERSION%%-*}" '$0 == "## " v {f=1; next} /^## / && f {exit} f' ../CHANGELOG.md > release-notes-body.md
           [ -s release-notes-body.md ] || echo "See the commits since the previous release." > release-notes-body.md
+          PREFIX="Potify"
+          if [[ "$VERSION" == *-* ]]; then
+            PREFIX="Potify-Beta"
+          fi
+          BASE_DL="https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME"
           {
             echo "![Potify](https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_REF_NAME/docs/brand/banner_github_potify.png)"
             echo ""
             cat release-notes-body.md
+            echo ""
+            echo "### Direct APK Downloads"
+            echo "- **ARMv8 (64-bit / \`arm64-v8a\`)**: [$PREFIX-$VERSION-arm64.apk]($BASE_DL/$PREFIX-$VERSION-arm64.apk)"
+            echo "- **ARMv7 (32-bit / \`armeabi-v7a\`)**: [$PREFIX-$VERSION-arm32.apk]($BASE_DL/$PREFIX-$VERSION-arm32.apk)"
+            echo "- **Universal (ARMv8 + ARMv7)**: [$PREFIX-$VERSION-universal.apk]($BASE_DL/$PREFIX-$VERSION-universal.apk)"
+            echo "- **Android TV**: [$PREFIX-$VERSION-TV.apk]($BASE_DL/$PREFIX-$VERSION-TV.apk)"
           } > release-notes.md
           cat release-notes.md
 
