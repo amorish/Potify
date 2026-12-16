@@ -218,10 +218,17 @@ jobs:
           # One build, every APK (ABI splits), same versionCode, named by :app:collectApks:
           # Potify-<version>-arm64.apk, -arm32.apk, -universal.apk, -TV.apk (betas: Potify-Beta-...).
           # The app's update check picks this phone's one (UpdateChecker.apkAsset).
-          ./gradlew assembleRelease :app:collectApks \
-            -PappVersionName="$VERSION" \
-            -PappVersionCode="$VERSION_CODE" \
-            -PupdateRepo="$GITHUB_REPOSITORY"
+          for attempt in 1 2 3; do
+            if ./gradlew assembleRelease :app:collectApks \
+              -PappVersionName="$VERSION" \
+              -PappVersionCode="$VERSION_CODE" \
+              -PupdateRepo="$GITHUB_REPOSITORY"; then
+              exit 0
+            fi
+            [ "$attempt" -eq 3 ] && exit 1
+            echo "Gradle release build attempt $attempt failed; retrying in 15s..."
+            sleep 15
+          done
 
       - name: Verify release APKs
         run: |
