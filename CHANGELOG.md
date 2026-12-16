@@ -2,6 +2,13 @@
 
 Each release on GitHub shows its section below. The app shows it too when it offers the update. Every detail: [docs/CHANGELOG-full.md](docs/CHANGELOG-full.md).
 
+## 1.4.3
+
+- **Free & Open Audiobooks (LibriVox, Internet Archive & YouTube)**: Added an **Audiobooks** search chip and `"Find free stream"` button on Spotify audiobook pages to stream or download public-domain audiobooks from LibriVox and Internet Archive or play full-length YouTube audiobooks with timestamp chapters, bookmarks, automatic resume progress, and offline chapters merged into **Local Files → Audiobooks**.
+- **Local Files Music & Audiobook Folders**: Added per-folder `Albums` / `Audiobooks` categorization in the Folders picker, strict separation across tabs and Shuffle/Play All queues, track-number album sorting, and singular/plural audiobook counts.
+- **YouTube Music Search, Artist Pages & Video Mode**: Added unified Spotify + YouTube Music search (`Both`, `Spotify`, `YouTube`), full YouTube Music artist pages, YouTube stream playback, and Music Video mode.
+- **Podcast Speed & Library Pinning**: Added `1x`–`3x` speech playback speed controls in the player and notification, audiobook chapters, and a three-dots menu to pin **New Episodes** to Your Library.
+
 ## 1.4.2
 
 - **Local Files Library & Audiobooks**: Added organized Local Files tabs (songs, playlists, albums, artists, audiobooks, and folders), playlist folder support, and saved audiobook playback progress.
