@@ -1053,4 +1053,16 @@
         <item quantity="one">%d album</item>
         <item quantity="other">%d albums</item>
     </plurals>
+    <plurals name="local_audiobooks_count">
+        <item quantity="one">%d audiobook</item>
+        <item quantity="other">%d audiobooks</item>
+    </plurals>
+    <string name="local_folders_add">Add folder</string>
+    <string name="local_folders_added_tag">Added folder</string>
+    <string name="local_folders_remove">Remove folder</string>
+    <string name="local_folder_type_albums">Albums</string>
+    <string name="local_folder_type_audiobooks">Audiobooks</string>
+    <string name="local_folders_add_category_title">Choose folder type</string>
+    <string name="local_folders_add_category_detail">Assign “%1$s” to Albums (music) or Audiobooks.</string>
+    <string name="local_folders_manage_detail">Add folders or assign each folder as Albums (music) or Audiobooks. Audiobook folders are kept separate from music tabs and queues.</string>
 </resources>

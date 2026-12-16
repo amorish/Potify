@@ -120,4 +120,109 @@ class LocalLibraryTest {
         LocalAudiobookFolders.set(ctx, "Audiobooks/Misclassified/", false)
         assertFalse(LocalAudiobookFolders.isAudiobookFolder(ctx, "Audiobooks/Misclassified/", autoDetected = true))
     }
+
+    @Test
+    fun folderCategoriesPersistAndDefaultLegacyAddedFoldersToAlbums() {
+        val ctx = RuntimeEnvironment.getApplication()
+        // Simulate a previously saved SAF folder JSON without a "category" field.
+        val prefs = ctx.getSharedPreferences("local_folders", android.content.Context.MODE_PRIVATE)
+        prefs.edit().clear().putString(
+            "saf_folders",
+            """[{"uri":"content://tree/legacy","name":"Legacy Music"}]""",
+        ).commit()
+
+        val loaded = LocalFolders.safFolders(ctx)
+        assertEquals(1, loaded.size)
+        assertEquals(LocalFolderCategory.ALBUMS, loaded[0].category)
+        assertEquals(LocalFolderCategory.ALBUMS, LocalFolders.category(ctx, "content://tree/legacy"))
+
+        // Add a new folder as AUDIOBOOKS and switch another folder between ALBUMS and AUDIOBOOKS.
+        LocalFolders.addSafFolder(ctx, "content://tree/books", "Spoken Books", LocalFolderCategory.AUDIOBOOKS)
+        assertEquals(LocalFolderCategory.AUDIOBOOKS, LocalFolders.category(ctx, "content://tree/books"))
+        assertEquals(LocalFolderCategory.AUDIOBOOKS, LocalFolders.safFolders(ctx).first { it.pathOrUri == "content://tree/books" }.category)
+
+        LocalFolders.setCategory(ctx, "content://tree/legacy", LocalFolderCategory.AUDIOBOOKS)
+        assertEquals(LocalFolderCategory.AUDIOBOOKS, LocalFolders.category(ctx, "content://tree/legacy"))
+        assertEquals(LocalFolderCategory.AUDIOBOOKS, LocalFolders.safFolders(ctx).first { it.pathOrUri == "content://tree/legacy" }.category)
+
+        LocalFolders.setCategory(ctx, "content://tree/books", LocalFolderCategory.ALBUMS)
+        assertEquals(LocalFolderCategory.ALBUMS, LocalFolders.category(ctx, "content://tree/books"))
+
+        LocalFolders.removeSafFolder(ctx, "content://tree/legacy")
+        assertFalse(LocalFolders.safFolders(ctx).any { it.pathOrUri == "content://tree/legacy" })
+    }
+
+    @Test
+    fun strictSeparationExcludesAudiobookFoldersFromMusicAndAlbumsFromAudiobooks() {
+        val bookFolderTrack = track(
+            id = 1,
+            title = "Lecture 01",
+            artist = "Prof Smith",
+            album = "Physics",
+            folder = "Download/Lectures/",
+            fileName = "01.mp3",
+            isAudiobook = false,
+        )
+        val musicInAudiobooksDir = track(
+            id = 2,
+            title = "Synthwave Beat",
+            artist = "Neon",
+            album = "Night Drive",
+            folder = "Audiobooks/MusicInDisguise/",
+            fileName = "01 - Beat.m4b",
+            isAudiobook = true,
+        )
+
+        val categorized = LocalMusic.applyFolderCategories(
+            tracks = listOf(bookFolderTrack, musicInAudiobooksDir),
+            explicitCategories = mapOf(
+                "Download/Lectures/" to LocalFolderCategory.AUDIOBOOKS,
+                "Audiobooks/MusicInDisguise/" to LocalFolderCategory.ALBUMS,
+            ),
+        )
+
+        val songs = LocalLibrary.songs(categorized)
+        val artists = LocalLibrary.groupArtists(songs, "Unknown artist", "Unknown album")
+        val albums = LocalLibrary.groupAlbums(songs, "Unknown album", "Unknown artist")
+        val folders = LocalLibrary.groupFolders(songs)
+        val books = LocalLibrary.groupAudiobooks(categorized, "Unknown author")
+
+        assertEquals(listOf("Synthwave Beat"), songs.map { it.title })
+        assertEquals(listOf("Neon"), artists.map { it.name })
+        assertEquals(listOf("Night Drive"), albums.map { it.name })
+        assertEquals(listOf("MusicInDisguise"), folders.map { it.name })
+
+        assertEquals(listOf("Physics"), books.map { it.title })
+        assertEquals(listOf("Lecture 01"), books[0].chapters.map { it.title })
+    }
+
+    @Test
+    fun groupsAlbumsStrictlyByFolderAndAlbumTagAndSortsByTrackNumber() {
+        val tracks = listOf(
+            // Same album name and even same MediaStore albumId, but two distinct folders -> MUST NOT merge.
+            track(1, "Zebra", artist = "Artist A", album = "Greatest Hits", albumId = 55L, folder = "Music/Set A/", trackNo = 2),
+            track(2, "Alpha", artist = "Artist A", album = "Greatest Hits", albumId = 55L, folder = "Music/Set A/", trackNo = 10),
+            track(3, "Intro", artist = "Artist A", album = "Greatest Hits", albumId = 55L, folder = "Music/Set A/", trackNo = 1),
+            track(4, "Encore", artist = "Artist B", album = "Greatest Hits", albumId = 55L, folder = "Music/Set B/", trackNo = 1),
+            // Two folders with untagged albums stay separated by folder.
+            track(5, "Demo 2", folder = "Music/Mix 1/", fileName = "02 - Demo.mp3", trackNo = 2),
+            track(6, "Demo 1", folder = "Music/Mix 1/", fileName = "01 - Demo.mp3", trackNo = 1),
+            track(7, "Other", folder = "Music/Mix 2/", fileName = "other.mp3", trackNo = 1),
+        )
+
+        val albums = LocalLibrary.groupAlbums(tracks, unknownAlbum = "Unknown album", unknownArtist = "Unknown artist")
+        assertEquals(4, albums.size)
+
+        val setA = albums.first { it.key.startsWith("dir:music/set a|") }
+        val setB = albums.first { it.key.startsWith("dir:music/set b|") }
+        val mix1 = albums.first { it.key.startsWith("dir:music/mix 1|") }
+        val mix2 = albums.first { it.key.startsWith("dir:music/mix 2|") }
+
+        // Sorted strictly by trackNo (Intro=1, Zebra=2, Alpha=10 — NOT alphabetical Alpha, Intro, Zebra!)
+        assertEquals(listOf("Intro", "Zebra", "Alpha"), setA.tracks.map { it.title })
+        assertEquals(listOf("Encore"), setB.tracks.map { it.title })
+        assertEquals("Mix 1", mix1.name)
+        assertEquals(listOf("Demo 1", "Demo 2"), mix1.tracks.map { it.title })
+        assertEquals("Mix 2", mix2.name)
+    }
 }

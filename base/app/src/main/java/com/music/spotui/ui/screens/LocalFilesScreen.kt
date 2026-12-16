@@ -35,17 +35,23 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.automirrored.outlined.DriveFileMove
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.outlined.Album
 import androidx.compose.material.icons.outlined.AutoStories
 import androidx.compose.material.icons.outlined.CreateNewFolder
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -64,6 +70,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -79,9 +89,10 @@ import com.bumptech.glide.integration.compose.placeholder
 import com.music.spotui.data.local.LocalAlbum
 import com.music.spotui.data.local.LocalArtist
 import com.music.spotui.data.local.LocalAudiobook
-import com.music.spotui.data.local.LocalAudiobookFolders
 import com.music.spotui.data.local.LocalAudiobookProgress
 import com.music.spotui.data.local.LocalDeviceFolder
+import com.music.spotui.data.local.LocalFolderCategory
+import com.music.spotui.data.local.LocalFolderEntry
 import com.music.spotui.data.local.LocalFolders
 import com.music.spotui.data.local.LocalLibrary
 import com.music.spotui.data.local.LocalMusic
@@ -133,12 +144,20 @@ fun LocalFilesScreen(navController: NavController) {
     var tracks by remember { mutableStateOf<List<LocalTrack>?>(null) }
     var find by remember { mutableStateOf("") }
     var activeTab by rememberSaveable { mutableStateOf(LocalFilesTab.SONGS) }
+    val hasSafFolders = remember { mutableStateOf(LocalFolders.safFolders(context).isNotEmpty()) }
 
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
         granted = ok; askedOnce = true
     }
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { granted = LocalMusic.hasPermission(context) }
-    LaunchedEffect(granted) { if (granted) tracks = LocalMusic.tracks(context, refresh = true) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        granted = LocalMusic.hasPermission(context)
+        hasSafFolders.value = LocalFolders.safFolders(context).isNotEmpty()
+    }
+    LaunchedEffect(granted, hasSafFolders.value) {
+        if (granted || hasSafFolders.value) {
+            tracks = LocalMusic.tracks(context, refresh = true)
+        }
+    }
 
     val np by SongPlayer.nowPlaying
     val playingLocal = LocalPlayer.active.value
@@ -146,7 +165,6 @@ fun LocalFilesScreen(navController: NavController) {
     adding?.let { t -> AddLocalToPlaylistSheet(t, onDismiss = { adding = null }) }
 
     var choosingFolders by remember { mutableStateOf(false) }
-    var choosingAudiobookFolders by remember { mutableStateOf(false) }
     var creatingPlaylistFolder by remember { mutableStateOf(false) }
     var creatingPlaylist by remember { mutableStateOf(false) }
     var editingFolder by remember { mutableStateOf<LocalPlaylistFolder?>(null) }
@@ -157,12 +175,11 @@ fun LocalFilesScreen(navController: NavController) {
 
     val scope = rememberCoroutineScope()
     if (choosingFolders) LocalFoldersSheet(
-        onChanged = { scope.launch { tracks = LocalMusic.tracks(context) } },
+        onChanged = {
+            hasSafFolders.value = LocalFolders.safFolders(context).isNotEmpty()
+            scope.launch { tracks = LocalMusic.tracks(context, refresh = true) }
+        },
         onDismiss = { choosingFolders = false },
-    )
-    if (choosingAudiobookFolders) LocalAudiobookFoldersSheet(
-        onChanged = { scope.launch { tracks = LocalMusic.tracks(context) } },
-        onDismiss = { choosingAudiobookFolders = false },
     )
     if (creatingPlaylistFolder) NameDialog(
         title = stringResource(R.string.local_new_folder),
@@ -238,14 +255,14 @@ fun LocalFilesScreen(navController: NavController) {
     val songs = remember(allTracks) { LocalLibrary.songs(allTracks) }
     val artists = remember(songs, unknownArtist, unknownAlbum) { LocalLibrary.groupArtists(songs, unknownArtist, unknownAlbum) }
     val albums = remember(songs, unknownAlbum, unknownArtist) { LocalLibrary.groupAlbums(songs, unknownAlbum, unknownArtist) }
-    val deviceFolders = remember(allTracks) { LocalLibrary.groupFolders(allTracks) }
+    val deviceFolders = remember(songs) { LocalLibrary.groupFolders(songs) }
     val audiobooks = remember(allTracks, unknownAuthor) { LocalLibrary.groupAudiobooks(allTracks, unknownAuthor) }
     val playlistFolders = LocalPlaylists.folderList()
     val rootPlaylists = LocalPlaylists.playlistsInFolder(null)
 
     Box(Modifier.fillMaxSize().background(PageFill)) {
         when {
-            !granted -> EmptyState(
+            !granted && !hasSafFolders.value -> EmptyState(
                 title = stringResource(R.string.local_files_empty_section_title),
                 subtitle = stringResource(R.string.local_files_empty_section_subtitle),
                 button = stringResource(if (askedOnce) R.string.local_files_empty_section_button_go_to_settings else R.string.local_files_empty_section_dialog_permission_rationale_accept),
@@ -256,8 +273,8 @@ fun LocalFilesScreen(navController: NavController) {
             tracks?.isEmpty() == true && playlistFolders.isEmpty() && rootPlaylists.isEmpty() -> EmptyState(
                 title = stringResource(R.string.local_files_empty_section_no_files_title),
                 subtitle = stringResource(R.string.local_files_none_subtitle),
-                button = null,
-            ) {}
+                button = stringResource(R.string.local_folders_button),
+            ) { choosingFolders = true }
             else -> LazyColumn(Modifier.fillMaxSize()) {
                 item(key = "header") {
                     Column(
@@ -280,9 +297,7 @@ fun LocalFilesScreen(navController: NavController) {
                             append(pluralStringResource(R.plurals.local_files_count, songCount, songCount))
                             if (audiobooks.isNotEmpty()) {
                                 append(" • ")
-                                append(audiobooks.size)
-                                append(" ")
-                                append(stringResource(R.string.local_tab_audiobooks).lowercase())
+                                append(pluralStringResource(R.plurals.local_audiobooks_count, audiobooks.size, audiobooks.size))
                             }
                         }
                         Text(countSummary, color = AppMuted, fontSize = 14.sp, modifier = Modifier.padding(top = 4.dp))
@@ -292,10 +307,10 @@ fun LocalFilesScreen(navController: NavController) {
                                 border = BorderStroke(1.dp, Color(0xFF7F7F7F)),
                             ) { Text(stringResource(R.string.local_folders_button), color = AppText, fontSize = 13.sp) }
                             Spacer(Modifier.weight(1f))
-                            val headerPlayList = if (activeTab == LocalFilesTab.AUDIOBOOKS && audiobooks.isNotEmpty()) {
-                                audiobooks.first().chapters
+                            val headerPlayList = if (activeTab == LocalFilesTab.AUDIOBOOKS) {
+                                audiobooks.firstOrNull()?.chapters.orEmpty()
                             } else {
-                                songs.ifEmpty { allTracks }
+                                songs
                             }
                             if (activeTab != LocalFilesTab.AUDIOBOOKS) {
                                 Icon(
@@ -481,7 +496,7 @@ fun LocalFilesScreen(navController: NavController) {
                                 ActionPillButton(
                                     icon = Icons.Outlined.AutoStories,
                                     label = stringResource(R.string.local_audiobooks_manage_folders),
-                                ) { choosingAudiobookFolders = true }
+                                ) { choosingFolders = true }
                             }
                         }
                         val shownBooks = audiobooks.filter { matchesFind(find, it.title, it.author) }
@@ -526,13 +541,13 @@ fun LocalFilesScreen(navController: NavController) {
 }
 
 @Composable
-private fun LocalFilesCategoryRow(selected: LocalFilesTab, onSelect: (LocalFilesTab) -> Unit) {
+internal fun LocalFilesCategoryRow(selected: LocalFilesTab, onSelect: (LocalFilesTab) -> Unit) {
     val tabs = listOf(
         LocalFilesTab.SONGS to R.string.local_tab_songs,
         LocalFilesTab.ARTISTS to R.string.local_tab_artists,
         LocalFilesTab.ALBUMS to R.string.local_tab_albums,
-        LocalFilesTab.PLAYLIST_FOLDERS to R.string.local_tab_playlist_folders,
         LocalFilesTab.AUDIOBOOKS to R.string.local_tab_audiobooks,
+        LocalFilesTab.PLAYLIST_FOLDERS to R.string.local_tab_playlist_folders,
     )
     Row(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -897,108 +912,281 @@ private fun EmptyState(title: String, subtitle: String, button: String?, onClick
     }
 }
 
-/** The phone's music folders, each shown in Local Files or left out (WhatsApp audio…). */
+/** The phone's audio folders and user-added SAF folders, with Albums / Audiobooks category assignment. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun LocalFoldersSheet(onChanged: () -> Unit, onDismiss: () -> Unit) {
     val context = LocalContext.current
-    var folders by remember { mutableStateOf<List<Pair<String, Int>>>(emptyList()) }
+    var entries by remember { mutableStateOf<List<LocalFolderEntry>>(emptyList()) }
     var version by remember { mutableStateOf(0) }
-    LaunchedEffect(Unit) { folders = LocalMusic.folders(context) }
+    var pendingAddedFolder by remember { mutableStateOf<Pair<Uri, String>?>(null) }
+
+    val treePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                )
+            }
+            val displayName = LocalFolders.safDisplayName(context, uri)
+            pendingAddedFolder = uri to displayName
+        }
+    }
+
+    LaunchedEffect(version) {
+        entries = LocalMusic.folderEntries(context, refresh = version > 0)
+    }
+
+    pendingAddedFolder?.let { (uri, name) ->
+        LocalFolderCategoryPromptDialog(
+            folderName = name,
+            onChoose = { chosenCategory ->
+                pendingAddedFolder = null
+                LocalFolders.addSafFolder(context, uri.toString(), name, chosenCategory)
+                version++
+                onChanged()
+            },
+            onDismiss = { pendingAddedFolder = null },
+        )
+    }
+
     LookSheet(onDismissRequest = onDismiss, containerColor = tone(0xFF282828)) {
-        Column(Modifier.navigationBarsPadding().padding(bottom = 16.dp)) {
+        LocalFoldersSheetBody(
+            entries = entries,
+            onAddFolderClick = { treePicker.launch(null) },
+            onToggleShown = { entry, shown ->
+                LocalFolders.set(context, entry.pathOrUri, shown)
+                version++
+                onChanged()
+            },
+            onSelectCategory = { entry, category ->
+                LocalFolders.setCategory(context, entry.pathOrUri, category)
+                version++
+                onChanged()
+            },
+            onRemoveSafFolder = { entry ->
+                LocalFolders.removeSafFolder(context, entry.pathOrUri)
+                version++
+                onChanged()
+            },
+        )
+    }
+}
+
+@Composable
+internal fun LocalFoldersSheetBody(
+    entries: List<LocalFolderEntry>,
+    onAddFolderClick: () -> Unit,
+    onToggleShown: (LocalFolderEntry, Boolean) -> Unit,
+    onSelectCategory: (LocalFolderEntry, LocalFolderCategory) -> Unit,
+    onRemoveSafFolder: (LocalFolderEntry) -> Unit,
+) {
+    Column(Modifier.navigationBarsPadding().padding(bottom = 16.dp)) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+        ) {
             Text(
-                stringResource(R.string.local_folders_title), color = AppText, fontSize = 18.sp, fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(horizontal = 20.dp),
+                stringResource(R.string.local_folders_title),
+                color = AppText,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.weight(1f),
             )
-            Text(
-                stringResource(R.string.local_folders_detail), color = AppMuted, fontSize = 13.sp,
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
-            )
-            LazyColumn {
-                items(folders.size) { i ->
-                    val (folder, count) = folders[i]
-                    @Suppress("UNUSED_EXPRESSION") version
-                    val shown = !LocalFolders.isExcluded(context, folder)
+            OutlinedButton(
+                onClick = onAddFolderClick,
+                border = BorderStroke(1.dp, Color(0xFF7F7F7F)),
+            ) {
+                Icon(Icons.Outlined.CreateNewFolder, null, tint = AppText, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(stringResource(R.string.local_folders_add), color = AppText, fontSize = 13.sp)
+            }
+        }
+        Text(
+            stringResource(R.string.local_folders_manage_detail),
+            color = AppMuted,
+            fontSize = 13.sp,
+            modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
+        )
+        LazyColumn {
+            items(entries, key = { "${it.isSafUri}:${it.pathOrUri}" }) { entry ->
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 6.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(tone(0xFF1F1F1F))
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
+                        modifier = Modifier.fillMaxWidth(),
                     ) {
+                        Icon(
+                            if (entry.category == LocalFolderCategory.AUDIOBOOKS) Icons.Outlined.AutoStories else Icons.Outlined.Folder,
+                            null,
+                            tint = if (entry.category == LocalFolderCategory.AUDIOBOOKS) AppAccent else AppText,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Spacer(Modifier.width(10.dp))
                         Column(Modifier.weight(1f)) {
-                            val name = LocalLibrary.folderDisplayName(folder)
-                            Text(name, color = AppText, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(
-                                "$folder · ${pluralStringResource(R.plurals.local_files_count, count, count)}",
+                                entry.name,
+                                color = AppText,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            val meta = if (entry.isSafUri) {
+                                "${stringResource(R.string.local_folders_added_tag)} · ${pluralStringResource(R.plurals.local_files_count, entry.trackCount, entry.trackCount)}"
+                            } else {
+                                "${entry.subtitlePath} · ${pluralStringResource(R.plurals.local_files_count, entry.trackCount, entry.trackCount)}"
+                            }
+                            Text(
+                                meta,
                                 color = Color(0xFF9A9A9A),
-                                fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
-                        Switch(
-                            checked = shown,
-                            onCheckedChange = {
-                                LocalFolders.set(context, folder, it)
-                                version++
-                                onChanged()
-                            },
-                            colors = SwitchDefaults.colors(checkedTrackColor = AppAccent),
-                        )
+                        if (entry.isSafUri) {
+                            IconButton(onClick = { onRemoveSafFolder(entry) }) {
+                                Icon(
+                                    Icons.Outlined.Delete,
+                                    stringResource(R.string.local_folders_remove),
+                                    tint = AppMuted,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                        } else {
+                            Switch(
+                                checked = entry.shown,
+                                onCheckedChange = { onToggleShown(entry, it) },
+                                colors = SwitchDefaults.colors(checkedTrackColor = AppAccent),
+                            )
+                        }
                     }
+                    Spacer(Modifier.height(8.dp))
+                    FolderCategorySegmentedToggle(
+                        selected = entry.category,
+                        onSelect = { chosen ->
+                            if (chosen != entry.category) onSelectCategory(entry, chosen)
+                        },
+                    )
                 }
             }
         }
     }
 }
 
-/** Allows users to mark/unmark any visible device folder as an Audiobook folder. */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun LocalAudiobookFoldersSheet(onChanged: () -> Unit, onDismiss: () -> Unit) {
-    val context = LocalContext.current
-    var folders by remember { mutableStateOf<List<LocalDeviceFolder>>(emptyList()) }
-    var version by remember { mutableStateOf(0) }
-    LaunchedEffect(Unit) {
-        folders = LocalLibrary.groupFolders(LocalMusic.tracks(context))
-    }
-    LookSheet(onDismissRequest = onDismiss, containerColor = tone(0xFF282828)) {
-        Column(Modifier.navigationBarsPadding().padding(bottom = 16.dp)) {
-            Text(
-                stringResource(R.string.local_audiobooks_folders_title), color = AppText, fontSize = 18.sp, fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(horizontal = 20.dp),
-            )
-            Text(
-                stringResource(R.string.local_audiobooks_folders_detail), color = AppMuted, fontSize = 13.sp,
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
-            )
-            LazyColumn {
-                items(folders, key = { it.path }) { df ->
-                    @Suppress("UNUSED_EXPRESSION") version
-                    val autoDetected = df.tracks.any { LocalMusic.isAudiobookFile(it.folder, it.fileName, it.isAudiobook) }
-                    val enabled = LocalAudiobookFolders.isAudiobookFolder(context, df.path, autoDetected)
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text(df.name, color = AppText, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            val count = df.tracks.size
-                            Text(
-                                "${df.path.ifBlank { "/" }} · ${pluralStringResource(R.plurals.local_files_count, count, count)}",
-                                color = Color(0xFF9A9A9A),
-                                fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        Switch(
-                            checked = enabled,
-                            onCheckedChange = {
-                                LocalAudiobookFolders.set(context, df.path, it)
-                                version++
-                                onChanged()
-                            },
-                            colors = SwitchDefaults.colors(checkedTrackColor = AppAccent),
-                        )
+internal fun FolderCategorySegmentedToggle(
+    selected: LocalFolderCategory,
+    onSelect: (LocalFolderCategory) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .background(tone(0xFF141414))
+            .padding(3.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        val options = listOf(
+            LocalFolderCategory.ALBUMS to Pair(Icons.Outlined.Album, R.string.local_folder_type_albums),
+            LocalFolderCategory.AUDIOBOOKS to Pair(Icons.Outlined.AutoStories, R.string.local_folder_type_audiobooks),
+        )
+        options.forEach { (category, iconAndLabel) ->
+            val (icon, labelRes) = iconAndLabel
+            val active = selected == category
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center,
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(if (active) AppAccent else Color.Transparent)
+                    .semantics {
+                        role = Role.RadioButton
+                        this.selected = active
                     }
-                }
+                    .clickable { onSelect(category) }
+                    .padding(horizontal = 10.dp, vertical = 7.dp),
+            ) {
+                Icon(
+                    icon,
+                    contentDescription = null,
+                    tint = if (active) Color.Black else AppMuted,
+                    modifier = Modifier.size(15.dp),
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    stringResource(labelRes),
+                    color = if (active) Color.Black else AppText,
+                    fontSize = 12.sp,
+                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                    maxLines = 1,
+                )
             }
         }
     }
+}
+
+@Composable
+internal fun LocalFolderCategoryPromptDialog(
+    folderName: String,
+    onChoose: (LocalFolderCategory) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = tone(0xFF282828),
+        titleContentColor = AppText,
+        textContentColor = AppMuted,
+        title = {
+            Text(
+                stringResource(R.string.local_folders_add_category_title),
+                fontWeight = FontWeight.Bold,
+                fontSize = 18.sp,
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    stringResource(R.string.local_folders_add_category_detail, folderName),
+                    color = AppMuted,
+                    fontSize = 14.sp,
+                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Button(
+                        onClick = { onChoose(LocalFolderCategory.ALBUMS) },
+                        colors = ButtonDefaults.buttonColors(containerColor = AppAccent, contentColor = Color.Black),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text(stringResource(R.string.local_folder_type_albums), fontWeight = FontWeight.Bold, maxLines = 1)
+                    }
+                    OutlinedButton(
+                        onClick = { onChoose(LocalFolderCategory.AUDIOBOOKS) },
+                        border = BorderStroke(1.dp, AppAccent),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text(stringResource(R.string.local_folder_type_audiobooks), color = AppText, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.cancel), color = AppMuted)
+            }
+        },
+    )
 }

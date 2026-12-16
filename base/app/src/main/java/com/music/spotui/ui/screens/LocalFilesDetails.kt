@@ -391,8 +391,9 @@ fun LocalDeviceFolderScreen(navController: NavController, path: String) {
     var tracks by remember { mutableStateOf<List<LocalTrack>?>(null) }
     LaunchedEffect(Unit) { tracks = LocalMusic.tracks(context) }
 
-    val folder = remember(tracks, path) {
-        LocalLibrary.groupFolders(tracks.orEmpty()).firstOrNull { it.path == path }
+    val songs = remember(tracks) { LocalLibrary.songs(tracks.orEmpty()) }
+    val folder = remember(songs, path) {
+        LocalLibrary.groupFolders(songs).firstOrNull { it.path == path }
     }
 
     val np by SongPlayer.nowPlaying

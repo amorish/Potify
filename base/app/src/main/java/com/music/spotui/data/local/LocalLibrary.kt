@@ -80,20 +80,29 @@ object LocalLibrary {
         }
     }
 
+    private val GENERIC_ALBUM_DIRS = setOf("music", "download", "downloads", "")
+
     fun groupAlbums(tracks: List<LocalTrack>, unknownAlbum: String, unknownArtist: String): List<LocalAlbum> {
         val grouped = LinkedHashMap<String, MutableList<LocalTrack>>()
         for (t in tracks) {
             val cleanAlbum = t.album.trim()
+            val folderNorm = t.folder.trim().trimEnd('/').lowercase()
             val key = when {
-                t.albumId > 0L -> "id:${t.albumId}"
-                cleanAlbum.isNotEmpty() -> "name:${cleanAlbum.lowercase()}"
+                cleanAlbum.isNotEmpty() -> "dir:${folderNorm}|alb:${cleanAlbum.lowercase()}"
+                folderNorm.isNotEmpty() -> "dir:${folderNorm}|__unknown__"
                 else -> "__unknown__"
             }
             grouped.getOrPut(key) { ArrayList() }.add(t)
         }
         return grouped.entries.map { (key, list) ->
-            val displayAlbum = if (key == "__unknown__") unknownAlbum
-            else list.firstNotNullOfOrNull { it.album.trim().takeIf(String::isNotEmpty) } ?: unknownAlbum
+            val taggedAlbum = list.firstNotNullOfOrNull { it.album.trim().takeIf(String::isNotEmpty) }
+            val folderLabel = list.firstOrNull()?.folder?.let { folderDisplayName(it) }
+                ?.takeIf { it.isNotBlank() && it.lowercase() !in GENERIC_ALBUM_DIRS }
+            val displayAlbum = when {
+                taggedAlbum != null -> taggedAlbum
+                key == "__unknown__" -> unknownAlbum
+                else -> folderLabel ?: unknownAlbum
+            }
             val artistCounts = list.map { it.artist.trim() }.filter { it.isNotEmpty() }.groupingBy { it }.eachCount()
             val displayArtist = artistCounts.maxByOrNull { it.value }?.key ?: unknownArtist
             val sorted = list.sortedWith { a, b ->
@@ -101,7 +110,10 @@ object LocalLibrary {
                     a.trackNo > 0 && b.trackNo > 0 && a.trackNo != b.trackNo -> a.trackNo.compareTo(b.trackNo)
                     a.trackNo > 0 && b.trackNo <= 0 -> -1
                     b.trackNo > 0 && a.trackNo <= 0 -> 1
-                    else -> naturalCompare(a.title, b.title)
+                    else -> {
+                        val fileCmp = naturalCompare(a.fileName.ifBlank { a.title }, b.fileName.ifBlank { b.title })
+                        if (fileCmp != 0) fileCmp else naturalCompare(a.title, b.title)
+                    }
                 }
             }
             LocalAlbum(
@@ -115,7 +127,10 @@ object LocalLibrary {
             when {
                 a.key == "__unknown__" && b.key != "__unknown__" -> 1
                 b.key == "__unknown__" && a.key != "__unknown__" -> -1
-                else -> naturalCompare(a.name, b.name)
+                else -> {
+                    val byName = naturalCompare(a.name, b.name)
+                    if (byName != 0) byName else naturalCompare(a.key, b.key)
+                }
             }
         }
     }
