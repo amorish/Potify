@@ -2,6 +2,13 @@
 
 Each release on GitHub shows its section below. The app shows it too when it offers the update. Every detail: [docs/CHANGELOG-full.md](docs/CHANGELOG-full.md).
 
+## 1.4.4
+
+- **Live Radio Navigation & Search**: Added a dedicated **Live Radio** tab to the bottom navigation bar and a **Radio** source pill (`Both` | `Spotify` | `YouTube` | `Radio`) in main Search to filter and play live radio stations directly.
+- **Audiobooks in Main Search**: Included Spotify and local audiobooks in main search results (`Both` and `Spotify` sources) with cover art, title, author, and direct navigation to audiobook detail and playback screens.
+- **New Episodes Playlist Queue**: Tapping an episode in **New Episodes** immediately starts playback and queues all subsequent episodes in feed order with full Next/Previous, queue view, and auto-advance support.
+- **Compact Podcast Profiles**: Tightened vertical spacing, thumbnail dimensions, and 1–2 line episode description clamping on Podcast Profile screens so more episodes fit comfortably on screen.
+
 ## 1.4.3
 
 - **Free & Open Audiobooks (LibriVox, Internet Archive & YouTube)**: Added an **Audiobooks** search chip and `"Find free stream"` button on Spotify audiobook pages to stream or download public-domain audiobooks from LibriVox and Internet Archive or play full-length YouTube audiobooks with timestamp chapters, bookmarks, automatic resume progress, and offline chapters merged into **Local Files → Audiobooks**.

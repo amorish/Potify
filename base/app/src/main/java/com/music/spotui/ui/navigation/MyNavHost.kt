@@ -329,7 +329,7 @@ fun MyNavHost(
     }
 }
 
-private val tabRoutes = setOf(Routes.Home.route, Routes.Search.route, Routes.Library.route)
+private val tabRoutes = setOf(Routes.Home.route, Routes.Search.route, Routes.Library.route, Routes.LiveRadio.route)
 // Full-height sheets over the current page (the official player / queue).
 private val sheetRoutes = setOf(Routes.Player.route, Routes.Queue.route)
 
@@ -430,8 +430,8 @@ private fun NavGraphBuilder.page(
 
 /** Pages that use a large window's whole width (grids, the tabs' own pages, the player). */
 private val FullWidthRoutes = setOf(
-    Routes.Home.route, Routes.Search.route, Routes.Library.route, Routes.Player.route, Routes.Queue.route,
-    Routes.Category.route, Routes.NewReleases.route,
+    Routes.Home.route, Routes.Search.route, Routes.Library.route, Routes.LiveRadio.route,
+    Routes.Player.route, Routes.Queue.route, Routes.Category.route, Routes.NewReleases.route,
 )
 
 /**

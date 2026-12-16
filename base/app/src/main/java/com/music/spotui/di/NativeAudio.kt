@@ -692,7 +692,9 @@ object NativeAudio : app.myspoti.spotify.AccountAudio, app.myspoti.spotify.sync.
                         }.onFailure { log("taking playback back failed: ${it.message}") }
                     }
                 }
-                if (ev is EngineEvent.ContextEnded && com.music.spotui.data.preferences.AutoplayPref.on) {
+                if (ev is EngineEvent.ContextEnded && com.music.spotui.di.EpisodeListQueue.onNativeContextEnded(ev.uri)) {
+                    // Handled by EpisodeListQueue on the main thread.
+                } else if (ev is EngineEvent.ContextEnded && com.music.spotui.data.preferences.AutoplayPref.on) {
                     val seed = ev.uri
                     scope.launch {
                         runCatching {

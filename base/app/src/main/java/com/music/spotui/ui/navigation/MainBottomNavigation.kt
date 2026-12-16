@@ -38,6 +38,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.selected as semanticsSelected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -68,16 +70,21 @@ object TabReselect {
     private val _search = kotlinx.coroutines.flow.MutableSharedFlow<Unit>(
         extraBufferCapacity = 1, onBufferOverflow = kotlinx.coroutines.channels.BufferOverflow.DROP_OLDEST,
     )
+    private val _liveRadio = kotlinx.coroutines.flow.MutableSharedFlow<Unit>(
+        extraBufferCapacity = 1, onBufferOverflow = kotlinx.coroutines.channels.BufferOverflow.DROP_OLDEST,
+    )
 
     val home: kotlinx.coroutines.flow.SharedFlow<Unit> = _home
     val library: kotlinx.coroutines.flow.SharedFlow<Unit> = _library
     val search: kotlinx.coroutines.flow.SharedFlow<Unit> = _search
+    val liveRadio: kotlinx.coroutines.flow.SharedFlow<Unit> = _liveRadio
 
     fun emit(route: String) {
         when (route) {
             Routes.Home.route -> _home.tryEmit(Unit)
             Routes.Library.route -> _library.tryEmit(Unit)
             Routes.Search.route -> _search.tryEmit(Unit)
+            Routes.LiveRadio.route -> _liveRadio.tryEmit(Unit)
         }
     }
 }
@@ -187,12 +194,24 @@ fun MainBottomNavigation(navController: NavHostController) {
 }
 
 // Friend activity opens from Home's header (as in Spotify), not from a tab.
+private val DefaultTabItems = listOf(Routes.Home, Routes.Search, Routes.Library, Routes.LiveRadio)
+
 /** The tabs, in the order an extension's look sets (`ui.order.nav`) or the app's own. */
-private val TabItems: List<Routes>
+internal val TabItems: List<Routes>
     get() {
-        val tabs = mapOf("home" to Routes.Home, "search" to Routes.Search, "library" to Routes.Library)
-        return com.music.spotui.extensions.ExtensionLook.navOrder?.mapNotNull { tabs[it] }?.takeIf { it.size == tabs.size }
-            ?: listOf(Routes.Home, Routes.Search, Routes.Library)
+        val tabs = mapOf(
+            "home" to Routes.Home,
+            "search" to Routes.Search,
+            "library" to Routes.Library,
+            "radio" to Routes.LiveRadio,
+            "liveradio" to Routes.LiveRadio,
+        )
+        val ordered = com.music.spotui.extensions.ExtensionLook.navOrder
+            ?.mapNotNull { tabs[it] }
+            ?.distinct()
+            .orEmpty()
+        return if (ordered.isEmpty()) DefaultTabItems
+        else ordered + DefaultTabItems.filterNot { it in ordered }
     }
 
 /** The tab shown (also on its sub-pages) and what a tap on a tab does; shared by the bar and the rail. */
@@ -300,6 +319,9 @@ private fun RowScope.NavBarTab(
         modifier = Modifier
             .weight(1f)
             .fillMaxHeight()
+            .semantics {
+                semanticsSelected = selected
+            }
             // No ripple: the bar is a plain strip of tabs, and the tint is the feedback.
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },

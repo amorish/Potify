@@ -596,6 +596,7 @@ object LocalPlayer {
         saveAudiobookProgress(force = true)
         handler.removeCallbacks(audiobookTick)
         MixedPlaylistQueue.clear()
+        EpisodeListQueue.clear()
         if (list.isEmpty()) return
         // Another song picked: repeat once was for the song left.
         val shown = SongPlayer.nowPlaying.value.uri.substringAfterLast(':')

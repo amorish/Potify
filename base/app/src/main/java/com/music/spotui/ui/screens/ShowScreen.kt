@@ -161,7 +161,7 @@ fun ShowScreen(navController: NavController, showId: String, showName: String = 
             }
             item {
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     TabLabel(
@@ -183,10 +183,10 @@ fun ShowScreen(navController: NavController, showId: String, showName: String = 
                             modifier = Modifier
                                 .weight(1f)
                                 .clickable { oldestFirst = !oldestFirst }
-                                .padding(vertical = 12.dp),
+                                .padding(vertical = 8.dp),
                         ) {
                             Icon(Icons.Default.Tune, contentDescription = null, tint = AppText.copy(alpha = 0.8f), modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(10.dp))
+                            Spacer(Modifier.width(8.dp))
                             Text(
                                 text = stringResource(
                                     when {
@@ -208,7 +208,7 @@ fun ShowScreen(navController: NavController, showId: String, showName: String = 
                             modifier = Modifier
                                 .clip(RoundedCornerShape(50))
                                 .clickable { vm.setFilter(showId, filter.next()) }
-                                .padding(horizontal = 10.dp, vertical = 12.dp),
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
                         )
                     }
                 }
@@ -278,46 +278,50 @@ internal fun Header(
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier
-                .padding(12.dp)
+                .padding(start = 12.dp, top = 8.dp, end = 12.dp, bottom = 6.dp)
                 .wideClickable { navController.navigateUp() }
-                .size(40.dp)
+                .size(36.dp)
                 .clip(CircleShape)
                 .background(Color.Black.copy(alpha = 0.35f)),
         ) {
             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.accessibility_navigate_back), tint = Color.White)
         }
-        Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+        ) {
             GlideImage(
                 model = cover,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 failure = placeholder(R.drawable.placeholder),
                 modifier = Modifier
-                    .size(128.dp)
+                    .size(96.dp)
                     .clip(RoundedCornerShape(6.dp)),
             )
-            Column(Modifier.weight(1f).padding(start = 16.dp)) {
+            Column(Modifier.weight(1f).padding(start = 12.dp)) {
                 Text(
                     text = show?.name?.takeIf { it.isNotBlank() } ?: fallbackName,
                     color = AppText,
-                    fontSize = 24.sp,
+                    fontSize = 21.sp,
+                    lineHeight = 25.sp,
                     fontWeight = FontWeight.Bold,
-                    maxLines = 3,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
                 val authors = show?.authors.orEmpty().joinToString(", ")
                 val narrators = show?.narrators.orEmpty().joinToString(", ")
                 if (authors.isNotBlank()) {
-                    Spacer(Modifier.height(6.dp))
-                    Text(stringResource(R.string.show_authors, authors), color = AppText.copy(alpha = 0.8f), fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Spacer(Modifier.height(4.dp))
+                    Text(stringResource(R.string.show_authors, authors), color = AppText.copy(alpha = 0.8f), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 if (narrators.isNotBlank()) {
                     Spacer(Modifier.height(2.dp))
-                    Text(stringResource(R.string.show_narrators, narrators), color = AppText.copy(alpha = 0.65f), fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(stringResource(R.string.show_narrators, narrators), color = AppText.copy(alpha = 0.65f), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 if (authors.isBlank() && show != null && show.publisher.isNotBlank()) {
-                    Spacer(Modifier.height(6.dp))
-                    Text(show.publisher, color = AppText.copy(alpha = 0.8f), fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Spacer(Modifier.height(4.dp))
+                    Text(show.publisher, color = AppText.copy(alpha = 0.8f), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
@@ -326,40 +330,40 @@ internal fun Header(
         if (rating > 0.0) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(start = 16.dp, top = 12.dp),
+                modifier = Modifier.padding(start = 16.dp, top = 8.dp),
             ) {
-                Icon(Icons.Default.Star, contentDescription = null, tint = AppText.copy(alpha = 0.8f), modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(6.dp))
+                Icon(Icons.Default.Star, contentDescription = null, tint = AppText.copy(alpha = 0.8f), modifier = Modifier.size(15.dp))
+                Spacer(Modifier.width(5.dp))
                 Text(
                     text = String.format(java.util.Locale.getDefault(), "%.1f", rating),
                     color = AppText.copy(alpha = 0.8f),
-                    fontSize = 13.sp,
+                    fontSize = 12.sp,
                 )
             }
         }
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
         ) {
             FollowPill(following) { onFollow(!following) }
             if (onFindFreeStream != null) {
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .height(32.dp)
-                        .clip(RoundedCornerShape(16.dp))
+                        .height(30.dp)
+                        .clip(RoundedCornerShape(15.dp))
                         .background(AppAccent.copy(alpha = 0.18f))
                         .pressable(0.96f, onClick = onFindFreeStream)
-                        .padding(horizontal = 14.dp),
+                        .padding(horizontal = 12.dp),
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.Search, contentDescription = null, tint = AppAccent, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
+                        Icon(Icons.Default.Search, contentDescription = null, tint = AppAccent, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(5.dp))
                         Text(
                             text = stringResource(R.string.audiobook_find_free_stream),
                             color = AppAccent,
-                            fontSize = 13.sp,
+                            fontSize = 12.sp,
                             fontWeight = FontWeight.Bold,
                         )
                     }
@@ -374,21 +378,21 @@ private fun FollowPill(following: Boolean, onClick: () -> Unit) {
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
-            .height(32.dp)
-            .clip(RoundedCornerShape(16.dp))
+            .height(30.dp)
+            .clip(RoundedCornerShape(15.dp))
             .background(if (following) AppText.copy(alpha = 0.12f) else Color.Transparent)
             .pressable(0.96f, onClick = onClick)
-            .padding(horizontal = 16.dp),
+            .padding(horizontal = 14.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (following) {
-                Icon(Icons.Default.Check, contentDescription = null, tint = AppText, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(6.dp))
+                Icon(Icons.Default.Check, contentDescription = null, tint = AppText, modifier = Modifier.size(15.dp))
+                Spacer(Modifier.width(5.dp))
             }
             Text(
                 text = stringResource(if (following) R.string.show_following else R.string.show_follow),
                 color = AppText,
-                fontSize = 13.sp,
+                fontSize = 12.sp,
                 fontWeight = FontWeight.Bold,
             )
         }
@@ -399,7 +403,7 @@ private fun FollowPill(following: Boolean, onClick: () -> Unit) {
 private fun TabLabel(text: String, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = modifier.clickable(onClick = onClick).padding(vertical = 10.dp),
+        modifier = modifier.clickable(onClick = onClick).padding(vertical = 8.dp),
     ) {
         Text(
             text = text,
@@ -407,7 +411,7 @@ private fun TabLabel(text: String, selected: Boolean, modifier: Modifier = Modif
             fontSize = 14.sp,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
         )
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(4.dp))
         Box(
             Modifier
                 .height(2.dp)
@@ -441,7 +445,7 @@ private fun About(show: PodcastModel?) {
 /** One episode (or chapter): cover, title, snippet, date • length, then its own controls. */
 @OptIn(ExperimentalGlideComposeApi::class)
 @Composable
-private fun EpisodeRow(
+internal fun EpisodeRow(
     episode: SongsModel,
     playing: Boolean,
     finished: Boolean,
@@ -452,54 +456,59 @@ private fun EpisodeRow(
 ) {
     val date = episodeDateLabel(episode.releaseDate)
     val minutes = episodeMinutes(episode.durationMs)
-    Column(Modifier.fillMaxWidth().clickable(onClick = onOpen).padding(horizontal = 16.dp, vertical = 10.dp)) {
+    val cleanDescription = remember(episode.description) {
+        episode.description.replace(Regex("\\s+"), " ").trim()
+    }
+    Column(Modifier.fillMaxWidth().clickable(onClick = onOpen).padding(horizontal = 16.dp, vertical = 7.dp)) {
         Row {
             GlideImage(
                 model = episode.coverUri,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 failure = placeholder(R.drawable.placeholder),
-                modifier = Modifier.size(56.dp).clip(RoundedCornerShape(4.dp)),
+                modifier = Modifier.size(44.dp).clip(RoundedCornerShape(4.dp)),
             )
-            Column(Modifier.weight(1f).padding(start = 12.dp)) {
+            Column(Modifier.weight(1f).padding(start = 10.dp)) {
                 Text(
                     text = episode.title,
                     color = if (playing) AppAccent else AppText,
-                    fontSize = 15.sp,
+                    fontSize = 14.sp,
+                    lineHeight = 18.sp,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
-                if (episode.description.isNotBlank()) {
-                    Spacer(Modifier.height(4.dp))
+                if (cleanDescription.isNotBlank()) {
+                    Spacer(Modifier.height(2.dp))
                     Text(
-                        text = episode.description,
+                        text = cleanDescription,
                         color = AppText.copy(alpha = 0.65f),
                         fontSize = 12.sp,
+                        lineHeight = 15.sp,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                Spacer(Modifier.height(4.dp))
+                Spacer(Modifier.height(3.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     if (isNew) {
                         Text(
                             stringResource(R.string.episode_new),
                             color = AppAccent,
-                            fontSize = 12.sp,
+                            fontSize = 11.5.sp,
                             fontWeight = FontWeight.Bold,
                         )
-                        Spacer(Modifier.width(6.dp))
-                        Text("•", color = AppText.copy(alpha = 0.4f), fontSize = 12.sp)
-                        Spacer(Modifier.width(6.dp))
+                        Spacer(Modifier.width(5.dp))
+                        Text("•", color = AppText.copy(alpha = 0.4f), fontSize = 11.5.sp)
+                        Spacer(Modifier.width(5.dp))
                     }
                     if (finished) {
-                        Icon(Icons.Default.Check, contentDescription = null, tint = AppAccent, modifier = Modifier.size(14.dp))
+                        Icon(Icons.Default.Check, contentDescription = null, tint = AppAccent, modifier = Modifier.size(13.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text(stringResource(R.string.episode_marked_played), color = AppText.copy(alpha = 0.6f), fontSize = 12.sp)
-                        Spacer(Modifier.width(6.dp))
-                        Text("•", color = AppText.copy(alpha = 0.4f), fontSize = 12.sp)
-                        Spacer(Modifier.width(6.dp))
+                        Text(stringResource(R.string.episode_marked_played), color = AppText.copy(alpha = 0.6f), fontSize = 11.5.sp)
+                        Spacer(Modifier.width(5.dp))
+                        Text("•", color = AppText.copy(alpha = 0.4f), fontSize = 11.5.sp)
+                        Spacer(Modifier.width(5.dp))
                     }
                     val started = episode.playedPositionMs > 0 && !finished
                     Text(
@@ -508,19 +517,22 @@ private fun EpisodeRow(
                             else -> "$date • $minutes"
                         },
                         color = AppText.copy(alpha = 0.6f),
-                        fontSize = 12.sp,
+                        fontSize = 11.5.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                     if (started) {
-                        Spacer(Modifier.width(8.dp))
+                        Spacer(Modifier.width(6.dp))
                         Text(
                             text = stringResource(R.string.episode_remaining, episodeClock(episode.durationMs - episode.playedPositionMs)),
                             color = AppAccent,
-                            fontSize = 12.sp,
+                            fontSize = 11.5.sp,
+                            maxLines = 1,
                         )
                     }
                 }
                 if (!finished) {
-                    Spacer(Modifier.height(6.dp))
+                    Spacer(Modifier.height(4.dp))
                     EpisodeProgressBar(episode.playedPositionMs, episode.durationMs, AppAccent, AppText.copy(alpha = 0.15f))
                 }
             }
@@ -528,26 +540,26 @@ private fun EpisodeRow(
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.End,
-            modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+            modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
         ) {
             Icon(
                 Icons.Default.MoreVert,
                 contentDescription = stringResource(R.string.episode_options),
                 tint = AppText.copy(alpha = 0.8f),
-                modifier = Modifier.size(22.dp).pressable(0.9f, onClick = onMenu),
+                modifier = Modifier.size(20.dp).pressable(0.9f, onClick = onMenu),
             )
             Spacer(Modifier.weight(1f))
-            EpisodeDownloadButton(episode, size = 24.dp)
+            EpisodeDownloadButton(episode, size = 22.dp)
             Spacer(Modifier.width(6.dp))
             Box(
                 contentAlignment = Alignment.Center,
-                modifier = Modifier.size(40.dp).clip(CircleShape).background(AppText).pressable(0.92f, onClick = onPlay),
+                modifier = Modifier.size(34.dp).clip(CircleShape).background(AppText).pressable(0.92f, onClick = onPlay),
             ) {
                 com.music.spotui.ui.components.PlayPauseIcon(
                     playing = playing,
                     contentDescription = stringResource(R.string.episode_play),
                     tint = com.music.spotui.ui.theme.AppBackground,
-                    modifier = Modifier.size(20.dp),
+                    modifier = Modifier.size(18.dp),
                 )
             }
         }

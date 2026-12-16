@@ -25,6 +25,7 @@ import com.music.spotui.di.Graph
 import com.music.spotui.ui.components.ProvideWindowSize
 import com.music.spotui.ui.theme.SpotuiTheme
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -49,6 +50,7 @@ class NewEpisodesPinUiTest {
     }
 
     @After fun tearDown() {
+        com.music.spotui.di.EpisodeListQueue.clear()
         NewEpisodesPinPref.set(RuntimeEnvironment.getApplication(), false)
     }
 
@@ -64,6 +66,8 @@ class NewEpisodesPinUiTest {
             r == Integer.TYPE -> 0
             r == java.lang.Long.TYPE -> 0L
             r == String::class.java -> ""
+            m.name == "getReady" -> kotlinx.coroutines.flow.MutableStateFlow(false)
+            kotlinx.coroutines.flow.StateFlow::class.java.isAssignableFrom(r) -> kotlinx.coroutines.flow.MutableStateFlow<Any?>(null)
             List::class.java.isAssignableFrom(r) -> emptyList<Any>()
             Map::class.java.isAssignableFrom(r) -> emptyMap<Any, Any>()
             r.isInterface -> stub(r)
@@ -130,5 +134,29 @@ class NewEpisodesPinUiTest {
             }
         }
         openThreeDotsAndPin()
+    }
+
+    @Test fun tappingEpisodeInNewEpisodesStartsPlaybackAndQueuesFollowingEpisodesInOrder() {
+        val feed = listOf(
+            com.music.spotui.data.entity.SongsModel(id = 10, title = "Ep Zero", album = "Show A", singer = "Host A", coverUri = "", url = "episode:ep0"),
+            com.music.spotui.data.entity.SongsModel(id = 11, title = "Ep One", album = "Show B", singer = "Host B", coverUri = "", url = "episode:ep1"),
+            com.music.spotui.data.entity.SongsModel(id = 12, title = "Ep Two", album = "Show C", singer = "Host C", coverUri = "", url = "episode:ep2"),
+            com.music.spotui.data.entity.SongsModel(id = 13, title = "Ep Three", album = "Show D", singer = "Host D", coverUri = "", url = "episode:ep3"),
+        )
+        rule.setContent {
+            SpotuiTheme {
+                ProvideWindowSize {
+                    NewEpisodesScreen(rememberNavController(), episodesOverride = feed)
+                }
+            }
+        }
+        rule.onNodeWithText("Ep One").assertIsDisplayed().performClick()
+        rule.waitForIdle()
+
+        assertTrue(com.music.spotui.di.EpisodeListQueue.active)
+        assertEquals("Ep One", Graph.currentSongState.title.value)
+        val q = com.music.spotui.di.SongPlayer.engineQueue.value
+        assertEquals("Ep One", q.current?.title)
+        assertEquals(listOf("Ep Two", "Ep Three"), q.nextUp.map { it.song.title })
     }
 }

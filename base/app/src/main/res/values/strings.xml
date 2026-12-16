@@ -105,8 +105,12 @@
     <string name="search_source_both" tools:ignore="MissingTranslation">Both</string>
     <string name="search_source_spotify" tools:ignore="MissingTranslation">Spotify</string>
     <string name="search_source_youtube" tools:ignore="MissingTranslation">YouTube</string>
+    <string name="search_source_radio" tools:ignore="MissingTranslation">Radio</string>
     <string name="search_hint_both" tools:ignore="MissingTranslation">Search Spotify &amp; YouTube</string>
     <string name="search_hint_youtube" tools:ignore="MissingTranslation">Search YouTube Music &amp; videos</string>
+    <string name="search_hint_radio" tools:ignore="MissingTranslation">Search live radio stations</string>
     <string name="search_youtube_song_badge" tools:ignore="MissingTranslation">YouTube</string>
     <string name="search_youtube_artist_badge" tools:ignore="MissingTranslation">YouTube Artist</string>
+    <string name="search_audiobook_badge" tools:ignore="MissingTranslation">Audiobook</string>
+    <string name="search_local_audiobook_badge" tools:ignore="MissingTranslation">Local Audiobook</string>
 </resources>

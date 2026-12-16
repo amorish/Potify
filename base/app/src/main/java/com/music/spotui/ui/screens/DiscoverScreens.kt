@@ -26,6 +26,7 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -232,8 +233,13 @@ fun EpisodesScreen(navController: NavController) {
 /** "New episodes": the episodes not played yet of the followed shows, newest first; a tap opens the episode. */
 @OptIn(ExperimentalGlideComposeApi::class)
 @Composable
-fun NewEpisodesScreen(navController: NavController) {
-    val episodes by produceState<List<com.music.spotui.data.entity.SongsModel>?>(null) { value = Graph.api.getNewEpisodes() }
+fun NewEpisodesScreen(
+    navController: NavController,
+    episodesOverride: List<com.music.spotui.data.entity.SongsModel>? = null,
+) {
+    val episodes by produceState<List<com.music.spotui.data.entity.SongsModel>?>(episodesOverride, episodesOverride) {
+        if (episodesOverride == null) value = Graph.api.getNewEpisodes()
+    }
     val newEpisodesTitle = stringResource(R.string.new_episodes_title)
     val newEpisodesSubtitle = stringResource(R.string.new_episodes_subtitle)
     var showMenu by remember { mutableStateOf(false) }
@@ -272,17 +278,18 @@ fun NewEpisodesScreen(navController: NavController) {
             null -> Loading()
             else -> if (list.isEmpty()) Text(stringResource(R.string.new_episodes_empty), color = Subtle, fontSize = 14.sp, modifier = Modifier.padding(20.dp))
             else LazyColumn(contentPadding = PaddingValues(bottom = com.music.spotui.ui.components.bottomBarsSpace())) {
-                items(list, key = { it.url }) { e ->
+                itemsIndexed(list, key = { _, item -> item.url }) { index, e ->
+                    val current = Graph.currentSongState.songId.value == e.id
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.fillMaxWidth().clickable {
-                            navController.navigate(com.music.spotui.ui.navigation.episodeRoute(e.url.removePrefix("episode:"), e.title))
+                            com.music.spotui.di.EpisodeListQueue.start(list, index, contextName = newEpisodesTitle)
                         }.padding(16.dp, 8.dp),
                     ) {
                         GlideImage(model = e.coverUri, contentDescription = null, contentScale = ContentScale.Crop,
                             modifier = Modifier.size(56.dp).clip(RoundedCornerShape(6.dp)))
                         Column(Modifier.padding(start = 12.dp).weight(1f)) {
-                            Text(e.title, color = AppText, fontSize = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            Text(e.title, color = if (current) AppAccent else AppText, fontSize = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             Text(e.singer + " • " + e.releaseDate.take(10), color = Subtle, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }

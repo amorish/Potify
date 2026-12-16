@@ -25,7 +25,13 @@ sealed class Routes(
     object Liked : Routes(0, "Liked", "liked")
     object LocalFiles : Routes(0, "LocalFiles", "localfiles")
     /** Live Radio (radio/ module): search radio-browser.info, favorites, playback. */
-    object LiveRadio : Routes(0, "LiveRadio", "liveradio")
+    object LiveRadio : Routes(
+        icon = R.drawable.ic_radio_outline,
+        label = "Live Radio",
+        route = "liveradio",
+        labelRes = R.string.live_radio_title,
+        selectedIcon = R.drawable.ic_radio_filled,
+    )
     object Downloads : Routes(0, "Downloads", "downloads")
     object HiddenSongs : Routes(0, "HiddenSongs", "hiddensongs")
     object Equalizer : Routes(0, "Equalizer", "equalizer")

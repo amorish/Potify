@@ -536,14 +536,19 @@ class Api constructor(
             playlists = music.playlists.items.map(::playlistEntry),
         )
         emit(Response.Success(base))
-        val (shows, episodes) = coroutineScope {
+        val (shows, episodes, audiobooks) = coroutineScope {
             val s = async { searchRequest { api.search.shows(query, limit = 12).items }.getOrDefault(emptyList()) }
             val e = async { searchRequest { api.search.episodes(query, limit = 12).items }.getOrDefault(emptyList()) }
-            s.await() to e.await()
+            val a = async { searchRequest { api.search.audiobooks(query, limit = 12).items }.getOrDefault(emptyList()) }
+            Triple(s.await(), e.await(), a.await())
         }
-        if (shows.isNotEmpty() || episodes.isNotEmpty()) emit(Response.Success(base.copy(
+        if (shows.isNotEmpty() || episodes.isNotEmpty() || audiobooks.isNotEmpty()) emit(Response.Success(base.copy(
             shows = shows.map { PodcastModel(it.uri.substringAfterLast(':'), it.title, it.subtitle.orEmpty(), cover(it.images)) },
             episodes = episodes.map(::episodeSong),
+            audiobooks = audiobooks.map {
+                val id = it.uri.takeIf { u -> u.startsWith("spotify:") } ?: "spotify:audiobook:${it.uri.substringAfterLast(':')}"
+                PodcastModel(id, it.title, it.subtitle.orEmpty(), cover(it.images))
+            },
         )))
     }
 

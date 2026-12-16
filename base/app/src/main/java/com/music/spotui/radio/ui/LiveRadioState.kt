@@ -127,7 +127,7 @@ internal fun announceShuffle(context: android.content.Context, result: com.music
 }
 
 /** A station's line under its name, either look: its country, first genre and bitrate. */
-internal fun stationSubtitle(station: RadioStation): String = listOfNotNull(
+fun stationSubtitle(station: RadioStation): String = listOfNotNull(
     station.country.takeIf { it.isNotBlank() },
     station.tags.firstOrNull()?.takeIf { it.isNotBlank() },
     station.bitrateKbps.takeIf { it > 0 }?.let { "$it kbps" },

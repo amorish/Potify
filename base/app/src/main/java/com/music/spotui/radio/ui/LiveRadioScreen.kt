@@ -77,6 +77,13 @@ fun LiveRadioScreen(navController: NavController) {
     val state = rememberLiveRadioState()
     val favorites = RadioFavoritesStore.list()
     val listState = rememberLazyListState()
+    LaunchedEffect(Unit) {
+        com.music.spotui.ui.navigation.TabReselect.liveRadio.collect {
+            if (listState.firstVisibleItemIndex != 0 || listState.firstVisibleItemScrollOffset != 0) {
+                listState.animateScrollToItem(0)
+            }
+        }
+    }
     val context = androidx.compose.ui.platform.LocalContext.current
     val scope = rememberCoroutineScope()
     // "Move": a handle on each favorite, to put them in another order (again: done), as on a playlist.

@@ -147,4 +147,10 @@ class MergedSearchTest {
         assertFalse(YouTubeSearchResults(artists = listOf(YouTubeArtistRef("UC1", "A"))).isEmpty())
         assertFalse(YouTubeSearchResults(videos = listOf(ytTrack("ytV11111111", "V", isVideo = true))).isEmpty())
     }
+
+    @Test fun radioSourceExcludesSpotifyAndYouTubeRowsAcrossAllFilters() {
+        for (filter in SearchFilter.entries) {
+            assertTrue(mergeSearchRows(sampleSpotify, sampleYt, SearchSource.Radio, filter).isEmpty())
+        }
+    }
 }

@@ -14,14 +14,20 @@ import com.music.spotui.data.audiobooks.OpenAudiobook
 import com.music.spotui.data.audiobooks.OpenAudiobookClient
 import com.music.spotui.data.entity.SearchResults
 import com.music.spotui.data.entity.SongsModel
+import com.music.spotui.data.local.LocalAudiobook
+import com.music.spotui.data.local.LocalLibrary
+import com.music.spotui.data.local.LocalMusic
 import com.music.spotui.di.CurrentSongState
 import com.music.spotui.di.Graph
+import com.music.spotui.radio.RadioBrowserApi
+import com.music.spotui.radio.RadioStation
 import com.music.spotui.ui.repository.AppRepository
 import com.music.spotui.ui.screens.SearchFilter
 import com.music.spotui.ui.screens.SearchSource
 import com.music.spotui.video.YouTubeArtistRef
 import com.music.spotui.video.YouTubeTrackItem
 import com.music.spotui.video.YtMusicArtistClient
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -56,11 +62,48 @@ class SearchViewModel constructor(
     private val _ytLoading = MutableStateFlow(false)
     val ytLoading: StateFlow<Boolean> = _ytLoading
 
+    private val _radioResults = MutableStateFlow<List<RadioStation>>(emptyList())
+    val radioResults: StateFlow<List<RadioStation>> = _radioResults
+
+    private val _radioLoading = MutableStateFlow(false)
+    val radioLoading: StateFlow<Boolean> = _radioLoading
+
+    private val _radioError = MutableStateFlow(false)
+    val radioError: StateFlow<Boolean> = _radioError
+
     private val _openAudiobooks = MutableStateFlow<List<OpenAudiobook>>(emptyList())
     val openAudiobooks: StateFlow<List<OpenAudiobook>> = _openAudiobooks
 
     private val _openAudiobooksLoading = MutableStateFlow(false)
     val openAudiobooksLoading: StateFlow<Boolean> = _openAudiobooksLoading
+
+    private val _localAudiobooks = MutableStateFlow<List<LocalAudiobook>>(emptyList())
+    val localAudiobooks: StateFlow<List<LocalAudiobook>> = _localAudiobooks
+
+    internal var radioSearchProvider: suspend (String) -> List<RadioStation> = { trimmed ->
+        val uuid = RadioBrowserApi.asStationUuid(trimmed)
+        val byUuid = uuid?.let { RadioBrowserApi.byUuid(it).stations.takeIf { hits -> hits.isNotEmpty() } }
+        byUuid ?: RadioBrowserApi.search(query = trimmed, limit = 40).stations
+    }
+
+    internal var localAudiobooksProvider: suspend () -> List<LocalAudiobook> = {
+        val ctx = Graph.app
+        val tracks = LocalMusic.tracks(ctx)
+        LocalLibrary.groupAudiobooks(tracks, ctx.getString(app.myspoti.engine.R.string.local_unknown_artist))
+    }
+
+    internal var ytSearchProvider: suspend (String) -> YouTubeSearchResults = { trimmed ->
+        coroutineScope {
+            val songsDef = async { runCatching { YtMusicArtistClient.searchSongs(trimmed, limit = 15) }.getOrDefault(emptyList()) }
+            val artistsDef = async { runCatching { YtMusicArtistClient.searchArtists(trimmed, limit = 10) }.getOrDefault(emptyList()) }
+            val videosDef = async { runCatching { YtMusicArtistClient.searchVideos(trimmed, limit = 20) }.getOrDefault(emptyList()) }
+            YouTubeSearchResults(
+                songs = songsDef.await(),
+                artists = artistsDef.await(),
+                videos = videosDef.await(),
+            )
+        }
+    }
 
     val likeState = currentSongState.likeState
 
@@ -72,7 +115,9 @@ class SearchViewModel constructor(
 
     private var searchJob: Job? = null
     private var ytSearchJob: Job? = null
+    private var radioSearchJob: Job? = null
     private var openAudiobooksJob: Job? = null
+    private var localAudiobooksJob: Job? = null
 
     /** What is typed, the active source, and the chip picked: kept here so they are still there back from a result. */
     var query by androidx.compose.runtime.mutableStateOf("")
@@ -82,8 +127,8 @@ class SearchViewModel constructor(
 
     fun selectFilter(newFilter: SearchFilter) {
         filter = newFilter
-        if (newFilter == SearchFilter.Audiobooks && query.isNotBlank()) {
-            triggerOpenAudiobookSearch(query)
+        if (newFilter == SearchFilter.Audiobooks && query.isNotBlank() && source != SearchSource.Radio) {
+            triggerOpenAudiobookSearch(query, immediate = true)
         }
     }
 
@@ -103,21 +148,24 @@ class SearchViewModel constructor(
             else -> filter
         }
         if (query.isNotBlank()) {
-            search(query)
+            runSearch(query, immediate = true)
         } else {
-            searchJob?.cancel()
-            ytSearchJob?.cancel()
-            openAudiobooksJob?.cancel()
+            cancelAllJobs()
             _results.value = Response.Success(SearchResults())
+            _songs.value = Response.Success(emptyList())
             _ytResults.value = YouTubeSearchResults()
             _ytLoading.value = false
+            _radioResults.value = emptyList()
+            _radioLoading.value = false
+            _radioError.value = false
             _openAudiobooks.value = emptyList()
             _openAudiobooksLoading.value = false
+            _localAudiobooks.value = emptyList()
         }
     }
 
     /** Runs the last search again (after an error). */
-    fun retry() = search(query)
+    fun retry() = runSearch(query, immediate = true)
 
     init {
         // Start empty — results come from live searches, not the rate-limited
@@ -149,21 +197,87 @@ class SearchViewModel constructor(
         }
     }
 
-    fun search(query: String) {
-        this.query = query
+    fun search(query: String) = runSearch(query, immediate = false)
+
+    private fun cancelAllJobs() {
         searchJob?.cancel()
         ytSearchJob?.cancel()
+        radioSearchJob?.cancel()
         openAudiobooksJob?.cancel()
+        localAudiobooksJob?.cancel()
+    }
+
+    private fun runSearch(query: String, immediate: Boolean) {
+        this.query = query
+        cancelAllJobs()
+
+        if (source == SearchSource.Radio) {
+            _results.value = Response.Success(SearchResults())
+            _songs.value = Response.Success(emptyList())
+            _ytResults.value = YouTubeSearchResults()
+            _ytLoading.value = false
+            _openAudiobooks.value = emptyList()
+            _openAudiobooksLoading.value = false
+            _localAudiobooks.value = emptyList()
+
+            if (query.isBlank()) {
+                _radioResults.value = emptyList()
+                _radioLoading.value = false
+                _radioError.value = false
+                return
+            }
+            val cachedRadio = RecentRadioSearches.get(query)
+            if (cachedRadio != null) {
+                _radioResults.value = cachedRadio
+                _radioLoading.value = false
+                _radioError.value = false
+                return
+            }
+            _radioLoading.value = true
+            _radioError.value = false
+            radioSearchJob = viewModelScope.launch(Dispatchers.IO) {
+                if (!immediate) delay(320)
+                val trimmed = query.trim()
+                try {
+                    val hits = radioSearchProvider(trimmed)
+                    if (hits.isNotEmpty()) RecentRadioSearches.put(query, hits)
+                    _radioResults.value = hits
+                    _radioError.value = false
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    _radioResults.value = emptyList()
+                    _radioError.value = true
+                } finally {
+                    _radioLoading.value = false
+                }
+            }
+            return
+        }
+
+        _radioResults.value = emptyList()
+        _radioLoading.value = false
+        _radioError.value = false
 
         if (query.isBlank()) {
             _openAudiobooks.value = emptyList()
             _openAudiobooksLoading.value = false
         } else if (filter == SearchFilter.Audiobooks) {
-            triggerOpenAudiobookSearch(query)
+            triggerOpenAudiobookSearch(query, immediate = immediate)
         }
 
         val searchYouTube = source == SearchSource.YouTube || source == SearchSource.Both
         val searchSpotify = source == SearchSource.Spotify || source == SearchSource.Both
+
+        if (!searchSpotify || query.isBlank()) {
+            _localAudiobooks.value = emptyList()
+        } else {
+            localAudiobooksJob = viewModelScope.launch(Dispatchers.IO) {
+                if (!immediate) delay(150)
+                val allBooks = runCatching { localAudiobooksProvider() }.getOrDefault(emptyList())
+                _localAudiobooks.value = filterLocalAudiobooks(allBooks, query)
+            }
+        }
 
         if (!searchYouTube || query.isBlank()) {
             _ytResults.value = YouTubeSearchResults()
@@ -176,18 +290,9 @@ class SearchViewModel constructor(
             } else {
                 _ytLoading.value = true
                 ytSearchJob = viewModelScope.launch(Dispatchers.IO) {
-                    delay(320)
+                    if (!immediate) delay(320)
                     val trimmed = query.trim()
-                    val bundle = coroutineScope {
-                        val songsDef = async { runCatching { YtMusicArtistClient.searchSongs(trimmed, limit = 15) }.getOrDefault(emptyList()) }
-                        val artistsDef = async { runCatching { YtMusicArtistClient.searchArtists(trimmed, limit = 10) }.getOrDefault(emptyList()) }
-                        val videosDef = async { runCatching { YtMusicArtistClient.searchVideos(trimmed, limit = 20) }.getOrDefault(emptyList()) }
-                        YouTubeSearchResults(
-                            songs = songsDef.await(),
-                            artists = artistsDef.await(),
-                            videos = videosDef.await(),
-                        )
-                    }
+                    val bundle = ytSearchProvider(trimmed)
                     if (!bundle.isEmpty()) RecentYtSearches.put(query, bundle)
                     _ytResults.value = bundle
                     _ytLoading.value = false
@@ -208,7 +313,7 @@ class SearchViewModel constructor(
             return
         }
         searchJob = viewModelScope.launch(Dispatchers.IO) {
-            delay(300) // the debounce: a result per pause in typing, not per letter
+            if (!immediate) delay(300) // the debounce: a result per pause in typing, not per letter
             var last: SearchResults? = null
             repository.searchEverything(query).collect { result ->
                 // While the next results load, the last ones stay on screen.
@@ -246,6 +351,15 @@ class SearchViewModel constructor(
     companion object {
         private const val PREF_NAME = "myspoti_prefs"
         private const val PREF_KEY_SOURCE = "search_source"
+
+        internal fun filterLocalAudiobooks(books: List<LocalAudiobook>, query: String): List<LocalAudiobook> {
+            val tokens = query.trim().lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }
+            if (tokens.isEmpty()) return emptyList()
+            return books.filter { book ->
+                val haystack = "${book.title} ${book.author}".lowercase()
+                tokens.all { it in haystack }
+            }
+        }
     }
 
     /** The last searches by their text, for a few minutes; shared by every instance. */
@@ -283,7 +397,24 @@ class SearchViewModel constructor(
         private fun key(query: String) = query.trim().lowercase()
     }
 
-    private fun triggerOpenAudiobookSearch(q: String) {
+    private object RecentRadioSearches {
+        private const val KEEP = 20
+        private const val FRESH_MS = 5 * 60_000L
+        private val map = object : LinkedHashMap<String, Pair<Long, List<RadioStation>>>(24, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<Long, List<RadioStation>>>) = size > KEEP
+        }
+
+        @Synchronized fun get(query: String): List<RadioStation>? =
+            map[key(query)]?.takeIf { System.currentTimeMillis() - it.first < FRESH_MS }?.second
+
+        @Synchronized fun put(query: String, results: List<RadioStation>) {
+            if (results.isNotEmpty()) map[key(query)] = System.currentTimeMillis() to results
+        }
+
+        private fun key(query: String) = query.trim().lowercase()
+    }
+
+    private fun triggerOpenAudiobookSearch(q: String, immediate: Boolean = false) {
         openAudiobooksJob?.cancel()
         val cached = RecentOpenBookSearches.get(q)
         if (cached != null) {
@@ -293,7 +424,7 @@ class SearchViewModel constructor(
         }
         _openAudiobooksLoading.value = true
         openAudiobooksJob = viewModelScope.launch(Dispatchers.IO) {
-            delay(280)
+            if (!immediate) delay(280)
             val hits = runCatching { OpenAudiobookClient.searchAll(q.trim()) }.getOrDefault(emptyList())
             if (hits.isNotEmpty()) RecentOpenBookSearches.put(q, hits)
             _openAudiobooks.value = hits

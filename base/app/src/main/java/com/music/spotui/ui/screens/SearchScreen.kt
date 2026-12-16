@@ -19,7 +19,9 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -85,6 +87,7 @@ import com.music.spotui.ui.navigation.Routes
 import com.music.spotui.ui.navigation.albumRoute
 import com.music.spotui.ui.navigation.artistRoute
 import com.music.spotui.ui.navigation.categoryRoute
+import com.music.spotui.ui.navigation.localAudiobookRoute
 import com.music.spotui.ui.navigation.playlistRoute
 import com.music.spotui.ui.navigation.showRoute
 import com.music.spotui.ui.theme.AppBackground
@@ -172,19 +175,23 @@ fun SumUpSearchScreen(
     val source = searchViewModel.source
     val ytResults by searchViewModel.ytResults.collectAsState()
     val ytLoading by searchViewModel.ytLoading.collectAsState()
+    val radioResults by searchViewModel.radioResults.collectAsState()
+    val radioLoading by searchViewModel.radioLoading.collectAsState()
+    val radioError by searchViewModel.radioError.collectAsState()
     val openAudiobooks by searchViewModel.openAudiobooks.collectAsState()
     val openAudiobooksLoading by searchViewModel.openAudiobooksLoading.collectAsState()
+    val localAudiobooks by searchViewModel.localAudiobooks.collectAsState()
     val mixed = remember(results, ytResults, source, filter) { mergeSearchRows(results, ytResults, source, filter) }
     // Profiles are searched only when their chip is on (Spotify keeps them out of Top).
     val profiles by androidx.compose.runtime.produceState(emptyList<app.myspoti.api.MediaCard>(), text, filter, source) {
         value = emptyList()
-        if (source == SearchSource.YouTube || filter != SearchFilter.Profiles || text.isBlank()) return@produceState
+        if (source == SearchSource.YouTube || source == SearchSource.Radio || filter != SearchFilter.Profiles || text.isBlank()) return@produceState
         kotlinx.coroutines.delay(250)
         value = runCatching { app.myspoti.host.android.MyspotiRuntime.api.search.users(text.trim(), limit = 30).items }.getOrDefault(emptyList())
     }
     val suggestions by androidx.compose.runtime.produceState(emptyList<String>(), text, source) {
         value = emptyList()
-        if (source == SearchSource.YouTube || text.isBlank()) return@produceState
+        if (source == SearchSource.YouTube || source == SearchSource.Radio || text.isBlank()) return@produceState
         kotlinx.coroutines.delay(300)
         value = runCatching { app.myspoti.host.android.MyspotiRuntime.api.search.suggestions(text.trim(), 6) }.getOrDefault(emptyList())
             .filter { !it.equals(text.trim(), ignoreCase = true) }
@@ -215,6 +222,7 @@ fun SumUpSearchScreen(
                     SearchSource.Both -> R.string.search_hint_both
                     SearchSource.Spotify -> R.string.search_header_field_hint
                     SearchSource.YouTube -> R.string.search_hint_youtube
+                    SearchSource.Radio -> R.string.search_hint_radio
                 }
                 SearchStickyBar(
                     text = text,
@@ -292,7 +300,7 @@ fun SumUpSearchScreen(
                     val song = item.toSong()
                     if (song != null) com.music.spotui.ui.components.SwipeToQueue(song, content = row) else row()
                 }
-            } else if (source == SearchSource.YouTube) {
+            } else if (source == SearchSource.YouTube || source == SearchSource.Radio) {
                 item {
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
@@ -301,7 +309,7 @@ fun SumUpSearchScreen(
                             .padding(horizontal = 24.dp, vertical = 48.dp),
                     ) {
                         Text(
-                            text = stringResource(R.string.search_hint_youtube),
+                            text = stringResource(if (source == SearchSource.Radio) R.string.search_hint_radio else R.string.search_hint_youtube),
                             color = AppText,
                             fontSize = 18.sp,
                             fontWeight = FontWeight.Bold,
@@ -309,7 +317,11 @@ fun SumUpSearchScreen(
                         )
                         Spacer(Modifier.height(6.dp))
                         Text(
-                            text = stringResource(R.string.youtube_videos_section_title) + " • " + stringResource(R.string.youtube_station_button),
+                            text = if (source == SearchSource.Radio) {
+                                stringResource(R.string.live_radio_subtitle)
+                            } else {
+                                stringResource(R.string.youtube_videos_section_title) + " • " + stringResource(R.string.youtube_station_button)
+                            },
                             color = AppMuted,
                             fontSize = 13.sp,
                             textAlign = TextAlign.Center,
@@ -325,6 +337,17 @@ fun SumUpSearchScreen(
                         if (genre == NEW_RELEASES_GENRE) navController.navigate(com.music.spotui.ui.navigation.Routes.NewReleases.route)
                         else navController.navigate(categoryRoute(genre, title))
                     }
+                }
+            }
+        } else if (source == SearchSource.Radio) {
+            if (radioResults.isEmpty()) item {
+                SearchStatus(text, radioLoading, radioError) { searchViewModel.retry() }
+            }
+            items(radioResults.size, key = { i -> "radio:${radioResults[i].stationUuid}:$i" }) { i ->
+                val station = radioResults[i]
+                SearchRadioStationRow(station = station) {
+                    dismissKeyboard()
+                    com.music.spotui.radio.RadioPlayer.play(station)
                 }
             }
         } else {
@@ -351,24 +374,28 @@ fun SumUpSearchScreen(
                 }
             }
             item { SearchFilterChips(filter, source) { searchViewModel.selectFilter(it) } }
+            val hasCatalogAudiobooks = source != SearchSource.YouTube && (results.audiobooks.isNotEmpty() || localAudiobooks.isNotEmpty())
+            val hasPodcasts = com.music.spotui.data.api.Features.PODCASTS && (results.shows.isNotEmpty() || results.episodes.isNotEmpty())
             // Loading, nothing found and a failure each say what they are (never an empty page).
             val showStatus = when {
-                filter == SearchFilter.Audiobooks -> openAudiobooks.isEmpty()
+                filter == SearchFilter.Audiobooks -> openAudiobooks.isEmpty() && !hasCatalogAudiobooks
                 source == SearchSource.YouTube -> mixed.isEmpty()
                 source == SearchSource.Spotify -> when (filter) {
                     SearchFilter.Profiles -> false
-                    SearchFilter.Podcasts -> results.shows.isEmpty() && results.episodes.isEmpty()
+                    SearchFilter.Podcasts -> !hasPodcasts
+                    SearchFilter.Top -> mixed.isEmpty() && !hasPodcasts && !hasCatalogAudiobooks
                     else -> mixed.isEmpty()
                 }
                 else -> when (filter) {
                     SearchFilter.Profiles -> false
-                    SearchFilter.Podcasts -> results.shows.isEmpty() && results.episodes.isEmpty()
-                    else -> mixed.isEmpty() && (filter != SearchFilter.Top || (results.shows.isEmpty() && results.episodes.isEmpty()))
+                    SearchFilter.Podcasts -> !hasPodcasts
+                    SearchFilter.Top -> mixed.isEmpty() && !hasPodcasts && !hasCatalogAudiobooks
+                    else -> mixed.isEmpty()
                 }
             }
             if (showStatus) item {
                 val effectiveLoading = when {
-                    filter == SearchFilter.Audiobooks -> openAudiobooksLoading
+                    filter == SearchFilter.Audiobooks -> if (source == SearchSource.YouTube) openAudiobooksLoading else openAudiobooksLoading || loading
                     source == SearchSource.YouTube -> ytLoading
                     source == SearchSource.Spotify -> loading
                     else -> when (filter) {
@@ -386,6 +413,22 @@ fun SumUpSearchScreen(
                 SearchStatus(text, effectiveLoading, effectiveFailed) { searchViewModel.retry() }
             }
             if (filter == SearchFilter.Audiobooks) {
+                if (source != SearchSource.YouTube) {
+                    items(results.audiobooks.size, key = { i -> "spab:${results.audiobooks[i].id}:$i" }) { i ->
+                        val book = results.audiobooks[i]
+                        SearchAudiobookRow(book) {
+                            dismissKeyboard()
+                            navController.navigate(showRoute(book.id, book.name))
+                        }
+                    }
+                    items(localAudiobooks.size, key = { i -> "lab:${localAudiobooks[i].id}:$i" }) { i ->
+                        val book = localAudiobooks[i]
+                        SearchLocalAudiobookRow(book) {
+                            dismissKeyboard()
+                            navController.navigate(localAudiobookRoute(book.id))
+                        }
+                    }
+                }
                 items(openAudiobooks.size, key = { i -> "ob:${openAudiobooks[i].id}" }) { i ->
                     val book = openAudiobooks[i]
                     OpenAudiobookSearchRow(
@@ -502,6 +545,24 @@ fun SumUpSearchScreen(
                     }
                 }
             }
+            // ── Audiobooks: Spotify audiobooks + local device audiobooks ──
+            if (source != SearchSource.YouTube && filter == SearchFilter.Top && (results.audiobooks.isNotEmpty() || localAudiobooks.isNotEmpty())) {
+                item { SearchSectionHeader(stringResource(R.string.search_filter_audiobooks)) }
+                items(results.audiobooks.size, key = { i -> "top-spab:${results.audiobooks[i].id}:$i" }) { i ->
+                    val book = results.audiobooks[i]
+                    SearchAudiobookRow(book) {
+                        dismissKeyboard()
+                        navController.navigate(showRoute(book.id, book.name))
+                    }
+                }
+                items(localAudiobooks.size, key = { i -> "top-lab:${localAudiobooks[i].id}:$i" }) { i ->
+                    val book = localAudiobooks[i]
+                    SearchLocalAudiobookRow(book) {
+                        dismissKeyboard()
+                        navController.navigate(localAudiobookRoute(book.id))
+                    }
+                }
+            }
             // ── Podcasts: shows (→ detail) then individual episodes (→ play) ──
             if (source != SearchSource.YouTube && com.music.spotui.data.api.Features.PODCASTS && (filter == SearchFilter.Top || filter == SearchFilter.Podcasts)) {
             if (results.shows.isNotEmpty()) {
@@ -558,6 +619,7 @@ enum class SearchSource(@androidx.annotation.StringRes val label: Int) {
     Both(R.string.search_source_both),
     Spotify(R.string.search_source_spotify),
     YouTube(R.string.search_source_youtube),
+    Radio(R.string.search_source_radio),
 }
 
 /** The search filter chips (official labels). Podcasts shows shows + episodes. */
@@ -613,6 +675,7 @@ internal fun mergeSearchRows(
     filter: SearchFilter,
 ): List<SearchRow> {
     if (source == SearchSource.Spotify) return filterSearchResults(results, filter)
+    if (source == SearchSource.Radio) return emptyList()
     if (source == SearchSource.YouTube) {
         return when (filter) {
             SearchFilter.Top -> mixYouTubeResults(ytResults)
@@ -692,6 +755,7 @@ private fun SearchSourceBar(selected: SearchSource, onSelect: (SearchSource) -> 
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
             .padding(horizontal = 16.dp, vertical = 2.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -726,6 +790,7 @@ private fun SearchFilterChips(selected: SearchFilter, source: SearchSource, onSe
         modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
     ) {
         val filters = when (source) {
+            SearchSource.Radio -> emptyList()
             SearchSource.YouTube -> listOf(SearchFilter.Top, SearchFilter.Songs, SearchFilter.Artists, SearchFilter.Videos, SearchFilter.Audiobooks)
             SearchSource.Spotify -> SearchFilter.entries.filter {
                 it != SearchFilter.Videos && (it != SearchFilter.Podcasts || com.music.spotui.data.api.Features.PODCASTS)
@@ -929,6 +994,158 @@ fun SearchShowRow(show: com.music.spotui.data.entity.PodcastModel, onClick: () -
                 color = AppMuted, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
             )
         }
+    }
+}
+
+@OptIn(ExperimentalGlideComposeApi::class)
+@Composable
+internal fun SearchAudiobookRow(book: com.music.spotui.data.entity.PodcastModel, onClick: () -> Unit) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .pressable(0.96f) { onClick() }
+            .fillMaxWidth()
+            .padding(16.dp, 8.dp),
+    ) {
+        GlideImage(
+            modifier = Modifier
+                .padding(end = 10.dp)
+                .size(48.dp)
+                .clip(RoundedCornerShape(6.dp)),
+            model = book.coverUri,
+            contentScale = ContentScale.Crop,
+            failure = placeholder(R.drawable.placeholder),
+            loading = placeholder(R.drawable.placeholder),
+            contentDescription = book.name,
+        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = book.name,
+                color = AppText,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            )
+            val meta = if (book.publisher.isNotBlank()) {
+                "${stringResource(R.string.search_audiobook_badge)} • ${book.publisher}"
+            } else {
+                stringResource(R.string.search_audiobook_badge)
+            }
+            Text(
+                text = meta,
+                color = AppMuted,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalGlideComposeApi::class)
+@Composable
+internal fun SearchLocalAudiobookRow(book: com.music.spotui.data.local.LocalAudiobook, onClick: () -> Unit) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .pressable(0.96f) { onClick() }
+            .fillMaxWidth()
+            .padding(16.dp, 8.dp),
+    ) {
+        GlideImage(
+            modifier = Modifier
+                .padding(end = 10.dp)
+                .size(48.dp)
+                .clip(RoundedCornerShape(6.dp)),
+            model = book.artUri,
+            contentScale = ContentScale.Crop,
+            failure = placeholder(R.drawable.local_files_cover),
+            loading = placeholder(R.drawable.placeholder),
+            contentDescription = book.title,
+        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = book.title,
+                color = AppText,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            )
+            val meta = if (book.author.isNotBlank()) {
+                "${stringResource(R.string.search_local_audiobook_badge)} • ${book.author}"
+            } else {
+                stringResource(R.string.search_local_audiobook_badge)
+            }
+            Text(
+                text = meta,
+                color = AppMuted,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalGlideComposeApi::class)
+@Composable
+internal fun SearchRadioStationRow(
+    station: com.music.spotui.radio.RadioStation,
+    onClick: () -> Unit,
+) {
+    val currentId by com.music.spotui.di.Graph.currentSongState.songId
+    val current = currentId == com.music.spotui.radio.RadioPlayer.songIdFor(station)
+    val playing = current && com.music.spotui.di.Graph.currentSongState.playingState.value
+    val fav = com.music.spotui.radio.RadioFavoritesStore.favorites.containsKey(station.stationUuid)
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .pressable(0.97f) { onClick() }
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+    ) {
+        Box(Modifier.size(48.dp)) {
+            GlideImage(
+                model = station.favicon,
+                contentDescription = station.name,
+                contentScale = ContentScale.Crop,
+                loading = placeholder(R.drawable.live_radio_cover),
+                failure = placeholder(R.drawable.live_radio_cover),
+                modifier = Modifier.matchParentSize().clip(RoundedCornerShape(4.dp)),
+            )
+            if (playing) com.music.spotui.ui.components.PlayingBars(Modifier.align(Alignment.Center))
+        }
+        Column(Modifier.padding(start = 12.dp).weight(1f)) {
+            Text(
+                text = station.name,
+                color = if (current) AppAccent else AppText,
+                fontSize = 15.sp,
+                maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            )
+            val subtitle = com.music.spotui.radio.ui.stationSubtitle(station).ifBlank {
+                stringResource(R.string.live_radio_title)
+            }
+            Text(
+                text = subtitle,
+                color = AppMuted,
+                fontSize = 12.sp,
+                maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            )
+        }
+        Icon(
+            painter = painterResource(if (fav) R.drawable.ic_favorite_filled else R.drawable.ic_favorite),
+            contentDescription = stringResource(if (fav) R.string.live_radio_unfavorite else R.string.live_radio_favorite),
+            tint = if (fav) AppAccent else AppText,
+            modifier = Modifier
+                .size(24.dp)
+                .pressable(0.9f) { com.music.spotui.radio.RadioFavoritesStore.toggle(station) },
+        )
     }
 }
 

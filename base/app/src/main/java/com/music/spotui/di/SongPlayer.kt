@@ -869,7 +869,7 @@ object SongPlayer {
         currentContextUri = s.contextUri.orEmpty()
         if (item != null) { checkEndOfTrackTimer(id); currentTrackId = id }
         if (_abLoop.value.trackUri.isNotBlank() && uri.isNotBlank() && uri != _abLoop.value.trackUri) clearAbLoop()
-        _nowPlaying.value = NowPlaying(
+        val nextNp = NowPlaying(
             contextUri = s.contextUri.orEmpty(),
             contextName = s.contextName.orEmpty(),
             provider = item?.provider.orEmpty(),
@@ -879,6 +879,11 @@ object SongPlayer {
             prev = s.previous?.let(::songOf),
             next = s.next?.let(::songOf),
         )
+        _nowPlaying.value = if (EpisodeListQueue.active && !LocalPlayer.active.value) {
+            EpisodeListQueue.patchNowPlaying(nextNp)
+        } else {
+            nextNp
+        }
         // Started or moved on without Myspoti asking (another device, a transfer back here): the
         // listen sync sends it back through the extensions. After this state's own follow-ups.
         val moved = trackChanged || (!wasPlaying && playing)
@@ -892,6 +897,18 @@ object SongPlayer {
                     uri = uri,
                     trackId = id,
                     provider = item?.provider.orEmpty(),
+                    isPaused = s.isPaused,
+                    wasPlaying = wasPlaying,
+                    positionMs = reported,
+                    predictedMs = predicted,
+                    durationMs = lengthBefore.takeIf { it > 0L } ?: durationMs,
+                )
+            }
+        }
+        if (EpisodeListQueue.active && !LocalPlayer.active.value) {
+            main.post {
+                EpisodeListQueue.onSpotifyState(
+                    uri = uri,
                     isPaused = s.isPaused,
                     wasPlaying = wasPlaying,
                     positionMs = reported,
@@ -1071,12 +1088,34 @@ object SongPlayer {
         Triple(LocalPlayer.active.value && playing, _nowPlaying.value.uri.takeIf { LocalPlayer.active.value }, durationMs)
     fun localSnapshot(): Pair<Boolean, String?> = localSnapshot3().let { it.first to it.second }
 
+    internal fun postMain(block: () -> Unit) {
+        main.post(block)
+    }
+
     internal fun publishMixedQueue() = main.post { MixedPlaylistQueue.toEngineQueue()?.let { _queue.value = it } }
+
+    internal fun publishEpisodeQueue() {
+        val q = EpisodeListQueue.toEngineQueue()
+        val patchedNp = EpisodeListQueue.patchNowPlaying(_nowPlaying.value)
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+            if (q != null) _queue.value = q
+            _nowPlaying.value = patchedNp
+        } else {
+            main.post {
+                EpisodeListQueue.toEngineQueue()?.let { _queue.value = it }
+                _nowPlaying.value = EpisodeListQueue.patchNowPlaying(_nowPlaying.value)
+            }
+        }
+    }
 
     /** Back from the local player: the Spotify queue again. */
     fun restoreEngineQueue() = main.post {
         if (MixedPlaylistQueue.active) {
             MixedPlaylistQueue.toEngineQueue()?.let { _queue.value = it }
+            return@post
+        }
+        if (EpisodeListQueue.active) {
+            EpisodeListQueue.toEngineQueue()?.let { _queue.value = it }
             return@post
         }
         _queue.value = EngineQueue()
@@ -1094,6 +1133,10 @@ object SongPlayer {
         apiQueue = q
         if (MixedPlaylistQueue.active) {
             MixedPlaylistQueue.toEngineQueue()?.let { _queue.value = it }
+            return
+        }
+        if (EpisodeListQueue.active) {
+            EpisodeListQueue.toEngineQueue()?.let { _queue.value = it }
             return
         }
         if (restoredQueuePending && q != null && q.current == null && q.queued.isEmpty() && q.nextUp.isEmpty()) return
@@ -1452,6 +1495,7 @@ object SongPlayer {
     ) {
         userActed()
         MixedPlaylistQueue.clear()
+        EpisodeListQueue.clear()
         if (order == null) AppShuffle.clear()
         // Data saver on mobile data: Spotify can't stream, only downloads and Local Files play.
         if (com.music.spotui.data.DataSaver.active) {
@@ -2408,6 +2452,7 @@ object SongPlayer {
         Haptics.click()
         if (stepWhileRoutingOrCold(forward = true)) return
         if (MixedPlaylistQueue.active) { MixedPlaylistQueue.step(forward = true); return }
+        if (EpisodeListQueue.active) { EpisodeListQueue.step(forward = true); return }
         if (LocalPlayer.active.value) { LocalPlayer.next(); return }
         cancelRepeatOnce("next")
         com.music.spotui.extensions.Extensions.skipAsked("forward")
@@ -2675,6 +2720,10 @@ object SongPlayer {
         if (stepWhileRoutingOrCold(forward = false)) return
         if (MixedPlaylistQueue.active) {
             if (getCurrentPosition() > 3_000L) seekTo(0L) else MixedPlaylistQueue.step(forward = false)
+            return
+        }
+        if (EpisodeListQueue.active) {
+            if (getCurrentPosition() > 3_000L) seekTo(0L) else EpisodeListQueue.step(forward = false)
             return
         }
         if (LocalPlayer.active.value) { LocalPlayer.previous(); return }
@@ -3033,6 +3082,8 @@ object SongPlayer {
         userActed()
         Haptics.click()
         if (stepWhileRoutingOrCold(forward = false, restartAllowed = false)) return
+        if (MixedPlaylistQueue.active) { MixedPlaylistQueue.step(forward = false); return }
+        if (EpisodeListQueue.active) { EpisodeListQueue.step(forward = false); return }
         if (LocalPlayer.active.value) { LocalPlayer.previousItem(); return }
         val np = _nowPlaying.value
         val target = np.prev ?: return
@@ -3870,6 +3921,7 @@ object SongPlayer {
     fun skipTo(item: QueueItem) {
         userActed()
         if (MixedPlaylistQueue.jumpToQueueItem(item.uid)) return
+        if (EpisodeListQueue.jumpToQueueItem(item.uid)) return
         routeAsk.incrementAndGet(); routingState.value = null; routingSongs = null
         // Its index found now: a row shown in a just-dragged order carries the index it had before (see localIndex).
         if (item.provider == LOCAL) { localIndex(item)?.let(LocalPlayer::skipTo); return }
@@ -3977,6 +4029,7 @@ object SongPlayer {
     /** Move [item] just before / after [target]; a Spotify row stays in its section (see [moveIntoQueue]), a local one goes into [target]'s. */
     fun reorder(item: QueueItem, target: QueueItem, after: Boolean) {
         if (probeQueue) { probeMove(item, target, after, intoQueue = false); return }
+        if (EpisodeListQueue.reorderQueueItem(item.uid, target.uid, after)) return
         if (item.provider == LOCAL) {
             val from = localIndex(item) ?: return
             val t = localIndex(target) ?: return
@@ -4028,6 +4081,7 @@ object SongPlayer {
     fun removeFromQueue(item: QueueItem) {
         // Found now, as for skipTo: with the index the row was reported with, a swipe right after a
         // drag removed whichever song had taken that place.
+        if (EpisodeListQueue.removeQueueItem(item.uid)) return
         if (item.provider == LOCAL) { localIndex(item)?.let(LocalPlayer::remove); return }
         _queue.value = _queue.value.let { q -> q.copy(queued = q.queued - item, nextUp = q.nextUp - item) }
         queueCommand {
