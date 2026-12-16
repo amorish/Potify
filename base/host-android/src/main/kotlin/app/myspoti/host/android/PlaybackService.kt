@@ -332,7 +332,7 @@ class PlaybackService : MediaBrowserServiceCompat() {
             when (action) {
                 ACTION_LIKE -> command("like", wake = false) { setLiked(!(current?.liked ?: false)) }
                 ACTION_SHUFFLE -> command("shuffle", wake = false) { setShuffle(!(current?.shuffle ?: false)) }
-                ACTION_SPEED -> {
+                ACTION_SPEED -> if (current?.let { it.episode || it.speech } == true) {
                     val next = PlaybackSpeedCycle.next(current?.speed ?: 1f)
                     command("speed $next", wake = false) { setSpeed(next) }
                 }

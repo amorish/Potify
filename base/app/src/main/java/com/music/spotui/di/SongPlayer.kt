@@ -483,6 +483,7 @@ object SongPlayer {
     private var savedAtMs = 0L
     /** A local-player session was put back paused at launch: play restarts it there, not through Spotify. */
     private var restoredLocal = false
+    private var restoredSpeech = false
     @Volatile private var resumeWhenReady = false
 
     private fun restoreLastTrack(state: CurrentSongState) {
@@ -520,7 +521,8 @@ object SongPlayer {
         // The media session has the last song, paused, before anything plays: a car or a Bluetooth
         // stereo that binds first (after the app was killed too) shows it and can resume it (#142).
         val isEp = uri.startsWith("spotify:episode:") || uri.startsWith("spotify:chapter:")
-        val isSpeechNow = isEp || (restoredLocal && p.getBoolean("speech", false))
+        restoredSpeech = restoredLocal && p.getBoolean("speech", false)
+        val isSpeechNow = isEp || restoredSpeech
         val restoredSpeed = if (isSpeechNow) loadSavedPodcastSpeed().toFloat() else 1f
         if (isSpeechNow && kotlin.math.abs(restoredSpeed - 1f) >= 0.02f) {
             _speed.value = restoredSpeed.toDouble()
@@ -553,7 +555,7 @@ object SongPlayer {
         val key = "$uri|$playing|$liked|$source|$contextUri"
         if (uri.isBlank() || key == savedLast) return
         savedLast = key
-        savedSource = source; savedAtMs = System.currentTimeMillis(); restoredLocal = false
+        savedSource = source; savedAtMs = System.currentTimeMillis(); restoredLocal = false; restoredSpeech = false
         val p = lastTrackPrefs()
         // No queue known yet for this song: the one saved with it stays (a pause, a like), another song's goes.
         val kept = if (queue.isNullOrEmpty() && p.getString("uri", "") == uri) p.getString("queue", "").orEmpty() else null
@@ -616,7 +618,7 @@ object SongPlayer {
         synchronized(wantedSaved) { wantedSaved.clear() }
         _queue.value = EngineQueue(); apiQueue = null; restoredQueuePending = false; _nowPlaying.value = NowPlaying()
         lastTrackPrefs().edit().clear().apply(); savedLast = ""; resumeWhenReady = false
-        savedSource = com.music.spotui.data.preferences.LastSession.SOURCE_SPOTIFY; savedAtMs = 0L; restoredLocal = false
+        savedSource = com.music.spotui.data.preferences.LastSession.SOURCE_SPOTIFY; savedAtMs = 0L; restoredLocal = false; restoredSpeech = false
         _activeDevice.value = null; if (MyspotiRuntime.isStarted) MyspotiRuntime.spotify.player.remoteControl = false; _sleepEndsAt.value = null; sleepFade?.cancel(); main.removeCallbacks(sleepFadeRunnable); sleepTrackId = null; spotifyFallbackId = null
         // The Connect device picked was the account's that leaves: the next one starts on this phone.
         chosenRemote = null
@@ -717,7 +719,7 @@ object SongPlayer {
             speed = when {
                 ad -> 1f
                 LocalPlayer.active.value && !routing -> LocalPlayer.rate()
-                isEpisode -> _speed.value.toFloat().coerceIn(0.5f, 3.5f)
+                isEpisode || (restoredLocal && restoredSpeech) -> _speed.value.toFloat().coerceIn(0.5f, 3.5f)
                 else -> 1f
             },
             speech = !ad && isSpeech,
@@ -1771,7 +1773,7 @@ object SongPlayer {
             else -> null
         }
         if (target != null && target.spotifyTrackId.isNotBlank()) {
-            restoredLocal = false
+            restoredLocal = false; restoredSpeech = false
             val ctx = (if (wasRouting) routingContextUri else _nowPlaying.value.contextUri).ifBlank { null }
             val nextSongs = when {
                 list != null && idx >= 0 && forward -> list.drop(idx + 1)
@@ -2892,7 +2894,7 @@ object SongPlayer {
                 .edit().putFloat(PODCAST_SPEED_PREF, clamped.toFloat()).apply()
         }
         LocalPlayer.setEpisodeSpeed(clamped.toFloat())
-        if (!LocalPlayer.active.value || routing) {
+        if ((!LocalPlayer.active.value && !restoredLocal) || routing) {
             command { api.player.setSpeed(clamped) }
         }
         pushNotification(null, boundState?.likeState?.value ?: false)
@@ -2923,7 +2925,9 @@ object SongPlayer {
     val isEpisode: Boolean get() = _nowPlaying.value.uri.startsWith("spotify:episode:") || _nowPlaying.value.uri.startsWith("spotify:chapter:")
 
     /** What plays is spoken word (a Spotify episode or audiobook chapter, a downloaded episode, or a local audiobook/podcast). */
-    val isSpeech: Boolean get() = isEpisode || (LocalPlayer.active.value && !routing && LocalPlayer.current()?.speech == true)
+    val isSpeech: Boolean get() = isEpisode ||
+        (LocalPlayer.active.value && !routing && LocalPlayer.current()?.speech == true) ||
+        (restoredLocal && restoredSpeech)
 
     fun lyricsTrack(s: SongsModel) = com.music.spotui.data.api.LyricsApi.Track(
         trackId = s.spotifyTrackId, title = s.title, artist = s.singer, album = s.album,
@@ -4168,7 +4172,7 @@ object SongPlayer {
      */
     private fun resumeRestoredLocal(): Boolean {
         if (!restoredLocal) return false
-        restoredLocal = false
+        restoredLocal = false; restoredSpeech = false
         val q = _queue.value
         val songs = listOfNotNull(q.current) + q.nextUp.map { it.song }
         val store = com.music.spotui.data.offline.OfflineStore
