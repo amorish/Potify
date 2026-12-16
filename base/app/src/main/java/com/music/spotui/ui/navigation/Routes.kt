@@ -36,6 +36,7 @@ sealed class Routes(
     object LocalDeviceFolder : Routes(0, "LocalDeviceFolder", "localdevicefolder")
     object LocalPlaylistFolder : Routes(0, "LocalPlaylistFolder", "localplaylistfolder")
     object LocalAudiobook : Routes(0, "LocalAudiobook", "localaudiobook")
+    object OpenAudiobook : Routes(0, "OpenAudiobook", "openaudiobook")
     object Category : Routes(0, "Category", "category")
     object NewReleases : Routes(0, "NewReleases", "newreleases")
     object Episodes : Routes(0, "Episodes", "episodes")
@@ -96,6 +97,9 @@ fun localPlaylistFolderRoute(id: String): String = "${Routes.LocalPlaylistFolder
 
 /** A local audiobook detail screen inside Local Files. */
 fun localAudiobookRoute(id: String): String = "${Routes.LocalAudiobook.route}/${android.net.Uri.encode(id)}"
+
+/** A free/open audiobook detail screen (YouTube, LibriVox, Internet Archive). */
+fun openAudiobookRoute(id: String): String = "${Routes.OpenAudiobook.route}/${android.net.Uri.encode(id)}"
 
 /** Builds a podcast-show route carrying the Spotify show id (and a display name). */
 fun showRoute(id: String, name: String = ""): String =

@@ -1065,4 +1065,23 @@
     <string name="local_folders_add_category_title">Choose folder type</string>
     <string name="local_folders_add_category_detail">Assign “%1$s” to Albums (music) or Audiobooks.</string>
     <string name="local_folders_manage_detail">Add folders or assign each folder as Albums (music) or Audiobooks. Audiobook folders are kept separate from music tabs and queues.</string>
+    <string name="search_filter_audiobooks">Audiobooks</string>
+    <string name="audiobook_find_free_stream">Find free stream</string>
+    <string name="audiobook_alternatives_title">Free &amp; public-domain alternatives</string>
+    <string name="audiobook_alternatives_subtitle">Searching YouTube, Internet Archive &amp; LibriVox for “%1$s”</string>
+    <string name="audiobook_alternatives_empty">No free streams found for “%1$s”.</string>
+    <string name="open_audiobook_no_audio">No playable audio chapters found for this audiobook.</string>
+    <string name="open_audiobook_download">Download offline</string>
+    <string name="open_audiobook_downloaded">Downloaded offline</string>
+    <string name="open_audiobook_downloading">Downloading %1$d / %2$d chapters…</string>
+    <string name="open_audiobook_remove_download">Remove download</string>
+    <string name="open_audiobook_about">About</string>
+    <string name="open_audiobook_bookmarks">Bookmarks</string>
+    <string name="open_audiobook_add_bookmark">Add bookmark</string>
+    <string name="open_audiobook_bookmark_added">Bookmark saved at %1$s</string>
+    <string name="open_audiobook_bookmarks_empty">No bookmarks yet. Tap the bookmark icon in the player to save your spot.</string>
+    <string name="open_audiobook_delete_bookmark">Delete bookmark</string>
+    <string name="open_audiobook_chapters_and_bookmarks">Chapters &amp; Bookmarks</string>
+    <string name="local_audiobook_playing_from">PLAYING AUDIOBOOK</string>
+    <string name="open_audiobook_open_page">Go to audiobook</string>
 </resources>

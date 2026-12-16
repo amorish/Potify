@@ -10,6 +10,8 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.music.spotui.data.api.Response
+import com.music.spotui.data.audiobooks.OpenAudiobook
+import com.music.spotui.data.audiobooks.OpenAudiobookClient
 import com.music.spotui.data.entity.SearchResults
 import com.music.spotui.data.entity.SongsModel
 import com.music.spotui.di.CurrentSongState
@@ -54,6 +56,12 @@ class SearchViewModel constructor(
     private val _ytLoading = MutableStateFlow(false)
     val ytLoading: StateFlow<Boolean> = _ytLoading
 
+    private val _openAudiobooks = MutableStateFlow<List<OpenAudiobook>>(emptyList())
+    val openAudiobooks: StateFlow<List<OpenAudiobook>> = _openAudiobooks
+
+    private val _openAudiobooksLoading = MutableStateFlow(false)
+    val openAudiobooksLoading: StateFlow<Boolean> = _openAudiobooksLoading
+
     val likeState = currentSongState.likeState
 
     val currentSongId: State<Int> get() = currentSongState.songId
@@ -64,12 +72,20 @@ class SearchViewModel constructor(
 
     private var searchJob: Job? = null
     private var ytSearchJob: Job? = null
+    private var openAudiobooksJob: Job? = null
 
     /** What is typed, the active source, and the chip picked: kept here so they are still there back from a result. */
     var query by androidx.compose.runtime.mutableStateOf("")
     var filter by androidx.compose.runtime.mutableStateOf(SearchFilter.Top)
     var source by androidx.compose.runtime.mutableStateOf(loadSavedSource())
         private set
+
+    fun selectFilter(newFilter: SearchFilter) {
+        filter = newFilter
+        if (newFilter == SearchFilter.Audiobooks && query.isNotBlank()) {
+            triggerOpenAudiobookSearch(query)
+        }
+    }
 
     fun selectSource(newSource: SearchSource) {
         if (source == newSource) return
@@ -82,6 +98,7 @@ class SearchViewModel constructor(
                 SearchFilter.Songs,
                 SearchFilter.Artists,
                 SearchFilter.Videos,
+                SearchFilter.Audiobooks,
             ) -> SearchFilter.Top
             else -> filter
         }
@@ -90,9 +107,12 @@ class SearchViewModel constructor(
         } else {
             searchJob?.cancel()
             ytSearchJob?.cancel()
+            openAudiobooksJob?.cancel()
             _results.value = Response.Success(SearchResults())
             _ytResults.value = YouTubeSearchResults()
             _ytLoading.value = false
+            _openAudiobooks.value = emptyList()
+            _openAudiobooksLoading.value = false
         }
     }
 
@@ -133,6 +153,14 @@ class SearchViewModel constructor(
         this.query = query
         searchJob?.cancel()
         ytSearchJob?.cancel()
+        openAudiobooksJob?.cancel()
+
+        if (query.isBlank()) {
+            _openAudiobooks.value = emptyList()
+            _openAudiobooksLoading.value = false
+        } else if (filter == SearchFilter.Audiobooks) {
+            triggerOpenAudiobookSearch(query)
+        }
 
         val searchYouTube = source == SearchSource.YouTube || source == SearchSource.Both
         val searchSpotify = source == SearchSource.Spotify || source == SearchSource.Both
@@ -250,6 +278,41 @@ class SearchViewModel constructor(
 
         @Synchronized fun put(query: String, results: YouTubeSearchResults) {
             if (!results.isEmpty()) map[key(query)] = System.currentTimeMillis() to results
+        }
+
+        private fun key(query: String) = query.trim().lowercase()
+    }
+
+    private fun triggerOpenAudiobookSearch(q: String) {
+        openAudiobooksJob?.cancel()
+        val cached = RecentOpenBookSearches.get(q)
+        if (cached != null) {
+            _openAudiobooks.value = cached
+            _openAudiobooksLoading.value = false
+            return
+        }
+        _openAudiobooksLoading.value = true
+        openAudiobooksJob = viewModelScope.launch(Dispatchers.IO) {
+            delay(280)
+            val hits = runCatching { OpenAudiobookClient.searchAll(q.trim()) }.getOrDefault(emptyList())
+            if (hits.isNotEmpty()) RecentOpenBookSearches.put(q, hits)
+            _openAudiobooks.value = hits
+            _openAudiobooksLoading.value = false
+        }
+    }
+
+    private object RecentOpenBookSearches {
+        private const val KEEP = 20
+        private const val FRESH_MS = 5 * 60_000L
+        private val map = object : LinkedHashMap<String, Pair<Long, List<OpenAudiobook>>>(24, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<Long, List<OpenAudiobook>>>) = size > KEEP
+        }
+
+        @Synchronized fun get(query: String): List<OpenAudiobook>? =
+            map[key(query)]?.takeIf { System.currentTimeMillis() - it.first < FRESH_MS }?.second
+
+        @Synchronized fun put(query: String, results: List<OpenAudiobook>) {
+            if (results.isNotEmpty()) map[key(query)] = System.currentTimeMillis() to results
         }
 
         private fun key(query: String) = query.trim().lowercase()

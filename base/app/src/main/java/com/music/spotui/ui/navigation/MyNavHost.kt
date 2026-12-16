@@ -298,6 +298,12 @@ fun MyNavHost(
             }
         }
 
+        page("${Routes.OpenAudiobook.route}/{id}") { navBackStackEntry ->
+            navBackStackEntry.arguments?.getString("id")?.let {
+                com.music.spotui.ui.screens.OpenAudiobookScreen(navHostController, it)
+            }
+        }
+
         page(
             "${Routes.ArtistReleases.route}/{aString}?id={artistId}",
             arguments = listOf(navArgument("artistId") { defaultValue = "" }),

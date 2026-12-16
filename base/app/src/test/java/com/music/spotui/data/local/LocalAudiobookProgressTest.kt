@@ -99,4 +99,51 @@ class LocalAudiobookProgressTest {
         assertNull(LocalAudiobookProgress.get(book.id))
         assertEquals(240_000L, LocalAudiobookProgress.remainingMs(book))
     }
+
+    @Test
+    fun savesBookmarksRoundTripsJsonAndResolvesTitleOrSingleStreamFallback() {
+        val bookId = "ia:moby_dick_librivox"
+        val bm1 = LocalAudiobookProgress.addBookmark(
+            bookId = bookId,
+            chapterUri = "https://archive.org/download/moby_dick/ch1.mp3",
+            chapterTitle = "Chapter 1 - Loomings",
+            positionMs = 42_500L,
+            note = "Call me Ishmael",
+        )
+        val bm2 = LocalAudiobookProgress.addBookmark(
+            bookId = bookId,
+            chapterUri = "https://archive.org/download/moby_dick/ch2.mp3",
+            chapterTitle = "Chapter 2 - The Carpet-Bag",
+            positionMs = 10_000L,
+        )
+        assertEquals(2, LocalAudiobookProgress.bookmarksFor(bookId).size)
+
+        val serialized = LocalAudiobookProgress.write()
+        LocalAudiobookProgress.resetForTest()
+        LocalAudiobookProgress.read(serialized)
+
+        val restored = LocalAudiobookProgress.bookmarksFor(bookId)
+        assertEquals(2, restored.size)
+        assertEquals("Call me Ishmael", restored.first { it.id == bm1?.id }.note)
+
+        LocalAudiobookProgress.removeBookmark(bookId, bm2!!.id)
+        assertEquals(1, LocalAudiobookProgress.bookmarksFor(bookId).size)
+
+        // When downloaded offline, chapter URI becomes file://... while saved chapterUri was https://...
+        // Matching by chapter title keeps resume spot seamlessly.
+        LocalAudiobookProgress.save(
+            bookId = bookId,
+            chapterUri = "https://archive.org/download/moby_dick/ch2.mp3",
+            chapterTitle = "Chapter 2 - The Carpet-Bag",
+            positionMs = 33_000L,
+            durationMs = 100_000L,
+        )
+        val offlineResume = LocalAudiobookProgress.resolveResumeChapters(
+            chapterUris = listOf("file:///data/ch_0001.mp3", "file:///data/ch_0002.mp3"),
+            chapterTitles = listOf("Chapter 1 - Loomings", "Chapter 2 - The Carpet-Bag"),
+            chapterDurations = listOf(80_000L, 100_000L),
+            saved = LocalAudiobookProgress.get(bookId),
+        )
+        assertEquals(1 to 33_000L, offlineResume)
+    }
 }

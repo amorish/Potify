@@ -193,9 +193,27 @@ object LocalPlayer {
 
     @Volatile private var episodeSpeed: Float? = null
 
+    val activeBookChapters = androidx.compose.runtime.mutableStateOf<List<com.music.spotui.data.audiobooks.OpenAudiobookChapter>>(emptyList())
+
     fun setEpisodeSpeed(value: Float?) {
         episodeSpeed = value?.coerceIn(0.5f, 3.5f)
-        android.os.Handler(android.os.Looper.getMainLooper()).post { applyPlayback() }
+        android.os.Handler(android.os.Looper.getMainLooper()).post {
+            applyPlayback()
+            publish()
+        }
+    }
+
+    fun trackListSnapshot(): List<LocalTrack> = tracks.toList()
+
+    fun jumpToChapter(chapter: com.music.spotui.data.audiobooks.OpenAudiobookChapter) {
+        if (chapter.startOffsetMs >= 0L && tracks.size <= 1) {
+            seekTo(chapter.startOffsetMs)
+            exo?.play()
+        } else {
+            val idx = tracks.indexOfFirst { it.trackNo == chapter.index + 1 }
+                .takeIf { it >= 0 } ?: chapter.index
+            skipTo(idx)
+        }
     }
 
     fun rate(): Float =
@@ -564,7 +582,17 @@ object LocalPlayer {
      * queue, it goes on after its last song as Spotify's does (see continueIfLast). [paused]: the song
      * is put there paused (another source picked for it while it was paused), the user's play starts it.
      */
-    fun play(list: List<LocalTrack>, index: Int, shuffle: Boolean = false, context: String? = null, contextUri: String = "", startMs: Long = 0L, continues: Boolean = false, paused: Boolean = false) {
+    fun play(
+        list: List<LocalTrack>,
+        index: Int,
+        shuffle: Boolean = false,
+        context: String? = null,
+        contextUri: String = "",
+        startMs: Long = 0L,
+        continues: Boolean = false,
+        paused: Boolean = false,
+        bookChapters: List<com.music.spotui.data.audiobooks.OpenAudiobookChapter> = emptyList(),
+    ) {
         saveAudiobookProgress(force = true)
         handler.removeCallbacks(audiobookTick)
         MixedPlaylistQueue.clear()
@@ -599,7 +627,14 @@ object LocalPlayer {
         if (whole) { tracks.clear(); tracks.addAll(order); unshuffled = all.filterNot(isQueued) }
         listName = context ?: Graph.app.getString(app.myspoti.engine.R.string.local_files_title)
         listUri = contextUri
+        activeBookChapters.value = bookChapters
         audiobookSeekSettled = startMs <= 0L
+        if (order.getOrNull(if (whole) 0 else start)?.speech == true && episodeSpeed == null) {
+            episodeSpeed = runCatching {
+                Graph.app.getSharedPreferences("myspoti_prefs", android.content.Context.MODE_PRIVATE)
+                    .getFloat("podcast_speed", 1f).coerceIn(0.5f, 3.5f)
+            }.getOrDefault(1f)
+        }
         active.value = true
         endFade()
         val p = player()
@@ -616,6 +651,7 @@ object LocalPlayer {
         p.setMediaItems(order.map(::item), if (whole) 0 else start, startMs.coerceAtLeast(0L))
         val took = android.os.SystemClock.elapsedRealtime() - built
         if (took >= 50) log("setMediaItems: ${order.size} songs in $took ms")
+        tune(p)
         p.prepare()
         if (shuffle && !whole) setShuffle(true)
         if (!paused) p.play()
@@ -630,6 +666,7 @@ object LocalPlayer {
         CastPlayback.stop(back = false)
         endFade()
         active.value = false
+        activeBookChapters.value = emptyList()
         com.music.spotui.automix.AutoMix.cancelRequests()
         // A page left muted by an extension's mirror must not stay silent once Spotify plays again.
         SongPlayer.unmuteMirror()

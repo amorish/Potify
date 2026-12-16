@@ -15,17 +15,28 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.RotateLeft
 import androidx.compose.material.icons.filled.RotateRight
+import androidx.compose.material.icons.outlined.BookmarkAdd
+import androidx.compose.material.icons.outlined.Bookmarks
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Speed
 import androidx.compose.material.icons.outlined.Timer
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -144,14 +155,20 @@ fun PodcastPlayerScreen(navController: NavController) {
     val cover = state.coverUri.value
     val playing = state.playingState.value
     val uri = np.uri
+    val isAudiobookContext = np.contextUri.startsWith(com.music.spotui.data.local.LocalAudiobookProgress.CONTEXT_PREFIX)
+    val bookId = if (isAudiobookContext) np.contextUri.removePrefix(com.music.spotui.data.local.LocalAudiobookProgress.CONTEXT_PREFIX) else ""
+    val isLocalSpeech = !SongPlayer.isEpisode && com.music.spotui.di.LocalPlayer.active.value
     val saved = SongPlayer.library[uri] == true
-    androidx.compose.runtime.LaunchedEffect(uri) { SongPlayer.requestSaved(uri) }
+    androidx.compose.runtime.LaunchedEffect(uri, SongPlayer.canLike) {
+        if (SongPlayer.canLike) SongPlayer.requestSaved(uri)
+    }
 
     var showSpeed by remember { mutableStateOf(false) }
     var showSleep by remember { mutableStateOf(false) }
     var showDevices by remember { mutableStateOf(false) }
     var showQueue by remember { mutableStateOf(false) }
     var showMenu by remember { mutableStateOf(false) }
+    var showChaptersAndBookmarks by remember { mutableStateOf(false) }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
 
     val duration = SongPlayer.getDuration()
@@ -165,24 +182,68 @@ fun PodcastPlayerScreen(navController: NavController) {
         durationMs = duration.toInt(),
     )
 
+    fun saveCurrentBookmark() {
+        if (bookId.isBlank()) return
+        val currentTrack = com.music.spotui.di.LocalPlayer.current()
+        val pos = SongPlayer.getCurrentPosition()
+        val chUri = currentTrack?.uri?.toString() ?: uri
+        val chTitle = currentTrack?.title?.ifBlank { title } ?: title
+        com.music.spotui.data.local.LocalAudiobookProgress.addBookmark(
+            bookId = bookId,
+            chapterUri = chUri,
+            chapterTitle = chTitle,
+            positionMs = pos,
+        )
+        android.widget.Toast.makeText(
+            context,
+            context.getString(R.string.open_audiobook_bookmark_added, episodeClock(pos)),
+            android.widget.Toast.LENGTH_SHORT,
+        ).show()
+    }
+
     if (showSpeed) PodcastSpeedSheet { showSpeed = false }
     if (showSleep) SleepTimerSheet { showSleep = false }
     if (showDevices) DevicesSheet { showDevices = false }
     if (showQueue) QueueSheet(contextName = showName) { showQueue = false }
-    if (showMenu) EpisodeOptionsSheet(
-        song = song,
-        finished = false,
-        onPlay = { SongPlayer.play() },
-        onMarkFinished = { played ->
-            scope.launch {
-                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                    runCatching { Graph.api.setEpisodePlayed(uri, played) }
-                }
-            }
-        },
-        onOpen = { navController.navigate(com.music.spotui.ui.navigation.episodeRoute(uri, title)) },
-        onDismiss = { showMenu = false },
-    )
+    if (showChaptersAndBookmarks && isAudiobookContext) {
+        AudiobookChaptersAndBookmarksSheet(
+            bookId = bookId,
+            onDismiss = { showChaptersAndBookmarks = false },
+        )
+    }
+    if (showMenu) {
+        if (isLocalSpeech) {
+            LocalAudiobookPlayerMenuSheet(
+                title = title,
+                canBookmark = isAudiobookContext,
+                canOpenBook = isAudiobookContext,
+                onBookmark = { showMenu = false; saveCurrentBookmark() },
+                onChaptersAndBookmarks = { showMenu = false; showChaptersAndBookmarks = true },
+                onSpeed = { showMenu = false; showSpeed = true },
+                onSleep = { showMenu = false; showSleep = true },
+                onOpenBook = {
+                    showMenu = false
+                    openEpisodeShow(navController, np.contextUri, np.uri, showName)
+                },
+                onDismiss = { showMenu = false },
+            )
+        } else {
+            EpisodeOptionsSheet(
+                song = song,
+                finished = false,
+                onPlay = { SongPlayer.play() },
+                onMarkFinished = { played ->
+                    scope.launch {
+                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                            runCatching { Graph.api.setEpisodePlayed(uri, played) }
+                        }
+                    }
+                },
+                onOpen = { navController.navigate(com.music.spotui.ui.navigation.episodeRoute(uri, title)) },
+                onDismiss = { showMenu = false },
+            )
+        }
+    }
 
     // The background takes the cover's colour like the music player, cross-faded on change.
     var coverColor by remember { mutableStateOf(com.music.spotui.di.Palette.cachedSecond(cover) ?: Color(0xFF3A3630)) }
@@ -229,7 +290,7 @@ fun PodcastPlayerScreen(navController: NavController) {
                         },
                 ) {
                     Text(
-                        stringResource(R.string.podcast_playing_from),
+                        stringResource(if (isAudiobookContext || isLocalSpeech) R.string.local_audiobook_playing_from else R.string.podcast_playing_from),
                         color = Color.White.copy(alpha = 0.7f),
                         fontSize = 12.sp,
                         maxLines = 1,
@@ -294,7 +355,24 @@ fun PodcastPlayerScreen(navController: NavController) {
                         }.titleMarquee(iterations = 3),
                     )
                 }
-                LikeButton(liked = saved, size = 28.dp) { SongPlayer.setSaved(uri, !saved) }
+                if (SongPlayer.canLike) {
+                    LikeButton(liked = saved, size = 28.dp) { SongPlayer.setSaved(uri, !saved) }
+                } else if (isAudiobookContext) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(
+                            Icons.Outlined.Bookmarks,
+                            contentDescription = stringResource(R.string.open_audiobook_chapters_and_bookmarks),
+                            tint = Color.White,
+                            modifier = Modifier.size(24.dp).pressable(0.9f) { showChaptersAndBookmarks = true },
+                        )
+                        Icon(
+                            Icons.Outlined.BookmarkAdd,
+                            contentDescription = stringResource(R.string.open_audiobook_add_bookmark),
+                            tint = AppAccent,
+                            modifier = Modifier.size(26.dp).pressable(0.9f) { saveCurrentBookmark() },
+                        )
+                    }
+                }
             }
 
             PodcastProgress(playing = playing, uri = np.uri, duration = duration)
@@ -387,15 +465,27 @@ private fun SkipIcon(back: Boolean) {
 internal fun episodeShowId(contextUri: String): String = when {
     contextUri.startsWith("spotify:show:") -> contextUri.removePrefix("spotify:show:")
     contextUri.startsWith("spotify:audiobook:") -> contextUri.removePrefix("spotify:audiobook:")
+    contextUri.startsWith(com.music.spotui.data.local.LocalAudiobookProgress.CONTEXT_PREFIX) ->
+        contextUri.removePrefix(com.music.spotui.data.local.LocalAudiobookProgress.CONTEXT_PREFIX)
     else -> ""
 }
 
 /**
- * Opens the page of the show the playing episode [episodeUri] belongs to, with its episodes: the
- * context's when it was played from the show, else read from the episode itself (played from Home,
- * a search, a playlist: tapping the show's name did nothing then; reported).
+ * Opens the page of the show / audiobook the playing item belongs to.
  */
 internal fun openEpisodeShow(navController: androidx.navigation.NavController, contextUri: String, episodeUri: String, showName: String) {
+    if (contextUri.startsWith(com.music.spotui.data.local.LocalAudiobookProgress.CONTEXT_PREFIX)) {
+        val id = contextUri.removePrefix(com.music.spotui.data.local.LocalAudiobookProgress.CONTEXT_PREFIX)
+        if (id.isNotBlank()) {
+            val route = if (com.music.spotui.data.audiobooks.OpenAudiobookClient.isOpenBookId(id)) {
+                com.music.spotui.ui.navigation.openAudiobookRoute(id)
+            } else {
+                com.music.spotui.ui.navigation.localAudiobookRoute(id)
+            }
+            navController.navigate(route)
+        }
+        return
+    }
     val known = episodeShowId(contextUri)
     if (known.isNotBlank()) { navController.navigate(com.music.spotui.ui.navigation.showRoute(contextUri, showName)); return }
     if (!episodeUri.startsWith("spotify:episode:") && !episodeUri.startsWith("spotify:chapter:")) return
@@ -405,5 +495,158 @@ internal fun openEpisodeShow(navController: androidx.navigation.NavController, c
         } ?: return@launch
         if (show.uri.substringAfterLast(':').isBlank()) return@launch
         runCatching { navController.navigate(com.music.spotui.ui.navigation.showRoute(show.uri, show.name.ifBlank { showName })) }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun LocalAudiobookPlayerMenuSheet(
+    title: String,
+    canBookmark: Boolean,
+    canOpenBook: Boolean,
+    onBookmark: () -> Unit,
+    onChaptersAndBookmarks: () -> Unit,
+    onSpeed: () -> Unit,
+    onSleep: () -> Unit,
+    onOpenBook: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    com.music.spotui.ui.components.LookSheet(
+        onDismissRequest = onDismiss,
+        containerColor = com.music.spotui.ui.theme.tone(0xFF282828),
+    ) {
+        Column(Modifier.navigationBarsPadding().padding(bottom = 12.dp)) {
+            Text(
+                title,
+                color = com.music.spotui.ui.theme.AppText,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(20.dp, 0.dp, 20.dp, 8.dp),
+            )
+            if (canBookmark) {
+                LocalSheetOptionRow(Icons.Outlined.BookmarkAdd, stringResource(R.string.open_audiobook_add_bookmark), onClick = onBookmark)
+                LocalSheetOptionRow(Icons.Outlined.Bookmarks, stringResource(R.string.open_audiobook_chapters_and_bookmarks), onClick = onChaptersAndBookmarks)
+            }
+            LocalSheetOptionRow(Icons.Outlined.Speed, stringResource(R.string.playback_speed), onClick = onSpeed)
+            LocalSheetOptionRow(Icons.Outlined.Timer, stringResource(R.string.player_sleep_timer), onClick = onSleep)
+            if (canOpenBook) {
+                LocalSheetOptionRow(Icons.AutoMirrored.Outlined.MenuBook, stringResource(R.string.open_audiobook_open_page), onClick = onOpenBook)
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AudiobookChaptersAndBookmarksSheet(
+    bookId: String,
+    onDismiss: () -> Unit,
+) {
+    val chapters = com.music.spotui.di.LocalPlayer.activeBookChapters.value
+    val bookmarks = com.music.spotui.data.local.LocalAudiobookProgress.bookmarks[bookId].orEmpty()
+    val queueTracks = com.music.spotui.di.LocalPlayer.trackListSnapshot()
+    com.music.spotui.ui.components.LookSheet(
+        onDismissRequest = onDismiss,
+        containerColor = com.music.spotui.ui.theme.tone(0xFF1F1F1F),
+    ) {
+        Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 16.dp)) {
+            Text(
+                stringResource(R.string.open_audiobook_chapters_and_bookmarks),
+                color = com.music.spotui.ui.theme.AppText,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(20.dp, 4.dp, 20.dp, 8.dp),
+            )
+            LazyColumn(modifier = Modifier.fillMaxWidth().height(360.dp)) {
+                if (bookmarks.isNotEmpty()) {
+                    item(key = "bm-title") {
+                        Text(
+                            stringResource(R.string.open_audiobook_bookmarks),
+                            color = AppAccent,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
+                        )
+                    }
+                    items(bookmarks, key = { "bm:${it.id}" }) { bm ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    val idx = queueTracks.indexOfFirst { it.uri.toString() == bm.chapterUri }
+                                    if (idx >= 0 && idx != queueTracks.indexOf(com.music.spotui.di.LocalPlayer.current())) {
+                                        com.music.spotui.di.LocalPlayer.skipTo(idx)
+                                    }
+                                    com.music.spotui.di.LocalPlayer.seekTo(bm.positionMs)
+                                    onDismiss()
+                                }
+                                .padding(horizontal = 20.dp, vertical = 10.dp),
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(bm.chapterTitle.ifBlank { episodeClock(bm.positionMs) }, color = com.music.spotui.ui.theme.AppText, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(episodeClock(bm.positionMs), color = AppAccent, fontSize = 12.sp)
+                            }
+                            IconButton(onClick = { com.music.spotui.data.local.LocalAudiobookProgress.removeBookmark(bookId, bm.id) }) {
+                                Icon(Icons.Outlined.Delete, stringResource(R.string.open_audiobook_delete_bookmark), tint = Color.White.copy(alpha = 0.6f), modifier = Modifier.size(18.dp))
+                            }
+                        }
+                    }
+                }
+                val hasTimestampChapters = chapters.isNotEmpty()
+                if (hasTimestampChapters || queueTracks.size > 1) {
+                    item(key = "ch-title") {
+                        Text(
+                            stringResource(R.string.local_audiobook_chapters_header),
+                            color = Color.White.copy(alpha = 0.7f),
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
+                        )
+                    }
+                }
+                if (hasTimestampChapters) {
+                    itemsIndexed(chapters, key = { idx, _ -> "ch:$idx" }) { idx, ch ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    com.music.spotui.di.LocalPlayer.jumpToChapter(ch)
+                                    onDismiss()
+                                }
+                                .padding(horizontal = 20.dp, vertical = 10.dp),
+                        ) {
+                            Text("${idx + 1}", color = Color.White.copy(alpha = 0.6f), fontSize = 13.sp, modifier = Modifier.width(28.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(ch.title, color = com.music.spotui.ui.theme.AppText, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                if (ch.startOffsetMs >= 0L) {
+                                    Text(episodeClock(ch.startOffsetMs), color = Color.White.copy(alpha = 0.6f), fontSize = 12.sp)
+                                }
+                            }
+                        }
+                    }
+                } else if (queueTracks.size > 1) {
+                    itemsIndexed(queueTracks.toList(), key = { idx, t -> "qt:$idx:${t.id}" }) { idx, track ->
+                        val active = track === com.music.spotui.di.LocalPlayer.current()
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    com.music.spotui.di.LocalPlayer.skipTo(idx)
+                                    onDismiss()
+                                }
+                                .padding(horizontal = 20.dp, vertical = 10.dp),
+                        ) {
+                            Text("${idx + 1}", color = if (active) AppAccent else Color.White.copy(alpha = 0.6f), fontSize = 13.sp, modifier = Modifier.width(28.dp))
+                            Text(track.title, color = if (active) AppAccent else com.music.spotui.ui.theme.AppText, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                        }
+                    }
+                }
+            }
+        }
     }
 }

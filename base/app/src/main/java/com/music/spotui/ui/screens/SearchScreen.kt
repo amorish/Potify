@@ -172,6 +172,8 @@ fun SumUpSearchScreen(
     val source = searchViewModel.source
     val ytResults by searchViewModel.ytResults.collectAsState()
     val ytLoading by searchViewModel.ytLoading.collectAsState()
+    val openAudiobooks by searchViewModel.openAudiobooks.collectAsState()
+    val openAudiobooksLoading by searchViewModel.openAudiobooksLoading.collectAsState()
     val mixed = remember(results, ytResults, source, filter) { mergeSearchRows(results, ytResults, source, filter) }
     // Profiles are searched only when their chip is on (Spotify keeps them out of Top).
     val profiles by androidx.compose.runtime.produceState(emptyList<app.myspoti.api.MediaCard>(), text, filter, source) {
@@ -348,37 +350,57 @@ fun SumUpSearchScreen(
                     }
                 }
             }
-            item { SearchFilterChips(filter, source) { searchViewModel.filter = it } }
+            item { SearchFilterChips(filter, source) { searchViewModel.selectFilter(it) } }
             // Loading, nothing found and a failure each say what they are (never an empty page).
-            val showStatus = when (source) {
-                SearchSource.YouTube -> mixed.isEmpty()
-                SearchSource.Spotify -> when (filter) {
+            val showStatus = when {
+                filter == SearchFilter.Audiobooks -> openAudiobooks.isEmpty()
+                source == SearchSource.YouTube -> mixed.isEmpty()
+                source == SearchSource.Spotify -> when (filter) {
                     SearchFilter.Profiles -> false
                     SearchFilter.Podcasts -> results.shows.isEmpty() && results.episodes.isEmpty()
                     else -> mixed.isEmpty()
                 }
-                SearchSource.Both -> when (filter) {
+                else -> when (filter) {
                     SearchFilter.Profiles -> false
                     SearchFilter.Podcasts -> results.shows.isEmpty() && results.episodes.isEmpty()
                     else -> mixed.isEmpty() && (filter != SearchFilter.Top || (results.shows.isEmpty() && results.episodes.isEmpty()))
                 }
             }
             if (showStatus) item {
-                val effectiveLoading = when (source) {
-                    SearchSource.YouTube -> ytLoading
-                    SearchSource.Spotify -> loading
-                    SearchSource.Both -> when (filter) {
+                val effectiveLoading = when {
+                    filter == SearchFilter.Audiobooks -> openAudiobooksLoading
+                    source == SearchSource.YouTube -> ytLoading
+                    source == SearchSource.Spotify -> loading
+                    else -> when (filter) {
                         SearchFilter.Videos -> ytLoading
                         SearchFilter.Albums, SearchFilter.Playlists, SearchFilter.Podcasts -> loading
                         else -> loading || ytLoading
                     }
                 }
-                val effectiveFailed = when (source) {
-                    SearchSource.YouTube -> false
-                    SearchSource.Spotify -> failed
-                    SearchSource.Both -> if (filter == SearchFilter.Videos) false else failed && ytResults.isEmpty()
+                val effectiveFailed = when {
+                    filter == SearchFilter.Audiobooks -> false
+                    source == SearchSource.YouTube -> false
+                    source == SearchSource.Spotify -> failed
+                    else -> if (filter == SearchFilter.Videos) false else failed && ytResults.isEmpty()
                 }
                 SearchStatus(text, effectiveLoading, effectiveFailed) { searchViewModel.retry() }
+            }
+            if (filter == SearchFilter.Audiobooks) {
+                items(openAudiobooks.size, key = { i -> "ob:${openAudiobooks[i].id}" }) { i ->
+                    val book = openAudiobooks[i]
+                    OpenAudiobookSearchRow(
+                        book = book,
+                        onOpen = {
+                            dismissKeyboard()
+                            com.music.spotui.data.audiobooks.OpenAudiobookClient.remember(book)
+                            navController.navigate(com.music.spotui.ui.navigation.openAudiobookRoute(book.id))
+                        },
+                        onQuickPlay = {
+                            dismissKeyboard()
+                            com.music.spotui.data.audiobooks.OpenAudiobookPlayback.playBook(context, book)
+                        },
+                    )
+                }
             }
             if (source != SearchSource.YouTube && filter == SearchFilter.Profiles) {
                 items(profiles.size) { i ->
@@ -579,6 +601,7 @@ enum class SearchFilter(@androidx.annotation.StringRes val label: Int) {
     Albums(R.string.assisted_curation_search_filter_albums),
     Playlists(R.string.assisted_curation_search_filter_playlists),
     Podcasts(R.string.assisted_curation_search_filter_podcasts),
+    Audiobooks(R.string.search_filter_audiobooks),
     Videos(R.string.search_filter_videos),
     Profiles(R.string.search_filter_profiles),
 }
@@ -661,7 +684,7 @@ private fun filterSearchResults(results: SearchResults, filter: SearchFilter): L
     SearchFilter.Artists -> results.artists.map { SearchRow.Artist(it) }
     SearchFilter.Albums -> results.albums.map { SearchRow.Album(it) }
     SearchFilter.Playlists -> results.playlists.map { SearchRow.Playlist(it) }
-    SearchFilter.Podcasts, SearchFilter.Videos, SearchFilter.Profiles -> emptyList()
+    SearchFilter.Podcasts, SearchFilter.Audiobooks, SearchFilter.Videos, SearchFilter.Profiles -> emptyList()
 }
 
 @Composable
@@ -703,7 +726,7 @@ private fun SearchFilterChips(selected: SearchFilter, source: SearchSource, onSe
         modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
     ) {
         val filters = when (source) {
-            SearchSource.YouTube -> listOf(SearchFilter.Top, SearchFilter.Songs, SearchFilter.Artists, SearchFilter.Videos)
+            SearchSource.YouTube -> listOf(SearchFilter.Top, SearchFilter.Songs, SearchFilter.Artists, SearchFilter.Videos, SearchFilter.Audiobooks)
             SearchSource.Spotify -> SearchFilter.entries.filter {
                 it != SearchFilter.Videos && (it != SearchFilter.Podcasts || com.music.spotui.data.api.Features.PODCASTS)
             }

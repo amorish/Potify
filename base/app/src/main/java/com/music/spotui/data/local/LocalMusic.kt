@@ -199,7 +199,9 @@ object LocalMusic {
 
         val combined = visibleMediaStore + extraSaf
         val explicit = LocalFolders.resolvedExplicitCategories(context)
-        return applyFolderCategories(combined, explicit, safPrefixes)
+        val categorized = applyFolderCategories(combined, explicit, safPrefixes)
+        val downloadedOpenBooks = com.music.spotui.data.audiobooks.OpenAudiobookStore.localTracks(context)
+        return if (downloadedOpenBooks.isEmpty()) categorized else categorized + downloadedOpenBooks
     }
 
     /** Every folder holding audio files, with its number of tracks, by name. */

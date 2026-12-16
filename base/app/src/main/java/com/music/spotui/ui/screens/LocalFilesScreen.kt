@@ -145,6 +145,7 @@ fun LocalFilesScreen(navController: NavController) {
     var find by remember { mutableStateOf("") }
     var activeTab by rememberSaveable { mutableStateOf(LocalFilesTab.SONGS) }
     val hasSafFolders = remember { mutableStateOf(LocalFolders.safFolders(context).isNotEmpty()) }
+    val hasOpenAudiobooks = remember { mutableStateOf(com.music.spotui.data.audiobooks.OpenAudiobookStore.savedBooks(context).isNotEmpty()) }
 
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
         granted = ok; askedOnce = true
@@ -152,9 +153,10 @@ fun LocalFilesScreen(navController: NavController) {
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         granted = LocalMusic.hasPermission(context)
         hasSafFolders.value = LocalFolders.safFolders(context).isNotEmpty()
+        hasOpenAudiobooks.value = com.music.spotui.data.audiobooks.OpenAudiobookStore.savedBooks(context).isNotEmpty()
     }
-    LaunchedEffect(granted, hasSafFolders.value) {
-        if (granted || hasSafFolders.value) {
+    LaunchedEffect(granted, hasSafFolders.value, hasOpenAudiobooks.value) {
+        if (granted || hasSafFolders.value || hasOpenAudiobooks.value) {
             tracks = LocalMusic.tracks(context, refresh = true)
         }
     }
@@ -262,7 +264,7 @@ fun LocalFilesScreen(navController: NavController) {
 
     Box(Modifier.fillMaxSize().background(PageFill)) {
         when {
-            !granted && !hasSafFolders.value -> EmptyState(
+            !granted && !hasSafFolders.value && !hasOpenAudiobooks.value -> EmptyState(
                 title = stringResource(R.string.local_files_empty_section_title),
                 subtitle = stringResource(R.string.local_files_empty_section_subtitle),
                 button = stringResource(if (askedOnce) R.string.local_files_empty_section_button_go_to_settings else R.string.local_files_empty_section_dialog_permission_rationale_accept),

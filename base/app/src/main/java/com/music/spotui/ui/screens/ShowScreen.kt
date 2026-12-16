@@ -27,6 +27,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Icon
@@ -90,13 +91,28 @@ fun ShowScreen(navController: NavController, showId: String, showName: String = 
     val pageState by vm.page.collectAsState()
     val page = (pageState as? Response.Success)?.data
     val show = page?.show
-    val audiobook = page?.audiobook == true
+    val audiobook = page?.audiobook == true || showId.startsWith("spotify:audiobook:")
     val items = page?.items.orEmpty()
 
     var tab by remember { mutableStateOf(0) }
     var oldestFirst by remember { mutableStateOf(false) }
     var menuSong by remember { mutableStateOf<SongsModel?>(null) }
+    var showAlternatives by remember { mutableStateOf(false) }
     val np by SongPlayer.nowPlaying
+
+    if (showAlternatives) {
+        val bookTitle = show?.name?.takeIf { it.isNotBlank() } ?: showName
+        val bookAuthor = show?.authors?.firstOrNull().orEmpty().ifBlank { show?.publisher.orEmpty() }
+        AudiobookAlternativesSheet(
+            title = bookTitle,
+            author = bookAuthor,
+            onOpenBook = { book ->
+                com.music.spotui.data.audiobooks.OpenAudiobookClient.remember(book)
+                navController.navigate(com.music.spotui.ui.navigation.openAudiobookRoute(book.id))
+            },
+            onDismiss = { showAlternatives = false },
+        )
+    }
 
     fun playAt(index: Int) {
         val song = items.getOrNull(index) ?: return
@@ -138,6 +154,9 @@ fun ShowScreen(navController: NavController, showId: String, showName: String = 
                     audiobook = audiobook,
                     following = vm.following.value,
                     onFollow = { vm.setFollow(showId, it) },
+                    onFindFreeStream = if (audiobook && (show?.name?.isNotBlank() == true || showName.isNotBlank())) {
+                        { showAlternatives = true }
+                    } else null,
                 )
             }
             item {
@@ -240,7 +259,7 @@ fun ShowScreen(navController: NavController, showId: String, showName: String = 
 
 @OptIn(ExperimentalGlideComposeApi::class)
 @Composable
-private fun Header(
+internal fun Header(
     navController: NavController,
     show: PodcastModel?,
     fallbackName: String,
@@ -248,6 +267,7 @@ private fun Header(
     audiobook: Boolean,
     following: Boolean,
     onFollow: (Boolean) -> Unit,
+    onFindFreeStream: (() -> Unit)? = null,
 ) {
     Column(
         modifier = Modifier
@@ -319,9 +339,32 @@ private fun Header(
         }
         Row(
             verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
         ) {
             FollowPill(following) { onFollow(!following) }
+            if (onFindFreeStream != null) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .height(32.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(AppAccent.copy(alpha = 0.18f))
+                        .pressable(0.96f, onClick = onFindFreeStream)
+                        .padding(horizontal = 14.dp),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.Search, contentDescription = null, tint = AppAccent, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(R.string.audiobook_find_free_stream),
+                            color = AppAccent,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                }
+            }
         }
     }
 }

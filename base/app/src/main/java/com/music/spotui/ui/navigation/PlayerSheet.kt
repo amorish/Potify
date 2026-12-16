@@ -107,11 +107,11 @@ fun PlayerOverlay(navController: NavController) {
         },
     ) {
         CompositionLocalProvider(LocalPageSettled provides settled, LocalPlayerReveal provides reveal) {
-            // A podcast episode gets the podcast player (±15 s, speed, sleep timer, no shuffle);
-            // everything else keeps the music player.
+            // Spoken content (Spotify episodes/chapters, downloaded episodes, local & open/YouTube audiobooks)
+            // gets the spoken player (±15 s, speed, sleep timer, bookmarks); music keeps the music player.
             // The player's bare texts use the body style as it is (no app-wide letter spacing).
             androidx.compose.material3.ProvideTextStyle(com.music.spotui.ui.theme.Typography.bodyLarge) {
-                if (com.music.spotui.di.SongPlayer.isEpisode) {
+                if (com.music.spotui.di.SongPlayer.isSpeech) {
                     com.music.spotui.ui.screens.PodcastPlayerScreen(navController)
                 } else {
                     PlayerScreen(navController)
