@@ -38,7 +38,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.Mic
+import androidx.compose.material.icons.outlined.Radio
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
@@ -166,19 +168,21 @@ fun SumUpSearchScreen(
         com.music.spotui.data.preferences.addRecentItem(context, item)
         recents = com.music.spotui.data.preferences.getRecentItems(context).filter { com.music.spotui.data.api.Features.PODCASTS || it.type != "show" }
     }
-    // One relevance-mixed list (songs, artists, albums interleaved) instead of
-    // separate type sections — matches how most music apps present search.
-    val mixed = remember(results, filter) { filterSearchResults(results, filter) }
+    // Merged Spotify + YouTube results according to the active source & filter.
+    val source = searchViewModel.source
+    val ytResults by searchViewModel.ytResults.collectAsState()
+    val ytLoading by searchViewModel.ytLoading.collectAsState()
+    val mixed = remember(results, ytResults, source, filter) { mergeSearchRows(results, ytResults, source, filter) }
     // Profiles are searched only when their chip is on (Spotify keeps them out of Top).
-    val profiles by androidx.compose.runtime.produceState(emptyList<app.myspoti.api.MediaCard>(), text, filter) {
+    val profiles by androidx.compose.runtime.produceState(emptyList<app.myspoti.api.MediaCard>(), text, filter, source) {
         value = emptyList()
-        if (filter != SearchFilter.Profiles || text.isBlank()) return@produceState
+        if (source == SearchSource.YouTube || filter != SearchFilter.Profiles || text.isBlank()) return@produceState
         kotlinx.coroutines.delay(250)
         value = runCatching { app.myspoti.host.android.MyspotiRuntime.api.search.users(text.trim(), limit = 30).items }.getOrDefault(emptyList())
     }
-    val suggestions by androidx.compose.runtime.produceState(emptyList<String>(), text) {
+    val suggestions by androidx.compose.runtime.produceState(emptyList<String>(), text, source) {
         value = emptyList()
-        if (text.isBlank()) return@produceState
+        if (source == SearchSource.YouTube || text.isBlank()) return@produceState
         kotlinx.coroutines.delay(300)
         value = runCatching { app.myspoti.host.android.MyspotiRuntime.api.search.suggestions(text.trim(), 6) }.getOrDefault(emptyList())
             .filter { !it.equals(text.trim(), ignoreCase = true) }
@@ -200,12 +204,25 @@ fun SumUpSearchScreen(
             SearchTopBar()
         }
         stickyHeader {
-            SearchStickyBar(
-                text,
-                onFocusChange = { searchFocused = it },
-                focusRequester = searchFieldFocus,
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(com.music.spotui.ui.theme.PageFill),
             ) {
-                searchViewModel.search(it)
+                val hintRes = when (source) {
+                    SearchSource.Both -> R.string.search_hint_both
+                    SearchSource.Spotify -> R.string.search_header_field_hint
+                    SearchSource.YouTube -> R.string.search_hint_youtube
+                }
+                SearchStickyBar(
+                    text = text,
+                    placeholderRes = hintRes,
+                    onFocusChange = { searchFocused = it },
+                    focusRequester = searchFieldFocus,
+                ) {
+                    searchViewModel.search(it)
+                }
+                SearchSourceBar(selected = source) { searchViewModel.selectSource(it) }
             }
         }
 
@@ -248,8 +265,15 @@ fun SumUpSearchScreen(
                         onClick = {
                             when (item.type) {
                                 "song" -> item.toSong()?.let { song ->
-                                    searchViewModel.startRadioFromSong(song)
-                                    SongPlayer.playSong(song.url, context, songs = listOf(song), alone = true)
+                                    if (com.music.spotui.video.YouTubeStreamPlayback.isYouTubeUrl(song.url)) {
+                                        SongPlayer.playSong(song.url, context, songs = listOf(song), alone = true)
+                                        if (song.url.startsWith(com.music.spotui.video.YouTubeStreamPlayback.URL_VIDEO_PREFIX)) {
+                                            com.music.spotui.ui.navigation.PlayerSheet.show()
+                                        }
+                                    } else {
+                                        searchViewModel.startRadioFromSong(song)
+                                        SongPlayer.playSong(song.url, context, songs = listOf(song), alone = true)
+                                    }
                                 }
                                 "artist" -> navController.navigate(artistRoute(item.name, item.key.takeIf { it != item.name }.orEmpty()))
                                 "album" -> navController.navigate(albumRoute(item.name, item.singer, item.key.takeIf { it != item.name }.orEmpty()))
@@ -265,6 +289,30 @@ fun SumUpSearchScreen(
                     // A recent song slides into the queue like a result does.
                     val song = item.toSong()
                     if (song != null) com.music.spotui.ui.components.SwipeToQueue(song, content = row) else row()
+                }
+            } else if (source == SearchSource.YouTube) {
+                item {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 24.dp, vertical = 48.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.search_hint_youtube),
+                            color = AppText,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold,
+                            textAlign = TextAlign.Center,
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = stringResource(R.string.youtube_videos_section_title) + " • " + stringResource(R.string.youtube_station_button),
+                            color = AppMuted,
+                            fontSize = 13.sp,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
                 }
             } else {
                 // ── Spotify-style "Browse all" category grid ──
@@ -300,12 +348,39 @@ fun SumUpSearchScreen(
                     }
                 }
             }
-            item { SearchFilterChips(filter) { searchViewModel.filter = it } }
+            item { SearchFilterChips(filter, source) { searchViewModel.filter = it } }
             // Loading, nothing found and a failure each say what they are (never an empty page).
-            if (filter != SearchFilter.Profiles && mixed.isEmpty() && results.shows.isEmpty() && results.episodes.isEmpty()) item {
-                SearchStatus(text, loading, failed) { searchViewModel.retry() }
+            val showStatus = when (source) {
+                SearchSource.YouTube -> mixed.isEmpty()
+                SearchSource.Spotify -> when (filter) {
+                    SearchFilter.Profiles -> false
+                    SearchFilter.Podcasts -> results.shows.isEmpty() && results.episodes.isEmpty()
+                    else -> mixed.isEmpty()
+                }
+                SearchSource.Both -> when (filter) {
+                    SearchFilter.Profiles -> false
+                    SearchFilter.Podcasts -> results.shows.isEmpty() && results.episodes.isEmpty()
+                    else -> mixed.isEmpty() && (filter != SearchFilter.Top || (results.shows.isEmpty() && results.episodes.isEmpty()))
+                }
             }
-            if (filter == SearchFilter.Profiles) {
+            if (showStatus) item {
+                val effectiveLoading = when (source) {
+                    SearchSource.YouTube -> ytLoading
+                    SearchSource.Spotify -> loading
+                    SearchSource.Both -> when (filter) {
+                        SearchFilter.Videos -> ytLoading
+                        SearchFilter.Albums, SearchFilter.Playlists, SearchFilter.Podcasts -> loading
+                        else -> loading || ytLoading
+                    }
+                }
+                val effectiveFailed = when (source) {
+                    SearchSource.YouTube -> false
+                    SearchSource.Spotify -> failed
+                    SearchSource.Both -> if (filter == SearchFilter.Videos) false else failed && ytResults.isEmpty()
+                }
+                SearchStatus(text, effectiveLoading, effectiveFailed) { searchViewModel.retry() }
+            }
+            if (source != SearchSource.YouTube && filter == SearchFilter.Profiles) {
                 items(profiles.size) { i ->
                     val u = profiles[i]
                     SearchProfileRow(u.title, u.images.firstOrNull()?.url) {
@@ -321,7 +396,13 @@ fun SumUpSearchScreen(
                             recordRecent(row.song.toRecentItem())
                         }, onLongClick = { menuSong = row.song })
                     }
-                    is SearchRow.Artist -> SearchArtistRow(row.artist) {
+                    is SearchRow.Artist -> SearchArtistRow(
+                        artist = row.artist,
+                        onStartStation = {
+                            dismissKeyboard()
+                            com.music.spotui.video.YouTubeStreamPlayback.startArtistStation(row.artist.name, row.artist.id)
+                        },
+                    ) {
                         recordRecent(com.music.spotui.data.preferences.RecentItem(
                             type = "artist",
                             key = row.artist.id.ifBlank { row.artist.name },
@@ -350,10 +431,57 @@ fun SumUpSearchScreen(
                         ))
                         navController.navigate(playlistRoute(row.playlist.spotifyId, row.playlist.name))
                     }
+                    is SearchRow.YtSong -> {
+                        val asModel = com.music.spotui.video.YouTubeStreamPlayback.toSongsModel(row.item, asVideo = false)
+                        com.music.spotui.ui.components.SwipeToQueue(asModel) {
+                            SearchYouTubeSongRow(
+                                item = row.item,
+                                onClick = {
+                                    recordRecent(asModel.toRecentItem())
+                                    com.music.spotui.video.YouTubeStreamPlayback.playItems(
+                                        items = ytResults.songs,
+                                        index = row.indexInYtSongs,
+                                        contextName = text.trim(),
+                                        asVideo = false,
+                                        stationPlaylistId = "RDAMVM${row.item.videoId}",
+                                        artistName = row.item.artist,
+                                    )
+                                },
+                                onLongClick = { menuSong = asModel },
+                            )
+                        }
+                    }
+                    is SearchRow.YtArtist -> SearchYouTubeArtistRow(
+                        artist = row.artist,
+                        onStartStation = {
+                            dismissKeyboard()
+                            com.music.spotui.video.YouTubeStreamPlayback.startArtistStation(row.artist.name, row.artist.browseId)
+                        },
+                    ) {
+                        val navId = "ytmusic:artist:${row.artist.browseId}"
+                        recordRecent(com.music.spotui.data.preferences.RecentItem(
+                            type = "artist",
+                            key = navId,
+                            name = row.artist.name,
+                            image = row.artist.thumbnailUrl,
+                        ))
+                        navController.navigate(artistRoute(row.artist.name, navId))
+                    }
+                    is SearchRow.YtVideo -> SearchYouTubeVideoRow(row.item) {
+                        val asModel = com.music.spotui.video.YouTubeStreamPlayback.toSongsModel(row.item, asVideo = true)
+                        recordRecent(asModel.toRecentItem())
+                        com.music.spotui.video.YouTubeStreamPlayback.playItems(
+                            items = ytResults.videos,
+                            index = row.indexInYtVideos,
+                            contextName = text.trim(),
+                            asVideo = true,
+                        )
+                        com.music.spotui.ui.navigation.PlayerSheet.show()
+                    }
                 }
             }
             // ── Podcasts: shows (→ detail) then individual episodes (→ play) ──
-            if (com.music.spotui.data.api.Features.PODCASTS && (filter == SearchFilter.Top || filter == SearchFilter.Podcasts)) {
+            if (source != SearchSource.YouTube && com.music.spotui.data.api.Features.PODCASTS && (filter == SearchFilter.Top || filter == SearchFilter.Podcasts)) {
             if (results.shows.isNotEmpty()) {
                 item { SearchSectionHeader(stringResource(R.string.assisted_curation_search_filter_podcasts)) }
                 items(results.shows.size) { i ->
@@ -393,12 +521,21 @@ fun SumUpSearchScreen(
     }
 }
 
-/** A single row in the search results: a track, an artist, or an album. */
+/** A single row in the merged search results (Spotify or YouTube). */
 sealed class SearchRow {
     data class Song(val song: SongsModel) : SearchRow()
     data class Artist(val artist: com.music.spotui.data.entity.ArtistsModel) : SearchRow()
     data class Album(val album: com.music.spotui.data.entity.AlbumsModel) : SearchRow()
     data class Playlist(val playlist: com.music.spotui.data.entity.LibraryEntry) : SearchRow()
+    data class YtSong(val item: com.music.spotui.video.YouTubeTrackItem, val indexInYtSongs: Int) : SearchRow()
+    data class YtArtist(val artist: com.music.spotui.video.YouTubeArtistRef) : SearchRow()
+    data class YtVideo(val item: com.music.spotui.video.YouTubeTrackItem, val indexInYtVideos: Int) : SearchRow()
+}
+
+enum class SearchSource(@androidx.annotation.StringRes val label: Int) {
+    Both(R.string.search_source_both),
+    Spotify(R.string.search_source_spotify),
+    YouTube(R.string.search_source_youtube),
 }
 
 /** The search filter chips (official labels). Podcasts shows shows + episodes. */
@@ -442,7 +579,80 @@ enum class SearchFilter(@androidx.annotation.StringRes val label: Int) {
     Albums(R.string.assisted_curation_search_filter_albums),
     Playlists(R.string.assisted_curation_search_filter_playlists),
     Podcasts(R.string.assisted_curation_search_filter_podcasts),
+    Videos(R.string.search_filter_videos),
     Profiles(R.string.search_filter_profiles),
+}
+
+internal fun mergeSearchRows(
+    results: SearchResults,
+    ytResults: com.music.spotui.ui.viewmodel.YouTubeSearchResults,
+    source: SearchSource,
+    filter: SearchFilter,
+): List<SearchRow> {
+    if (source == SearchSource.Spotify) return filterSearchResults(results, filter)
+    if (source == SearchSource.YouTube) {
+        return when (filter) {
+            SearchFilter.Top -> mixYouTubeResults(ytResults)
+            SearchFilter.Songs -> ytResults.songs.mapIndexed { idx, item -> SearchRow.YtSong(item, idx) }
+            SearchFilter.Artists -> ytResults.artists.map { SearchRow.YtArtist(it) }
+            SearchFilter.Videos -> ytResults.videos.mapIndexed { idx, item -> SearchRow.YtVideo(item, idx) }
+            else -> emptyList()
+        }
+    }
+    // SearchSource.Both
+    val spotifyArtistNames = results.artists.map { it.name.trim().lowercase() }.toSet()
+    val extraYtArtists = ytResults.artists.filter { it.name.trim().lowercase() !in spotifyArtistNames }
+    return when (filter) {
+        SearchFilter.Top -> {
+            val spSongs = results.songs.iterator()
+            val spArtists = results.artists.iterator()
+            val spAlbums = results.albums.iterator()
+            val spPlaylists = results.playlists.take(5).iterator()
+            val ytSongs = ytResults.songs.withIndex().iterator()
+            val ytArtists = extraYtArtists.iterator()
+            val ytVideos = ytResults.videos.take(5).withIndex().iterator()
+            val out = ArrayList<SearchRow>()
+            while (
+                spSongs.hasNext() || spArtists.hasNext() || spAlbums.hasNext() || spPlaylists.hasNext() ||
+                ytSongs.hasNext() || ytArtists.hasNext() || ytVideos.hasNext()
+            ) {
+                repeat(2) { if (spSongs.hasNext()) out += SearchRow.Song(spSongs.next()) }
+                if (ytSongs.hasNext()) ytSongs.next().let { out += SearchRow.YtSong(it.value, it.index) }
+                if (spArtists.hasNext()) out += SearchRow.Artist(spArtists.next())
+                if (ytArtists.hasNext()) out += SearchRow.YtArtist(ytArtists.next())
+                if (spAlbums.hasNext()) out += SearchRow.Album(spAlbums.next())
+                if (ytVideos.hasNext()) ytVideos.next().let { out += SearchRow.YtVideo(it.value, it.index) }
+                if (spPlaylists.hasNext()) out += SearchRow.Playlist(spPlaylists.next())
+            }
+            out
+        }
+        SearchFilter.Songs -> {
+            val sp = results.songs.iterator()
+            val yt = ytResults.songs.withIndex().iterator()
+            val out = ArrayList<SearchRow>(results.songs.size + ytResults.songs.size)
+            while (sp.hasNext() || yt.hasNext()) {
+                repeat(2) { if (sp.hasNext()) out += SearchRow.Song(sp.next()) }
+                if (yt.hasNext()) yt.next().let { out += SearchRow.YtSong(it.value, it.index) }
+            }
+            out
+        }
+        SearchFilter.Artists -> results.artists.map { SearchRow.Artist(it) } + extraYtArtists.map { SearchRow.YtArtist(it) }
+        SearchFilter.Videos -> ytResults.videos.mapIndexed { idx, item -> SearchRow.YtVideo(item, idx) }
+        else -> filterSearchResults(results, filter)
+    }
+}
+
+private fun mixYouTubeResults(ytResults: com.music.spotui.ui.viewmodel.YouTubeSearchResults): List<SearchRow> {
+    val songs = ytResults.songs.withIndex().iterator()
+    val artists = ytResults.artists.iterator()
+    val videos = ytResults.videos.withIndex().iterator()
+    val out = ArrayList<SearchRow>()
+    while (songs.hasNext() || artists.hasNext() || videos.hasNext()) {
+        repeat(2) { if (songs.hasNext()) songs.next().let { out += SearchRow.YtSong(it.value, it.index) } }
+        if (artists.hasNext()) out += SearchRow.YtArtist(artists.next())
+        if (videos.hasNext()) videos.next().let { out += SearchRow.YtVideo(it.value, it.index) }
+    }
+    return out
 }
 
 private fun filterSearchResults(results: SearchResults, filter: SearchFilter): List<SearchRow> = when (filter) {
@@ -451,17 +661,56 @@ private fun filterSearchResults(results: SearchResults, filter: SearchFilter): L
     SearchFilter.Artists -> results.artists.map { SearchRow.Artist(it) }
     SearchFilter.Albums -> results.albums.map { SearchRow.Album(it) }
     SearchFilter.Playlists -> results.playlists.map { SearchRow.Playlist(it) }
-    SearchFilter.Podcasts, SearchFilter.Profiles -> emptyList()
+    SearchFilter.Podcasts, SearchFilter.Videos, SearchFilter.Profiles -> emptyList()
 }
 
 @Composable
-private fun SearchFilterChips(selected: SearchFilter, onSelect: (SearchFilter) -> Unit) {
+private fun SearchSourceBar(selected: SearchSource, onSelect: (SearchSource) -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 2.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        SearchSource.entries.forEach { src ->
+            val on = src == selected
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .height(30.dp)
+                    .clip(RoundedCornerShape(15.dp))
+                    .background(if (on) AppAccent else tone(0xFF232323))
+                    .pressable(0.96f) { onSelect(src) }
+                    .padding(horizontal = 14.dp),
+            ) {
+                Text(
+                    text = stringResource(src.label),
+                    color = if (on) Color.Black else AppText,
+                    fontSize = 13.sp,
+                    fontWeight = if (on) FontWeight.Bold else FontWeight.Medium,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SearchFilterChips(selected: SearchFilter, source: SearchSource, onSelect: (SearchFilter) -> Unit) {
     androidx.compose.foundation.lazy.LazyRow(
         contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
     ) {
-        val filters = SearchFilter.entries.filter { it != SearchFilter.Podcasts || com.music.spotui.data.api.Features.PODCASTS }
+        val filters = when (source) {
+            SearchSource.YouTube -> listOf(SearchFilter.Top, SearchFilter.Songs, SearchFilter.Artists, SearchFilter.Videos)
+            SearchSource.Spotify -> SearchFilter.entries.filter {
+                it != SearchFilter.Videos && (it != SearchFilter.Podcasts || com.music.spotui.data.api.Features.PODCASTS)
+            }
+            SearchSource.Both -> SearchFilter.entries.filter {
+                it != SearchFilter.Podcasts || com.music.spotui.data.api.Features.PODCASTS
+            }
+        }
         items(filters.size) { i ->
             val f = filters[i]
             val on = f == selected
@@ -662,13 +911,16 @@ fun SearchShowRow(show: com.music.spotui.data.entity.PodcastModel, onClick: () -
 
 @OptIn(ExperimentalGlideComposeApi::class)
 @Composable
-fun SearchArtistRow(artist: com.music.spotui.data.entity.ArtistsModel, onClick: () -> Unit) {
+fun SearchArtistRow(
+    artist: com.music.spotui.data.entity.ArtistsModel,
+    onStartStation: (() -> Unit)? = null,
+    onClick: () -> Unit,
+) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.pressable(0.96f) { onClick() }
             .fillMaxWidth()
-            .padding(16.dp, 8.dp)
-            ,
+            .padding(16.dp, 8.dp),
     ) {
         GlideImage(
             modifier = Modifier
@@ -681,9 +933,206 @@ fun SearchArtistRow(artist: com.music.spotui.data.entity.ArtistsModel, onClick: 
             loading = placeholder(R.drawable.placeholder),
             contentDescription = "",
         )
-        Column {
+        Column(modifier = Modifier.weight(1f)) {
             Text(text = artist.name, color = AppText, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
             Text(text = stringResource(R.string.artist_subtitle), color = AppMuted, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+        }
+        if (onStartStation != null && artist.name.isNotBlank()) {
+            Icon(
+                imageVector = Icons.Outlined.Radio,
+                contentDescription = stringResource(R.string.youtube_station_button),
+                tint = AppAccent,
+                modifier = Modifier
+                    .pressable(0.92f) { onStartStation() }
+                    .padding(start = 8.dp)
+                    .size(22.dp),
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalGlideComposeApi::class, ExperimentalFoundationApi::class)
+@Composable
+private fun SearchYouTubeSongRow(
+    item: com.music.spotui.video.YouTubeTrackItem,
+    onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null,
+) {
+    val activeVideoId = SongPlayer.currentYouTubeVideoId.value
+    val isPlaying = activeVideoId == item.videoId
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .secondaryClick(onLongClick)
+            .combinedClickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onLongClick = onLongClick,
+                onClick = onClick,
+            )
+            .padding(16.dp, 8.dp),
+    ) {
+        GlideImage(
+            modifier = Modifier
+                .padding(end = 10.dp)
+                .size(48.dp)
+                .clip(RoundedCornerShape(6.dp)),
+            model = item.thumbnailUrl,
+            contentScale = ContentScale.Crop,
+            failure = placeholder(R.drawable.placeholder),
+            loading = placeholder(R.drawable.placeholder),
+            contentDescription = item.title,
+        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = item.title,
+                color = if (isPlaying) Color(AppPalette.toArgb()) else AppText,
+                fontSize = 16.sp,
+                maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            )
+            val meta = buildString {
+                append(stringResource(R.string.search_youtube_song_badge))
+                if (item.artist.isNotBlank()) append(" • ${item.artist}")
+                if (item.durationMs > 0) {
+                    val sec = item.durationMs / 1000L
+                    append(" • %d:%02d".format(sec / 60L, sec % 60L))
+                }
+            }
+            Text(
+                text = meta,
+                color = AppMuted,
+                fontSize = 13.sp,
+                maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalGlideComposeApi::class)
+@Composable
+private fun SearchYouTubeArtistRow(
+    artist: com.music.spotui.video.YouTubeArtistRef,
+    onStartStation: () -> Unit,
+    onClick: () -> Unit,
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .pressable(0.96f) { onClick() }
+            .fillMaxWidth()
+            .padding(16.dp, 8.dp),
+    ) {
+        GlideImage(
+            modifier = Modifier
+                .padding(end = 10.dp)
+                .size(48.dp)
+                .clip(RoundedCornerShape(100.dp)),
+            model = artist.thumbnailUrl,
+            contentScale = ContentScale.Crop,
+            failure = placeholder(R.drawable.placeholder),
+            loading = placeholder(R.drawable.placeholder),
+            contentDescription = artist.name,
+        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = artist.name,
+                color = AppText,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            )
+            Text(
+                text = stringResource(R.string.search_youtube_artist_badge),
+                color = AppMuted,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+            )
+        }
+        Icon(
+            imageVector = Icons.Outlined.Radio,
+            contentDescription = stringResource(R.string.youtube_station_button),
+            tint = AppAccent,
+            modifier = Modifier
+                .pressable(0.92f) { onStartStation() }
+                .padding(start = 8.dp)
+                .size(22.dp),
+        )
+    }
+}
+
+@OptIn(ExperimentalGlideComposeApi::class)
+@Composable
+private fun SearchYouTubeVideoRow(
+    video: com.music.spotui.video.YouTubeTrackItem,
+    onClick: () -> Unit,
+) {
+    val activeVideoId = SongPlayer.currentYouTubeVideoId.value
+    val isPlaying = activeVideoId == video.videoId
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .pressable(0.96f) { onClick() }
+            .fillMaxWidth()
+            .padding(16.dp, 8.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .padding(end = 10.dp)
+                .size(width = 74.dp, height = 42.dp)
+                .clip(RoundedCornerShape(6.dp)),
+        ) {
+            GlideImage(
+                model = video.thumbnailUrl,
+                contentScale = ContentScale.Crop,
+                failure = placeholder(R.drawable.placeholder),
+                loading = placeholder(R.drawable.placeholder),
+                contentDescription = video.title,
+                modifier = Modifier.fillMaxSize(),
+            )
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .size(22.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.55f)),
+            ) {
+                Icon(
+                    imageVector = Icons.Default.PlayArrow,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(14.dp),
+                )
+            }
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = video.title,
+                color = if (isPlaying) Color(AppPalette.toArgb()) else AppText,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            )
+            val meta = buildString {
+                append(stringResource(R.string.youtube_video_subtitle))
+                if (video.artist.isNotBlank()) append(" • ${video.artist}")
+                if (video.durationMs > 0) {
+                    val sec = video.durationMs / 1000L
+                    append(" • %d:%02d".format(sec / 60L, sec % 60L))
+                }
+            }
+            Text(
+                text = meta,
+                color = AppMuted,
+                fontSize = 12.sp,
+                maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            )
         }
     }
 }
@@ -948,6 +1397,7 @@ fun SearchTopBar() {
 @Composable
 fun SearchStickyBar(
     text: String,
+    @androidx.annotation.StringRes placeholderRes: Int = R.string.search_header_field_hint,
     onFocusChange: (Boolean) -> Unit = {},
     focusRequester: androidx.compose.ui.focus.FocusRequester? = null,
     onTextChange: (String) -> Unit,
@@ -961,7 +1411,7 @@ fun SearchStickyBar(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .fillMaxWidth()
-            .padding(10.dp),
+            .padding(start = 10.dp, end = 10.dp, top = 10.dp, bottom = 6.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
@@ -1009,7 +1459,7 @@ fun SearchStickyBar(
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
                         overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                        text = stringResource(R.string.search_header_field_hint),
+                        text = stringResource(placeholderRes),
                     )
                 },
                 trailingIcon = if (text.isEmpty()) null else {

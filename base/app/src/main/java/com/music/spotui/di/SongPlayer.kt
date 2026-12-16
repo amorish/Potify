@@ -262,6 +262,7 @@ object SongPlayer {
     )
     private val _nowPlaying = mutableStateOf(NowPlaying())
     val nowPlaying: State<NowPlaying> get() = _nowPlaying
+    val currentYouTubeVideoId = mutableStateOf("")
     val engineQueue: State<EngineQueue> get() = _queue
     /** The rows the car's queue was last given, after the current song: the row with id n is carQueue[n - 1]. */
     private var carQueue: List<QueueItem> = emptyList()
@@ -1459,6 +1460,11 @@ object SongPlayer {
             }
             return
         }
+        // A direct YouTube stream or video item ("ytstream:<id>" / "ytvideo:<id>") plays directly via NewPipeExtractor.
+        if (com.music.spotui.video.YouTubeStreamPlayback.isYouTubeUrl(song)) {
+            playYouTubeUrl(song, contextUri, songs)
+            return
+        }
         // A song of another provider (the catalog's): played as its Spotify recording once found, alone.
         if (song.startsWith(com.music.spotui.data.catalog.CatalogRuntime.PLAY_PREFIX)) { playCatalogSong(song, context, askExtensions); return }
         val spoken = song.startsWith("episode:") || song.startsWith("chapter:")
@@ -1483,6 +1489,7 @@ object SongPlayer {
             AppLog.d("audio: $it, Spotify plays $routedId")
         }
         routeAsk.incrementAndGet(); routingState.value = null
+        currentYouTubeVideoId.value = ""
         spotifyFallbackId = null; fallbackRest = null; fallbackWatch?.cancel()
         LocalPlayer.stop()
         cancelBurst()
@@ -4125,6 +4132,8 @@ object SongPlayer {
             // A state of what played before the song now being asked for, or of a song already left.
             if (routing || LocalPlayer.current() !== t) return@post
             val trackId = streamedTrackId(t)
+            val ytVideoId = com.music.spotui.video.YouTubeStreamPlayback.videoIdOf(t.uri).orEmpty()
+            currentYouTubeVideoId.value = ytVideoId
             // A download keeps its Spotify id too (likes, menu): only a file of the device has none.
             currentTrackId = trackId.ifBlank { localSpotifyUri(t)?.let(::trackIdOf).orEmpty() }
             playing = isPlaying; positionMs = pos; positionAt = SystemClock.elapsedRealtime(); durationMs = dur
@@ -4150,6 +4159,18 @@ object SongPlayer {
                 st.updateSongState(cover, song.title, song.singer, isPlaying, song.id, 0, song.album)
             }
             if (t.speech) _speed.value = LocalPlayer.rate().toDouble()
+            if (ytVideoId.isNotBlank() && songChanged && com.music.spotui.video.MusicVideoController.inForeground &&
+                com.music.spotui.data.preferences.MusicVideoPref.on && !com.music.spotui.data.DataSaver.active
+            ) {
+                com.music.spotui.video.MusicVideoController.prepareDirect(
+                    trackId = "yt:$ytVideoId",
+                    videoUrl = "https://www.youtube.com/watch?v=$ytVideoId",
+                    title = t.title,
+                    artist = t.artist,
+                    durationMs = dur,
+                    autoEnable = com.music.spotui.video.YouTubeStreamPlayback.isVideoItem(t.uri),
+                )
+            }
             pushNotification(song.copy(coverUri = cover), liked)
             if (songChanged) refreshCurrentLiked()
             com.music.spotui.extensions.Extensions.mirrorTick(isPlaying, uri)
@@ -4260,10 +4281,50 @@ object SongPlayer {
 
     private val featSearchPattern = Regex("""\s*[\(\[]\s*(feat|ft)\..*?[\)\]]""", RegexOption.IGNORE_CASE)
 
+    private fun playYouTubeUrl(song: String, contextUri: String?, songs: List<SongsModel>?) {
+        val (videoId, isVideo) = com.music.spotui.video.YouTubeStreamPlayback.parseUrl(song) ?: return
+        val ytSongs = songs?.filter { com.music.spotui.video.YouTubeStreamPlayback.isYouTubeUrl(it.url) }.orEmpty()
+        if (ytSongs.isNotEmpty()) {
+            val items = ytSongs.mapNotNull { s ->
+                val (vid, vidFlag) = com.music.spotui.video.YouTubeStreamPlayback.parseUrl(s.url) ?: return@mapNotNull null
+                com.music.spotui.video.YouTubeTrackItem(
+                    videoId = vid,
+                    title = s.title,
+                    artist = s.singer,
+                    album = s.album,
+                    durationMs = s.durationMs.toLong(),
+                    thumbnailUrl = s.coverUri,
+                    isVideo = vidFlag || isVideo,
+                )
+            }
+            val startIdx = ytSongs.indexOfFirst { it.url == song }.coerceAtLeast(0)
+            val ctx = contextUri.orEmpty()
+            val ctxName = knownContextName(ctx).ifBlank { items.getOrNull(startIdx)?.artist.orEmpty() }.ifBlank { "YouTube" }
+            com.music.spotui.video.YouTubeStreamPlayback.playItems(
+                items = items,
+                index = startIdx,
+                contextName = ctxName,
+                contextUri = ctx,
+                asVideo = isVideo,
+                stationPlaylistId = if (!isVideo && ctx.startsWith(com.music.spotui.video.YouTubeStreamPlayback.STATION_CONTEXT_PREFIX)) null else if (!isVideo) "RDAMVM$videoId" else null,
+            )
+            return
+        }
+        val matched = songs?.firstOrNull { it.url == song }
+        com.music.spotui.video.YouTubeStreamPlayback.playSingle(
+            videoId = videoId,
+            title = matched?.title ?: videoId,
+            artist = matched?.singer.orEmpty(),
+            thumbnailUrl = matched?.coverUri.orEmpty(),
+            durationMs = matched?.durationMs?.toLong() ?: 0L,
+            asVideo = isVideo,
+        )
+    }
+
     /**
      * [song] ("catalog:<uri>", a song of another provider) as the same recording on Spotify (by its ISRC, else the
-     * match gate), played alone; a short message when Spotify is not asked (signed out) or has no such
-     * recording, so the tap is never lost.
+     * match gate), played alone; for `ytmusic:track:` items when Spotify is signed out or has no match, falls
+     * back to streaming directly from YouTube via [YouTubeStreamPlayback].
      */
     private fun playCatalogSong(song: String, context: Context?, askExtensions: Boolean) {
         val uri = song.removePrefix(com.music.spotui.data.catalog.CatalogRuntime.PLAY_PREFIX)
@@ -4276,6 +4337,25 @@ object SongPlayer {
             }
             if (request != handoffGeneration.get() || session != sessionGen.get()) return@launch
             if (m !is com.music.spotui.data.catalog.SpotifyMatch.Found) {
+                if (uri.startsWith("ytmusic:track:")) {
+                    val videoId = uri.removePrefix("ytmusic:track:")
+                    val track = runCatching<app.myspoti.api.Track> {
+                        com.music.spotui.data.catalog.CatalogRuntime.chain().track(uri)
+                    }.getOrNull()
+                    bufferingState.value = false
+                    if (videoId.isNotBlank()) {
+                        AppLog.d("catalog: $uri playing directly via YouTubeStreamPlayback")
+                        com.music.spotui.video.YouTubeStreamPlayback.playSingle(
+                            videoId = videoId,
+                            title = track?.name.orEmpty(),
+                            artist = track?.artists?.joinToString(", ") { it.name }.orEmpty(),
+                            thumbnailUrl = track?.album?.images?.firstOrNull()?.url.orEmpty(),
+                            durationMs = track?.durationMs ?: 0L,
+                            asVideo = false,
+                        )
+                        return@launch
+                    }
+                }
                 bufferingState.value = false
                 AppLog.d("catalog: $uri not played on Spotify: $m")
                 com.music.spotui.data.catalog.SpotifyMatch.message(m)?.let { android.widget.Toast.makeText(Graph.app, it, android.widget.Toast.LENGTH_SHORT).show() }

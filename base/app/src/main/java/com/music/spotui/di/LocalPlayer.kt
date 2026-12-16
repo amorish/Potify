@@ -311,6 +311,35 @@ object LocalPlayer {
             val station = current()?.takeIf { it.isRadio }
             if (station != null) { radioError(p, station, error); return }
             val item = p.currentMediaItem?.localConfiguration?.uri ?: return
+            if (item.scheme == com.music.spotui.video.YouTubeStreamPlayback.SCHEME) {
+                val t = current() ?: return
+                val videoId = com.music.spotui.video.YouTubeStreamPlayback.videoIdOf(item)
+                val again = errors.alreadyRetried(item.toString())
+                if (!again && videoId != null) {
+                    log("${t.title}: YouTube stream failed, resolving fresh stream once")
+                    val at = p.currentPosition
+                    prefetch.launch {
+                        com.music.spotui.video.YouTubeStreamPlayback.invalidate(videoId)
+                        runCatching { com.music.spotui.video.YouTubeStreamPlayback.resolveAudio(videoId, fresh = true) }
+                        handler.post { if (exo === p && p.currentMediaItem?.localConfiguration?.uri == item) { p.prepare(); p.seekTo(at); p.play() } }
+                    }
+                    return
+                }
+                when (errors.failed(item.toString(), p.hasNextMediaItem())) {
+                    StreamErrors.Step.SKIP -> {
+                        log("skipped ${t.title}: YouTube stream unavailable")
+                        android.widget.Toast.makeText(Graph.app, Graph.app.getString(app.myspoti.engine.R.string.song_unavailable_skipped, t.title), android.widget.Toast.LENGTH_SHORT).show()
+                        p.seekToNextMediaItem()
+                        p.prepare()
+                        p.play()
+                    }
+                    else -> {
+                        log("stopped on ${t.title}: YouTube stream unavailable")
+                        android.widget.Toast.makeText(Graph.app, Graph.app.getString(app.myspoti.engine.R.string.song_unavailable, t.title), android.widget.Toast.LENGTH_LONG).show()
+                    }
+                }
+                return
+            }
             if (item.scheme == com.music.spotui.extensions.ExtensionAudio.SCHEME) com.music.spotui.extensions.Extensions.noteAttempt(item.lastPathSegment) { it.copy(error = "${error.errorCodeName}: ${error.cause ?: error.message.orEmpty()}") }
             // A file that is gone (a download deleted while the queue played): never left stopped on it.
             if (item.scheme != com.music.spotui.extensions.ExtensionAudio.SCHEME && DeletedDownloads.isMissingFile(error.errorCode, error.cause)) return fileGone(p, item)
@@ -371,6 +400,15 @@ object LocalPlayer {
         val i = p.nextMediaItemIndex
         if (i == C.INDEX_UNSET) return
         val uri = p.getMediaItemAt(i).localConfiguration?.uri ?: return
+        if (uri.scheme == com.music.spotui.video.YouTubeStreamPlayback.SCHEME) {
+            val videoId = com.music.spotui.video.YouTubeStreamPlayback.videoIdOf(uri) ?: return
+            ahead = prefetch.launch {
+                kotlinx.coroutines.delay(AHEAD_DELAY_MS)
+                app.myspoti.host.android.PlaybackService.noteNetworkLoad()
+                runCatching { com.music.spotui.video.YouTubeStreamPlayback.resolveAudio(videoId) }
+            }
+            return
+        }
         if (uri.scheme != com.music.spotui.extensions.ExtensionAudio.SCHEME) return
         ahead = prefetch.launch {
             // Not at once: a song skipped in its first seconds would have cost its source an ask
@@ -539,6 +577,7 @@ object LocalPlayer {
             SongPlayer.setRepeatMode(LocalRepeat.OFF)
         }
         SongPlayer.pauseEngineForLocal()
+        com.music.spotui.video.YouTubeStreamPlayback.clearStationIfDifferent(contextUri)
         forgetRadio(); this.continues = continues
         // A station is a queue of its own: no Spotify songs after it, and its reconnect tries start afresh.
         val isStation = list.singleOrNull()?.isRadio == true
@@ -594,6 +633,7 @@ object LocalPlayer {
         com.music.spotui.automix.AutoMix.cancelRequests()
         // A page left muted by an extension's mirror must not stay silent once Spotify plays again.
         SongPlayer.unmuteMirror()
+        com.music.spotui.video.YouTubeStreamPlayback.clearStationIfDifferent("")
         forgetRadio(); continues = false; deletedDownloads.clear()
         handler.removeCallbacks(radioSteady)
         exo?.let { it.stop(); it.clearMediaItems() }
@@ -1978,7 +2018,27 @@ object LocalPlayer {
      */
     private fun continueIfLast(p: ExoPlayer) {
         if (p.mediaItemCount == 0 || p.currentMediaItemIndex != p.mediaItemCount - 1) return
-        val id = spotifyId(current())
+        val cur = current()
+        val id = spotifyId(cur)
+        val ytId = if (id.isBlank()) com.music.spotui.video.YouTubeStreamPlayback.videoIdOf(cur?.uri) else null
+        if (ytId != null) {
+            val ytKey = "yt:$ytId"
+            val ytAllowed = continues && repeat != LocalRepeat.ALL &&
+                com.music.spotui.data.preferences.AutoplayPref.on &&
+                com.music.spotui.video.YouTubeStreamPlayback.currentStation()?.contextUri == listUri
+            if (!ytAllowed) { forgetRadio(); return }
+            if (ytKey == radioOf) return
+            forgetRadio(); radioOf = ytKey
+            radio = prefetch.launch {
+                val added = kotlinx.coroutines.withTimeoutOrNull(12_000L) {
+                    runCatching { com.music.spotui.video.YouTubeStreamPlayback.continuationTracks(cur!!, tracks) }.getOrNull()
+                }.orEmpty()
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                    ytRadioCame(p, ytKey, added)
+                }
+            }
+            return
+        }
         if (!radioAllowed(id)) { forgetRadio(); return }
         if (id == radioOf) return
         forgetRadio(); radioOf = id
@@ -1988,6 +2048,20 @@ object LocalPlayer {
             }.orEmpty()
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) { radioCame(p, id, songs) }
         }
+    }
+
+    private fun ytRadioCame(p: ExoPlayer, key: String, added: List<LocalTrack>) {
+        if (!active.value || radioOf != key) return
+        if (p !== exo || repeat == LocalRepeat.ALL || !continues || p.hasNextMediaItem()) { forgetRadio(); return }
+        if (added.isEmpty()) { radioEmpty = true; return }
+        val from = tracks.size
+        radioName = listName
+        radioSongs += added
+        tracks.addAll(added)
+        p.addMediaItems(added.map(::item))
+        log("YouTube station continued with ${added.size} tracks")
+        if (moveOnWhenReady) { moveOnWhenReady = false; skipTo(from) } else prefetchNext(p)
+        publish()
     }
 
     private fun radioAllowed(id: String) = com.music.spotui.extensions.AudioRoute.continues(continues, id,
@@ -2023,6 +2097,11 @@ object LocalPlayer {
         if (p.hasNextMediaItem()) return false
         if (MixedPlaylistQueue.onLocalEnded()) return true
         continueIfLast(p)
+        val curYt = com.music.spotui.video.YouTubeStreamPlayback.videoIdOf(current()?.uri)
+        if (curYt != null && radioOf == "yt:$curYt") {
+            if (!radioEmpty) moveOnWhenReady = true
+            return !radioEmpty
+        }
         if (radioOf == null || radioOf != spotifyId(current())) return false
         if (radioEmpty) spotifyContinues() else moveOnWhenReady = true
         return true

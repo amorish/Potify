@@ -381,18 +381,35 @@ fun PlayerScreen(navController: NavController) {
         SongPlayer.refreshLikedIfStale()
         onDispose { mv.detachPlayerScreen() }
     }
+    val ytVideoId = SongPlayer.currentYouTubeVideoId.value
     var mvSettledOnce by remember { mutableStateOf(false) }
-    LaunchedEffect(actualTrackId, songTitle, audioBuffering) {
+    LaunchedEffect(actualTrackId, ytVideoId, songTitle, audioBuffering) {
         // Settings, "Music videos" off: no lookup, no button, no clip.
-        if (!audioBuffering && com.music.spotui.data.preferences.MusicVideoPref.on && actualTrackId.isNotBlank()) {
-            if (!mv.hasCached(actualTrackId) && mvSettledOnce) kotlinx.coroutines.delay(300L)
-            mvSettledOnce = true
-            mv.prepare(actualTrackId, songTitle, songSinger, SongPlayer.getDuration())
+        if (!audioBuffering && com.music.spotui.data.preferences.MusicVideoPref.on) {
+            if (ytVideoId.isNotBlank()) {
+                val localUri = com.music.spotui.di.LocalPlayer.current()?.uri
+                mv.prepareDirect(
+                    trackId = "yt:$ytVideoId",
+                    videoUrl = "https://www.youtube.com/watch?v=$ytVideoId",
+                    title = songTitle,
+                    artist = songSinger,
+                    durationMs = SongPlayer.getDuration(),
+                    autoEnable = com.music.spotui.video.YouTubeStreamPlayback.isVideoItem(localUri),
+                )
+            } else if (actualTrackId.isNotBlank()) {
+                if (!mv.hasCached(actualTrackId) && mvSettledOnce) kotlinx.coroutines.delay(300L)
+                mvSettledOnce = true
+                mv.prepare(actualTrackId, songTitle, songSinger, SongPlayer.getDuration())
+            }
         }
     }
     val remote = SongPlayer.activeDevice.value != null
     val readyVideo = mv.state.value as? com.music.spotui.video.MusicVideoController.State.Ready
-    val videoMatchesTrack = displayedTrackId.isNotBlank() && actualTrackId == displayedTrackId && readyVideo?.trackId == actualTrackId
+    val videoMatchesTrack = if (ytVideoId.isNotBlank()) {
+        readyVideo?.trackId == "yt:$ytVideoId"
+    } else {
+        displayedTrackId.isNotBlank() && actualTrackId == displayedTrackId && readyVideo?.trackId == actualTrackId
+    }
     val videoReady = videoMatchesTrack && !remote && !audioBuffering && !com.music.spotui.data.DataSaver.active &&
             com.music.spotui.data.preferences.MusicVideoPref.on
     // Switching to mobile data with the data saver on stops a clip that is playing.
@@ -1116,6 +1133,7 @@ private fun playingFromLabels(np: SongPlayer.NowPlaying, fallbackName: String): 
     val name = contextDisplayName(np, fallbackName)
     return when {
         isLikedContext(np.contextUri) -> stringResource(R.string.context_type_description_collection_your_library) to stringResource(R.string.collection_liked_songs_title)
+        np.contextUri.startsWith(com.music.spotui.video.YouTubeStreamPlayback.STATION_CONTEXT_PREFIX) -> stringResource(R.string.youtube_station_playing_from) to name
         type == "playlist" -> stringResource(R.string.context_type_description_playlist) to name
         type == "album" -> stringResource(R.string.context_type_description_album) to name
         type == "artist" -> stringResource(R.string.context_type_description_artist) to name

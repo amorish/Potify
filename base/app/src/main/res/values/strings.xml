@@ -94,4 +94,19 @@
     <string name="restart_app_icon_title" tools:ignore="MissingTranslation">Restart app?</string>
     <string name="restart_app_icon_message" tools:ignore="MissingTranslation">Restart Potify now to update the app icon on your home screen launcher.</string>
     <string name="restart_app_action" tools:ignore="MissingTranslation">Restart app</string>
+    <string name="youtube_station_unavailable" tools:ignore="MissingTranslation">No YouTube station available for this artist</string>
+    <string name="youtube_artist_station_title" tools:ignore="MissingTranslation">%1$s · YouTube Station</string>
+    <string name="youtube_station_playing_from" tools:ignore="MissingTranslation">YOUTUBE ARTIST STATION</string>
+    <string name="youtube_station_button" tools:ignore="MissingTranslation">YouTube Station</string>
+    <string name="youtube_videos_section_title" tools:ignore="MissingTranslation">YouTube videos</string>
+    <string name="search_filter_videos" tools:ignore="MissingTranslation">Videos</string>
+    <string name="youtube_video_subtitle" tools:ignore="MissingTranslation">YouTube Video</string>
+    <string name="aa_youtube_station" tools:ignore="MissingTranslation">YouTube artist station</string>
+    <string name="search_source_both" tools:ignore="MissingTranslation">Both</string>
+    <string name="search_source_spotify" tools:ignore="MissingTranslation">Spotify</string>
+    <string name="search_source_youtube" tools:ignore="MissingTranslation">YouTube</string>
+    <string name="search_hint_both" tools:ignore="MissingTranslation">Search Spotify &amp; YouTube</string>
+    <string name="search_hint_youtube" tools:ignore="MissingTranslation">Search YouTube Music &amp; videos</string>
+    <string name="search_youtube_song_badge" tools:ignore="MissingTranslation">YouTube</string>
+    <string name="search_youtube_artist_badge" tools:ignore="MissingTranslation">YouTube Artist</string>
 </resources>

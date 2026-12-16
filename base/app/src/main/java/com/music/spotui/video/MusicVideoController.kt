@@ -361,6 +361,58 @@ object MusicVideoController {
         }
     }
 
+    /**
+     * Prepare a known YouTube [videoUrl] directly (without Spotify matching or audio alignment).
+     * Used for YouTube artist videos and YouTube artist station tracks played via [LocalPlayer].
+     */
+    fun prepareDirect(
+        trackId: String,
+        videoUrl: String,
+        title: String,
+        artist: String,
+        durationMs: Long,
+        autoEnable: Boolean = false,
+    ) {
+        if (trackId.isBlank() || videoUrl.isBlank() || !appVisible || com.music.spotui.data.DataSaver.active || !com.music.spotui.data.preferences.MusicVideoPref.on) return
+        currentTitle = title; currentArtist = artist; currentDuration = durationMs
+        val currentReady = state.value as? State.Ready
+        if (trackId == currentTrackId && currentReady?.trackId == trackId && currentReady.videoUrl == videoUrl) {
+            if (autoEnable && !on.value && SongPlayer.activeDevice.value == null) {
+                wantVideo = true
+                on.value = true
+                start(currentReady)
+            }
+            return
+        }
+        val request = generation.incrementAndGet()
+        currentTrackId = trackId
+        errorRetryUsedFor = null
+        nextPrepareAt = 0L
+        prepareJob?.cancel()
+        refineJob?.cancel()
+        discardRetained()
+        wantVideo = autoEnable || wantVideo || on.value
+        if (on.value) { on.value = false; fullscreen.value = false; syncJob?.cancel() }
+        warmedFor = null
+        player?.let { it.stop(); it.clearMediaItems() }
+
+        val endMs = durationMs.coerceAtLeast(1L).let { maxOf(it, 86_400_000L) }
+        val directMap = AudioAlign.TimeMap(listOf(AudioAlign.Segment(0L, endMs, 0L)), 1.0)
+        val ready = State.Ready(trackId = trackId, videoUrl = videoUrl, map = directMap, mapComplete = true)
+        state.value = ready
+        preloadStream(videoUrl) {
+            if (generation.get() == request && currentTrackId == trackId) {
+                if (autoEnable && !on.value && SongPlayer.activeDevice.value == null) {
+                    wantVideo = true
+                    on.value = true
+                    start(ready)
+                } else {
+                    resumeWanted()
+                }
+            }
+        }
+    }
+
     // One look-up at a time (CPU / network).
     private val resolveLock = kotlinx.coroutines.sync.Mutex()
 

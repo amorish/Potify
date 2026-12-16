@@ -45,6 +45,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.outlined.Radio
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -53,8 +56,11 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import com.music.spotui.ui.components.SongOptionsSheet
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -187,10 +193,70 @@ private fun ArtistOverviewContent(
             else displayName.isNotBlank() && s.singer.split(", ").any { it.equals(displayName, ignoreCase = true) }
         }
     }
+    val ytBundle by produceState<com.music.spotui.video.YouTubeArtistBundle?>(null, overview.id, displayName) {
+        value = null
+        if (displayName.isBlank() && overview.id.isBlank()) return@produceState
+        value = runCatching {
+            com.music.spotui.video.YtMusicArtistClient.loadArtistBundle(displayName, overview.id)
+        }.getOrNull()
+    }
+    var startingStation by remember(overview.id, displayName) { mutableStateOf(false) }
+    val stationScope = rememberCoroutineScope()
+
     val np by SongPlayer.nowPlaying
     val isThisArtist = np.contextUri == "spotify:artist:${overview.id}"
+    val isThisYouTubeStation = np.contextUri.startsWith(com.music.spotui.video.YouTubeStreamPlayback.STATION_CONTEXT_PREFIX) &&
+        (ytBundle?.let { b ->
+            np.contextUri == com.music.spotui.video.YouTubeStreamPlayback.stationContextUri(b.browseId, b.radioPlaylistId)
+        } == true || np.contextName.contains(displayName, ignoreCase = true))
     val playingNow = artistViewModel.currentSongPlayingState.value
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+
+    fun startYouTubeStation() {
+        val loaded = ytBundle
+        if (loaded != null) {
+            val stationTracks = loaded.stationTracks.ifEmpty { loaded.videos }
+            if (stationTracks.isEmpty()) {
+                android.widget.Toast.makeText(context, context.getString(R.string.youtube_station_unavailable), android.widget.Toast.LENGTH_SHORT).show()
+                return
+            }
+            com.music.spotui.video.YouTubeStreamPlayback.playItems(
+                items = stationTracks,
+                index = 0,
+                contextName = context.getString(R.string.youtube_artist_station_title, loaded.name.ifBlank { displayName }),
+                contextUri = com.music.spotui.video.YouTubeStreamPlayback.stationContextUri(loaded.browseId, loaded.radioPlaylistId),
+                asVideo = false,
+                stationPlaylistId = loaded.radioPlaylistId,
+                artistName = loaded.name.ifBlank { displayName },
+            )
+            return
+        }
+        if (startingStation) return
+        startingStation = true
+        stationScope.launch {
+            try {
+                val bundle = runCatching {
+                    com.music.spotui.video.YtMusicArtistClient.loadArtistBundle(displayName, overview.id)
+                }.getOrNull()
+                val stationTracks = bundle?.stationTracks?.ifEmpty { bundle.videos }.orEmpty()
+                if (stationTracks.isEmpty()) {
+                    android.widget.Toast.makeText(context, context.getString(R.string.youtube_station_unavailable), android.widget.Toast.LENGTH_SHORT).show()
+                } else {
+                    com.music.spotui.video.YouTubeStreamPlayback.playItems(
+                        items = stationTracks,
+                        index = 0,
+                        contextName = context.getString(R.string.youtube_artist_station_title, bundle?.name?.ifBlank { displayName } ?: displayName),
+                        contextUri = com.music.spotui.video.YouTubeStreamPlayback.stationContextUri(bundle?.browseId.orEmpty(), bundle?.radioPlaylistId),
+                        asVideo = false,
+                        stationPlaylistId = bundle?.radioPlaylistId,
+                        artistName = bundle?.name?.ifBlank { displayName } ?: displayName,
+                    )
+                }
+            } finally {
+                startingStation = false
+            }
+        }
+    }
 
     fun playTrackAt(index: Int) {
         if (index !in tracks.indices) return
@@ -339,7 +405,7 @@ private fun ArtistOverviewContent(
                     if (onSpotify) Spacer(Modifier.width(16.dp))
                     // B27: this ⋮ had neither `clickable` nor `onClick` — the artist menu is
                     // opened with the same pressable feedback as the row's other buttons.
-                    if (onSpotify) Icon(
+                    if (onSpotify || displayName.isNotBlank()) Icon(
                         Icons.Default.MoreVert,
                         contentDescription = stringResource(R.string.content_description_context_menu),
                         tint = AppText.copy(alpha = 0.7f),
@@ -383,6 +449,51 @@ private fun ArtistOverviewContent(
                             contentDescription = if (isThisArtist && playingNow) stringResource(R.string.content_description_pause_button) else stringResource(R.string.content_description_play_button),
                             tint = Color.Black,
                             modifier = Modifier.size(26.dp),
+                        )
+                    }
+                }
+            }
+        }
+
+        // ── YouTube Artist Station pill ──
+        if (displayName.isNotBlank() || overview.id.isNotBlank()) {
+            item(key = "yt-station-cta") {
+                val activeStationColor = if (isThisYouTubeStation) SpotifyGreen else Color.Transparent
+                val stationBorderColor = if (isThisYouTubeStation) SpotifyGreen else Color.Gray
+                val stationContentColor = if (isThisYouTubeStation) Color.Black else AppText
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .pressable(0.96f) { startYouTubeStation() }
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(activeStationColor)
+                            .border(1.dp, stationBorderColor, RoundedCornerShape(20.dp))
+                            .padding(horizontal = 14.dp, vertical = 7.dp),
+                    ) {
+                        if (startingStation) {
+                            CircularProgressIndicator(
+                                color = stationContentColor,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Outlined.Radio,
+                                contentDescription = null,
+                                tint = if (isThisYouTubeStation) Color.Black else SpotifyGreen,
+                                modifier = Modifier.size(17.dp),
+                            )
+                        }
+                        Spacer(Modifier.width(7.dp))
+                        Text(
+                            text = stringResource(R.string.youtube_station_button),
+                            color = stationContentColor,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
                         )
                     }
                 }
@@ -453,6 +564,38 @@ private fun ArtistOverviewContent(
                             .padding(horizontal = 20.dp, vertical = 8.dp),
                     ) {
                         Text(if (showAllPopular) stringResource(R.string.profile_bio_show_less) else stringResource(R.string.audiobook_series_see_more_button), color = AppText, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+
+        // ── YouTube Videos ──
+        val ytVideos = ytBundle?.videos.orEmpty()
+        if (ytVideos.isNotEmpty()) {
+            item(key = "yt-videos-header") {
+                SectionHeader(stringResource(R.string.youtube_videos_section_title))
+            }
+            item(key = "yt-videos-row") {
+                val activeVideoId = SongPlayer.currentYouTubeVideoId.value
+                LazyRow(
+                    contentPadding = PaddingValues(12.dp, 0.dp),
+                ) {
+                    val videoKeys = rowKeys("ytvid", ytVideos) { it.videoId }
+                    items(ytVideos.size, key = { videoKeys[it] }) { i ->
+                        val v = ytVideos[i]
+                        YouTubeVideoCard(
+                            video = v,
+                            playing = activeVideoId == v.videoId,
+                        ) {
+                            com.music.spotui.video.YouTubeStreamPlayback.playItems(
+                                items = ytVideos,
+                                index = i,
+                                contextName = displayName,
+                                asVideo = true,
+                                artistName = displayName,
+                            )
+                            com.music.spotui.ui.navigation.PlayerSheet.show()
+                        }
                     }
                 }
             }
@@ -935,4 +1078,94 @@ private fun RelatedArtistCard(artist: ArtistsModel, onClick: () -> Unit) {
         Text(text = artist.name, color = AppText, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
         Text(text = stringResource(R.string.artist_subtitle), color = AppMuted, fontSize = 11.sp)
     }
+}
+
+@OptIn(ExperimentalGlideComposeApi::class)
+@Composable
+private fun YouTubeVideoCard(
+    video: com.music.spotui.video.YouTubeTrackItem,
+    playing: Boolean,
+    onClick: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .pressable(0.96f) { onClick() }
+            .width(210.dp)
+            .padding(4.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .width(202.dp)
+                .height(114.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .then(
+                    if (playing) Modifier.border(1.5.dp, SpotifyGreen, RoundedCornerShape(8.dp))
+                    else Modifier
+                ),
+        ) {
+            GlideImage(
+                model = video.thumbnailUrl,
+                contentScale = ContentScale.Crop,
+                failure = placeholder(R.drawable.placeholder),
+                loading = placeholder(R.drawable.placeholder),
+                contentDescription = video.title,
+                modifier = Modifier.fillMaxSize(),
+            )
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.55f)),
+            ) {
+                Icon(
+                    imageVector = Icons.Default.PlayArrow,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(22.dp),
+                )
+            }
+            if (video.durationMs > 0) {
+                Text(
+                    text = formatYtVideoDuration(video.durationMs),
+                    color = Color.White,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(6.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(Color.Black.copy(alpha = 0.72f))
+                        .padding(horizontal = 5.dp, vertical = 2.dp),
+                )
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = video.title,
+            color = if (playing) SpotifyGreen else AppText,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (video.artist.isNotBlank()) {
+            Text(
+                text = video.artist,
+                color = AppMuted,
+                fontSize = 11.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+private fun formatYtVideoDuration(durationMs: Long): String {
+    val totalSec = (durationMs / 1000L).coerceAtLeast(0L)
+    val h = totalSec / 3600L
+    val m = (totalSec % 3600L) / 60L
+    val s = totalSec % 60L
+    return if (h > 0) "%d:%02d:%02d".format(h, m, s) else "%d:%02d".format(m, s)
 }

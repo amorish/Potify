@@ -20,6 +20,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.outlined.Radio
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -52,10 +53,11 @@ import kotlinx.coroutines.launch
 fun ArtistOptionsSheet(artistId: String, artistName: String, artistImage: String = "", onDismiss: () -> Unit) {
     val context = LocalContext.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val uri = "spotify:artist:$artistId"
+    val isSpotifyArtist = artistId.isNotBlank() && !artistId.contains(':')
+    val uri = if (isSpotifyArtist) "spotify:artist:$artistId" else artistId
     // null = not known yet (or the call failed): the ban row stays disabled rather than lying.
     val banned by produceState<Boolean?>(null, uri) {
-        if (artistId.isBlank()) return@produceState
+        if (!isSpotifyArtist) return@produceState
         value = runCatching {
             app.myspoti.host.android.MyspotiRuntime.api.extras.isArtistBanned(listOf(uri)).single()
         }.getOrNull()
@@ -69,11 +71,19 @@ fun ArtistOptionsSheet(artistId: String, artistName: String, artistImage: String
             )
             HorizontalDivider(color = tone(0xFF3E3E3E), thickness = 0.5.dp)
             Spacer(Modifier.height(8.dp))
-            ArtistMenuRow(Icons.Default.Share, stringResource(R.string.share_link), enabled = artistId.isNotBlank()) {
+            ArtistMenuRow(
+                Icons.Outlined.Radio,
+                stringResource(R.string.youtube_station_button),
+                enabled = artistName.isNotBlank() || artistId.isNotBlank(),
+            ) {
+                com.music.spotui.video.YouTubeStreamPlayback.startArtistStation(artistName, artistId)
+                onDismiss()
+            }
+            ArtistMenuRow(Icons.Default.Share, stringResource(R.string.share_link), enabled = isSpotifyArtist) {
                 SpotifyCode.show(ShareTarget("spotify:artist:$artistId", artistName, coverUri = artistImage))
                 onDismiss()
             }
-            ArtistMenuRow(Icons.Default.ContentCopy, stringResource(R.string.copy_link), enabled = artistId.isNotBlank()) {
+            ArtistMenuRow(Icons.Default.ContentCopy, stringResource(R.string.copy_link), enabled = isSpotifyArtist) {
                 SpotifyCode.copyLink(context, "spotify:artist:$artistId"); onDismiss()
             }
             ArtistMenuRow(

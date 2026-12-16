@@ -79,8 +79,13 @@ object AutoBrowser {
     /** [ContextPageModel.type] of a show's episodes listed here. */
     private const val SHOW = "show"
 
+    private val ytSearchItems = java.util.concurrent.ConcurrentHashMap<String, com.music.spotui.video.YouTubeTrackItem>()
+
     /** The account signs out: nothing it listed stays for the next one. */
-    fun clearSession() = pages.clear()
+    fun clearSession() {
+        pages.clear()
+        ytSearchItems.clear()
+    }
     private val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
 
     /**
@@ -125,13 +130,22 @@ object AutoBrowser {
             parentId == "liked" || parentId.startsWith("pl:") || parentId.startsWith("al:") -> tracksOf(context, contextPage(parentId))
             parentId.startsWith("ar:") -> {
                 val (id, name) = parentId.removePrefix("ar:").split("|", limit = 2).let { it[0] to it.getOrElse(1) { "" } }
-                val overview = firstResult { Graph.api.getArtistOverview(name, id) } ?: return emptyList()
+                val overview = firstResult { Graph.api.getArtistOverview(name, id) }
                 val songs = context.getString(R.string.aa_songs)
-                listOf(radioItem(context, "spotify:artist:$id", "", name)) +
-                    overview.topTracks.map { playable("spotify:artist:$id", it.song, songs) } +
-                    overview.popularReleases.filter { it.spotifyId.isNotBlank() }.take(12).map {
+                val out = ArrayList<MediaItem>()
+                if (id.isNotBlank() && !id.contains(':')) {
+                    out += radioItem(context, "spotify:artist:$id", "", name)
+                }
+                if (name.isNotBlank() || id.isNotBlank()) {
+                    out += ytRadioItem(context, id, name)
+                }
+                if (overview != null) {
+                    out += overview.topTracks.map { playable("spotify:artist:$id", it.song, songs) }
+                    out += overview.popularReleases.filter { it.spotifyId.isNotBlank() }.take(12).map {
                         browsable("al:${it.spotifyId}", it.name, art(it.coverUri), subtitle = it.year, group = context.getString(R.string.aa_albums))
                     }
+                }
+                out
             }
             else -> emptyList()
         }
@@ -297,35 +311,48 @@ object AutoBrowser {
 
     // ── Search ──
 
-    suspend fun search(query: String): List<MediaItem> {
+    suspend fun search(query: String): List<MediaItem> = kotlinx.coroutines.coroutineScope {
         if (!awaitPlayer()) throw AudioNotReady("search")
+        val ytDeferred = async {
+            runCatching { com.music.spotui.video.YtMusicArtistClient.searchVideos(query, 6) }.getOrDefault(emptyList())
+        }
         // The last answer: the music comes first, the podcasts and episodes in a second one.
-        val r = lastResult { Graph.api.searchEverything(query) } ?: return emptyList()
+        val r = lastResult { Graph.api.searchEverything(query) }
         val context = Graph.app
-        val songs = r.songs.take(10)
         val out = ArrayList<MediaItem>()
-        songs.firstOrNull()?.let { out += radioItem(context, it.url, it.url, it.title) }
-        val songsTitle = context.getString(R.string.aa_songs)
-        songs.forEach { out += playable("", it, songsTitle) }
-        val playlists = context.getString(R.string.aa_playlists)
-        r.playlists.filter { it.spotifyId.isNotBlank() && !it.isFolder }.take(8).forEach {
-            out += browsable("pl:${it.spotifyId}", it.name, art(it.coverUri), subtitle = it.subtitle, group = playlists)
+        if (r != null) {
+            val songs = r.songs.take(10)
+            songs.firstOrNull()?.let { out += radioItem(context, it.url, it.url, it.title) }
+            val songsTitle = context.getString(R.string.aa_songs)
+            songs.forEach { out += playable("", it, songsTitle) }
+            val playlists = context.getString(R.string.aa_playlists)
+            r.playlists.filter { it.spotifyId.isNotBlank() && !it.isFolder }.take(8).forEach {
+                out += browsable("pl:${it.spotifyId}", it.name, art(it.coverUri), subtitle = it.subtitle, group = playlists)
+            }
+            val albums = context.getString(R.string.aa_albums)
+            r.albums.filter { it.spotifyId.isNotBlank() }.take(8).forEach {
+                out += browsable("al:${it.spotifyId}", it.name, art(it.coverUri), subtitle = it.artists, group = albums)
+            }
+            val artists = context.getString(R.string.aa_artists)
+            r.artists.filter { it.id.isNotBlank() }.take(8).forEach {
+                out += browsable("ar:${it.id}|${it.name}", it.name, art(it.coverUri), group = artists)
+            }
+            val podcasts = context.getString(R.string.recents_filter_podcasts)
+            r.shows.filter { it.id.isNotBlank() }.take(8).forEach {
+                out += browsable("sh:${it.id}", it.name, art(it.coverUri), subtitle = it.publisher, group = podcasts)
+            }
+            val episodes = context.getString(R.string.show_tab_episodes)
+            r.episodes.take(8).forEach { out += playable("", it, episodes) }
         }
-        val albums = context.getString(R.string.aa_albums)
-        r.albums.filter { it.spotifyId.isNotBlank() }.take(8).forEach {
-            out += browsable("al:${it.spotifyId}", it.name, art(it.coverUri), subtitle = it.artists, group = albums)
+        val ytHits = ytDeferred.await()
+        if (ytHits.isNotEmpty()) {
+            val ytGroup = context.getString(R.string.youtube_videos_section_title)
+            ytHits.forEach { item ->
+                ytSearchItems[item.videoId] = item
+                out += ytPlayable(item, ytGroup)
+            }
         }
-        val artists = context.getString(R.string.aa_artists)
-        r.artists.filter { it.id.isNotBlank() }.take(8).forEach {
-            out += browsable("ar:${it.id}|${it.name}", it.name, art(it.coverUri), group = artists)
-        }
-        val podcasts = context.getString(R.string.recents_filter_podcasts)
-        r.shows.filter { it.id.isNotBlank() }.take(8).forEach {
-            out += browsable("sh:${it.id}", it.name, art(it.coverUri), subtitle = it.publisher, group = podcasts)
-        }
-        val episodes = context.getString(R.string.show_tab_episodes)
-        r.episodes.take(8).forEach { out += playable("", it, episodes) }
-        return out
+        out
     }
 
     /** Voice search ("play X on Myspoti"): the best matching track. */
@@ -336,8 +363,21 @@ object AutoBrowser {
             android.util.Log.w("Myspoti", "voice search dropped: the player page is not ready")
             return false
         }
-        val song = (firstResult { Graph.api.searchEverything(query) })?.songs?.firstOrNull() ?: return false
-        play("t||${song.url}")
+        val song = (firstResult { Graph.api.searchEverything(query) })?.songs?.firstOrNull()
+        if (song != null) {
+            play("t||${song.url}")
+            return true
+        }
+        val ytHit = runCatching { com.music.spotui.video.YtMusicArtistClient.searchVideos(query, 1) }.getOrNull()?.firstOrNull()
+            ?: return false
+        com.music.spotui.video.YouTubeStreamPlayback.playSingle(
+            videoId = ytHit.videoId,
+            title = ytHit.title,
+            artist = ytHit.artist,
+            thumbnailUrl = ytHit.thumbnailUrl,
+            durationMs = ytHit.durationMs,
+            asVideo = false,
+        )
         return true
     }
 
@@ -355,6 +395,17 @@ object AutoBrowser {
             "t" -> playTrack(parts[1].ifBlank { null }, parts[2])
             "d" -> playDownloaded(parts[1], parts[2])
             "radio" -> startRadio(parts[1], parts[2])
+            "ytradio" -> com.music.spotui.video.YouTubeStreamPlayback.startArtistStation(parts[2], parts[1])
+            "ytvid" -> ytSearchItems[parts[1]]?.let { item ->
+                com.music.spotui.video.YouTubeStreamPlayback.playSingle(
+                    videoId = item.videoId,
+                    title = item.title,
+                    artist = item.artist,
+                    thumbnailUrl = item.thumbnailUrl,
+                    durationMs = item.durationMs,
+                    asVideo = false,
+                )
+            }
         }
     }
 
@@ -515,16 +566,34 @@ object AutoBrowser {
             .setIconUri(resource(context, "aa_ic_radio")).setExtras(hints(STYLE_LIST, null)).build()
         return MediaItem(d, MediaItem.FLAG_PLAYABLE)
     }
+
+    private fun ytRadioItem(context: Context, artistId: String, name: String): MediaItem {
+        val d = MediaDescriptionCompat.Builder().setMediaId("ytradio|$artistId|$name")
+            .setTitle(context.getString(R.string.aa_youtube_station)).setSubtitle(name)
+            .setIconUri(resource(context, "aa_ic_radio")).setExtras(hints(STYLE_LIST, null)).build()
+        return MediaItem(d, MediaItem.FLAG_PLAYABLE)
+    }
+
+    private fun ytPlayable(item: com.music.spotui.video.YouTubeTrackItem, group: String): MediaItem {
+        val d = MediaDescriptionCompat.Builder().setMediaId("ytvid|${item.videoId}|")
+            .setTitle(item.title).setSubtitle(item.artist).setIconUri(art(item.thumbnailUrl))
+            .setExtras(hints(STYLE_LIST, group)).build()
+        return MediaItem(d, MediaItem.FLAG_PLAYABLE)
+    }
 }
 
 /**
  * Cover art for Android Auto, which only shows local (content://) artwork: serves an
- * image from Spotify's image CDN through Glide's disk cache. Other hosts are refused.
+ * image from Spotify's or YouTube's image CDN through Glide's disk cache. Other hosts are refused.
  */
 class ArtworkProvider : android.content.ContentProvider() {
     companion object {
         private val AUTHORITY = app.myspoti.engine.BuildConfig.APPLICATION_ID + ".artwork"
-        private val allowedHosts = setOf("i.scdn.co", "mosaic.scdn.co", "image-cdn-ak.spotifycdn.com", "image-cdn-fa.spotifycdn.com", "thisis-images.spotifycdn.com", "seeded-session-images.scdn.co", "pickasso.spotifycdn.com")
+        private val allowedHosts = setOf(
+            "i.scdn.co", "mosaic.scdn.co", "image-cdn-ak.spotifycdn.com", "image-cdn-fa.spotifycdn.com",
+            "thisis-images.spotifycdn.com", "seeded-session-images.scdn.co", "pickasso.spotifycdn.com",
+            "i.ytimg.com", "yt3.ggpht.com", "lh3.googleusercontent.com",
+        )
 
         /** A downloaded song's cover: its file (the car is offline), else the CDN image. */
         fun uriForDownloaded(t: com.music.spotui.data.offline.OfflineTrack): Uri? {

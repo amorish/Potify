@@ -193,6 +193,14 @@ object OfflineCrypto {
                 }
                 return length
             }
+            if (dataSpec.uri.scheme == com.music.spotui.video.YouTubeStreamPlayback.SCHEME) {
+                val videoId = com.music.spotui.video.YouTubeStreamPlayback.videoIdOf(dataSpec.uri)
+                    ?: throw IOException("missing YouTube videoId")
+                val (ds, len) = com.music.spotui.video.YouTubeStreamPlayback.openHttpAudio(dataSpec, videoId)
+                active = ds
+                usingOther = true
+                return len
+            }
             val file = dataSpec.uri.takeIf { it.scheme == "file" }?.path?.let(::File)
             if (file == null || !isEncrypted(file)) {
                 usingOther = true
@@ -321,7 +329,7 @@ object OfflineCrypto {
         override fun close() {
             head = null
             transformed?.close(); transformed = null
-            if (usingOther) { usingOther = false; active.close(); return }
+            if (usingOther) { usingOther = false; active.close(); active = other; return }
             if (dash != null) { dash = null; if (uri != null) { uri = null; transferEnded() }; return }
             raf?.close(); raf = null; cipher = null
             if (uri != null) { uri = null; transferEnded() }

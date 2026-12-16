@@ -911,7 +911,31 @@ class Api constructor(
     suspend fun getArtistOverview(artistName: String, knownArtistId: String = ""): Flow<Response<ArtistOverviewModel>> = flow {
         emit(Response.Loading())
         if (artistName.isBlank() && knownArtistId.isBlank()) { emit(Response.Success(ArtistOverviewModel(name = artistName))); return@flow }
-        if (!readyToRead()) { emit(Response.Error(notSignedIn())); return@flow }
+        val isYtArtist = knownArtistId.startsWith("ytmusic:artist:")
+        suspend fun emitYouTubeFallback(): Boolean {
+            val bundle = runCatching { com.music.spotui.video.YtMusicArtistClient.loadArtistBundle(artistName, knownArtistId) }.getOrNull()
+                ?: return false
+            val songs = bundle.stationTracks.map { item ->
+                ArtistTrackUi(com.music.spotui.video.YouTubeStreamPlayback.toSongsModel(item, asVideo = false), null)
+            }
+            emit(Response.Success(ArtistOverviewModel(
+                id = "ytmusic:artist:${bundle.browseId.ifBlank { knownArtistId.removePrefix("ytmusic:artist:") }}",
+                name = bundle.name.ifBlank { artistName },
+                headerImage = bundle.thumbnailUrl,
+                avatarImage = bundle.thumbnailUrl,
+                topTracks = songs,
+            )))
+            return true
+        }
+        if (isYtArtist && !com.music.spotui.data.catalog.CatalogRuntime.signedIn()) {
+            if (!emitYouTubeFallback()) emit(Response.Error(context.getString(R.string.artist_not_found)))
+            return@flow
+        }
+        if (!readyToRead()) {
+            if (isYtArtist && emitYouTubeFallback()) return@flow
+            emit(Response.Error(notSignedIn()))
+            return@flow
+        }
         val uri = when {
             // An artist of another provider: its Spotify page when Spotify has the same name, else its own.
             knownArtistId.contains(':') ->
@@ -919,7 +943,11 @@ class Api constructor(
             knownArtistId.isNotBlank() -> "spotify:artist:$knownArtistId"
             else -> runCatching { findArtist(artistName) }.getOrNull()?.uri
         }
-        if (uri == null) { emit(Response.Error(context.getString(R.string.artist_not_found))); return@flow }
+        if (uri == null) {
+            if (isYtArtist && emitYouTubeFallback()) return@flow
+            emit(Response.Error(context.getString(R.string.artist_not_found)))
+            return@flow
+        }
         val catalog = api.catalog
         // Shown again within a few minutes (back, the releases page, another tap): from memory,
         // without asking Spotify for the page and the whole discography once more.
@@ -937,6 +965,7 @@ class Api constructor(
             }
             page to releases
         } ?: run {
+            if (isYtArtist && emitYouTubeFallback()) return@flow
             if (ArtistCache.map[uri] == null) emit(Response.Error(context.getString(R.string.page_load_failed)))
             return@flow
         }

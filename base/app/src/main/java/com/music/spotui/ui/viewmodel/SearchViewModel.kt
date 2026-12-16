@@ -1,6 +1,9 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-only
+ */
 package com.music.spotui.ui.viewmodel
 
-import com.music.spotui.di.Graph
+import android.content.Context
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
@@ -10,36 +13,88 @@ import com.music.spotui.data.api.Response
 import com.music.spotui.data.entity.SearchResults
 import com.music.spotui.data.entity.SongsModel
 import com.music.spotui.di.CurrentSongState
+import com.music.spotui.di.Graph
 import com.music.spotui.ui.repository.AppRepository
+import com.music.spotui.ui.screens.SearchFilter
+import com.music.spotui.ui.screens.SearchSource
+import com.music.spotui.video.YouTubeArtistRef
+import com.music.spotui.video.YouTubeTrackItem
+import com.music.spotui.video.YtMusicArtistClient
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 
-class SearchViewModel constructor(private val repository: AppRepository = Graph.repository, private val currentSongState: CurrentSongState = Graph.currentSongState) : ViewModel() {
+data class YouTubeSearchResults(
+    val songs: List<YouTubeTrackItem> = emptyList(),
+    val artists: List<YouTubeArtistRef> = emptyList(),
+    val videos: List<YouTubeTrackItem> = emptyList(),
+) {
+    fun isEmpty(): Boolean = songs.isEmpty() && artists.isEmpty() && videos.isEmpty()
+}
 
-    private val _songs : MutableStateFlow<Response<List<SongsModel>>> = MutableStateFlow(Response.Loading())
-    val songs : StateFlow<Response<List<SongsModel>>> = _songs
+class SearchViewModel constructor(
+    private val repository: AppRepository = Graph.repository,
+    private val currentSongState: CurrentSongState = Graph.currentSongState,
+) : ViewModel() {
 
-    private val _results : MutableStateFlow<Response<SearchResults>> = MutableStateFlow(Response.Success(SearchResults()))
-    val results : StateFlow<Response<SearchResults>> = _results
+    private val _songs: MutableStateFlow<Response<List<SongsModel>>> = MutableStateFlow(Response.Loading())
+    val songs: StateFlow<Response<List<SongsModel>>> = _songs
+
+    private val _results: MutableStateFlow<Response<SearchResults>> = MutableStateFlow(Response.Success(SearchResults()))
+    val results: StateFlow<Response<SearchResults>> = _results
+
+    private val _ytResults = MutableStateFlow(YouTubeSearchResults())
+    val ytResults: StateFlow<YouTubeSearchResults> = _ytResults
+
+    private val _ytLoading = MutableStateFlow(false)
+    val ytLoading: StateFlow<Boolean> = _ytLoading
 
     val likeState = currentSongState.likeState
 
     val currentSongId: State<Int> get() = currentSongState.songId
 
-
-    fun updateLikeState(likeState : Boolean){
+    fun updateLikeState(likeState: Boolean) {
         currentSongState.updateLikeState(likeState)
     }
 
     private var searchJob: Job? = null
+    private var ytSearchJob: Job? = null
 
-    /** What is typed and the chip picked: kept here so they are still there back from a result. */
+    /** What is typed, the active source, and the chip picked: kept here so they are still there back from a result. */
     var query by androidx.compose.runtime.mutableStateOf("")
-    var filter by androidx.compose.runtime.mutableStateOf(com.music.spotui.ui.screens.SearchFilter.Top)
+    var filter by androidx.compose.runtime.mutableStateOf(SearchFilter.Top)
+    var source by androidx.compose.runtime.mutableStateOf(loadSavedSource())
+        private set
+
+    fun selectSource(newSource: SearchSource) {
+        if (source == newSource) return
+        source = newSource
+        saveSource(newSource)
+        filter = when {
+            newSource == SearchSource.Spotify && filter == SearchFilter.Videos -> SearchFilter.Top
+            newSource == SearchSource.YouTube && filter !in setOf(
+                SearchFilter.Top,
+                SearchFilter.Songs,
+                SearchFilter.Artists,
+                SearchFilter.Videos,
+            ) -> SearchFilter.Top
+            else -> filter
+        }
+        if (query.isNotBlank()) {
+            search(query)
+        } else {
+            searchJob?.cancel()
+            ytSearchJob?.cancel()
+            _results.value = Response.Success(SearchResults())
+            _ytResults.value = YouTubeSearchResults()
+            _ytLoading.value = false
+        }
+    }
 
     /** Runs the last search again (after an error). */
     fun retry() = search(query)
@@ -77,6 +132,47 @@ class SearchViewModel constructor(private val repository: AppRepository = Graph.
     fun search(query: String) {
         this.query = query
         searchJob?.cancel()
+        ytSearchJob?.cancel()
+
+        val searchYouTube = source == SearchSource.YouTube || source == SearchSource.Both
+        val searchSpotify = source == SearchSource.Spotify || source == SearchSource.Both
+
+        if (!searchYouTube || query.isBlank()) {
+            _ytResults.value = YouTubeSearchResults()
+            _ytLoading.value = false
+        } else {
+            val cachedYt = RecentYtSearches.get(query)
+            if (cachedYt != null) {
+                _ytResults.value = cachedYt
+                _ytLoading.value = false
+            } else {
+                _ytLoading.value = true
+                ytSearchJob = viewModelScope.launch(Dispatchers.IO) {
+                    delay(320)
+                    val trimmed = query.trim()
+                    val bundle = coroutineScope {
+                        val songsDef = async { runCatching { YtMusicArtistClient.searchSongs(trimmed, limit = 15) }.getOrDefault(emptyList()) }
+                        val artistsDef = async { runCatching { YtMusicArtistClient.searchArtists(trimmed, limit = 10) }.getOrDefault(emptyList()) }
+                        val videosDef = async { runCatching { YtMusicArtistClient.searchVideos(trimmed, limit = 20) }.getOrDefault(emptyList()) }
+                        YouTubeSearchResults(
+                            songs = songsDef.await(),
+                            artists = artistsDef.await(),
+                            videos = videosDef.await(),
+                        )
+                    }
+                    if (!bundle.isEmpty()) RecentYtSearches.put(query, bundle)
+                    _ytResults.value = bundle
+                    _ytLoading.value = false
+                }
+            }
+        }
+
+        if (!searchSpotify || query.isBlank()) {
+            _results.value = Response.Success(SearchResults())
+            _songs.value = Response.Success(emptyList())
+            return
+        }
+
         // Typed again lately (back to a shorter text, a retyped word): the results of then, at once.
         RecentSearches.get(query)?.let { cached ->
             _results.value = Response.Success(cached)
@@ -103,6 +199,27 @@ class SearchViewModel constructor(private val repository: AppRepository = Graph.
         }
     }
 
+    private fun loadSavedSource(): SearchSource {
+        val raw = runCatching {
+            Graph.app.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE).getString(PREF_KEY_SOURCE, null)
+        }.getOrNull()
+        return SearchSource.entries.firstOrNull { it.name == raw } ?: SearchSource.Both
+    }
+
+    private fun saveSource(value: SearchSource) {
+        runCatching {
+            Graph.app.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putString(PREF_KEY_SOURCE, value.name)
+                .apply()
+        }
+    }
+
+    companion object {
+        private const val PREF_NAME = "myspoti_prefs"
+        private const val PREF_KEY_SOURCE = "search_source"
+    }
+
     /** The last searches by their text, for a few minutes; shared by every instance. */
     private object RecentSearches {
         private const val KEEP = 20
@@ -116,6 +233,23 @@ class SearchViewModel constructor(private val repository: AppRepository = Graph.
 
         @Synchronized fun put(query: String, results: SearchResults) {
             if (results != SearchResults()) map[key(query)] = System.currentTimeMillis() to results
+        }
+
+        private fun key(query: String) = query.trim().lowercase()
+    }
+
+    private object RecentYtSearches {
+        private const val KEEP = 20
+        private const val FRESH_MS = 5 * 60_000L
+        private val map = object : LinkedHashMap<String, Pair<Long, YouTubeSearchResults>>(24, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<Long, YouTubeSearchResults>>) = size > KEEP
+        }
+
+        @Synchronized fun get(query: String): YouTubeSearchResults? =
+            map[key(query)]?.takeIf { System.currentTimeMillis() - it.first < FRESH_MS }?.second
+
+        @Synchronized fun put(query: String, results: YouTubeSearchResults) {
+            if (!results.isEmpty()) map[key(query)] = System.currentTimeMillis() to results
         }
 
         private fun key(query: String) = query.trim().lowercase()
