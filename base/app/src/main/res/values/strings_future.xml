@@ -37,4 +37,6 @@
     <string name="settings_genius_detail">What songs mean and the annotations on their lines, and Genius lyrics when no other source has them. Off: nothing is asked of Genius.</string>
     <string name="welcome_start">Get started</string>
     <string name="setup_account_spotify_next">You sign in next, on Spotify\'s own page. Potify never sees your password.</string>
+    <string name="settings_pin_new_episodes">Pin New episodes</string>
+    <string name="settings_pin_new_episodes_detail">Keep the New episodes list pinned at the top of Your Library.</string>
 </resources>

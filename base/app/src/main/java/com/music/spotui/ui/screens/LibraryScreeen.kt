@@ -118,7 +118,7 @@ fun LibraryScreen(navController: NavController) {
         val top = (entries as? Response.Success)?.data.orEmpty().take(8).mapNotNull { e ->
             when {
                 e.isFolder || LibraryEdits.isPending(e.spotifyId) || e.spotifyId.startsWith(LOCAL_PLAYLIST_PREFIX) -> null
-                e.spotifyId in setOf(Api.HomeCache.LOCAL_FILES_ID, Api.HomeCache.DOWNLOADS_ID, Api.HomeCache.EPISODES_ID) -> null
+                e.spotifyId in setOf(Api.HomeCache.LOCAL_FILES_ID, Api.HomeCache.DOWNLOADS_ID, Api.HomeCache.EPISODES_ID, Api.HomeCache.NEW_EPISODES_ID) -> null
                 e.spotifyId == Api.HomeCache.LIKED_SONGS_ID -> "liked" to ""
                 e.isPlaylist -> "playlist" to e.spotifyId
                 else -> "album" to e.spotifyId
@@ -308,8 +308,14 @@ fun LibraryScreen(navController: NavController) {
                 // official app (it is the account's history, not a library folder).
                 val radioOn = com.music.spotui.radio.RadioFeaturePref.on
                 val radioName = stringResource(R.string.live_radio_title)
+                val newEpisodesPinned = podcastsShown && com.music.spotui.data.preferences.NewEpisodesPinPref.pinned
+                val newEpisodesTitle = stringResource(R.string.new_episodes_title)
+                val newEpisodesSubtitle = stringResource(R.string.new_episodes_subtitle)
+                val showsWithPin = followedShows.map {
+                    if (it.spotifyId == Api.HomeCache.NEW_EPISODES_ID) it.copy(pinned = newEpisodesPinned) else it
+                }
                 val rootPinned = ((entries as? Response.Success)?.data ?: emptyList())
-                    .indexOfFirst { it.spotifyId == Api.HomeCache.LIKED_SONGS_ID } + (if (com.music.spotui.data.preferences.LocalFilesPref.shown) 2 else 1) + (if (hasDownloads) 1 else 0) + (if (radioOn) 1 else 0)
+                    .indexOfFirst { it.spotifyId == Api.HomeCache.LIKED_SONGS_ID } + (if (com.music.spotui.data.preferences.LocalFilesPref.shown) 2 else 1) + (if (hasDownloads) 1 else 0) + (if (radioOn) 1 else 0) + (if (newEpisodesPinned) 1 else 0)
                 val allEntries = ((entries as? Response.Success)?.data ?: emptyList()).map {
                     if (it.spotifyId == Api.HomeCache.LIKED_SONGS_ID) it.copy(name = likedName, subtitle = "") else it
                 }.let { list ->
@@ -327,6 +333,12 @@ fun LibraryScreen(navController: NavController) {
                     val downloads = com.music.spotui.data.entity.LibraryEntry(
                         spotifyId = Api.HomeCache.DOWNLOADS_ID, name = downloadsName, subtitle = "", coverUri = "", isPlaylist = true,
                     )
+                    // "New episodes" pinned at the top of Your Library when toggled on from Podcasts or Settings.
+                    val newEpisodes = com.music.spotui.data.entity.LibraryEntry(
+                        spotifyId = Api.HomeCache.NEW_EPISODES_ID, name = newEpisodesTitle, subtitle = newEpisodesSubtitle,
+                        coverUri = showsWithPin.firstOrNull { it.spotifyId == Api.HomeCache.NEW_EPISODES_ID }?.coverUri.orEmpty(),
+                        isPlaylist = true, pinned = true,
+                    )
                     val at = list.indexOfFirst { it.spotifyId == Api.HomeCache.LIKED_SONGS_ID } + 1
                     // Then the phone's own playlists (files of this phone, not on Spotify).
                     val localLists = com.music.spotui.data.local.LocalPlaylists.list().map { p ->
@@ -336,7 +348,7 @@ fun LibraryScreen(navController: NavController) {
                         )
                     }
                     list.take(at) + (if (com.music.spotui.data.preferences.LocalFilesPref.shown) listOf(local) else emptyList()) + (if (radioOn) listOf(radio) else emptyList()) +
-                        (if (hasDownloads) listOf(downloads) else emptyList()) + localLists + list.drop(at)
+                        (if (hasDownloads) listOf(downloads) else emptyList()) + (if (newEpisodesPinned) listOf(newEpisodes) else emptyList()) + localLists + list.drop(at)
                 }.let { list ->
                     LibraryOrder.version
                     LibraryOrder.arrange(list, LibraryOrder.sort, LibraryOrder.custom(LibraryOrder.ROOT), rootPinned)
@@ -347,7 +359,7 @@ fun LibraryScreen(navController: NavController) {
                     chip, allEntries, followedArtists,
                     setOf(Api.HomeCache.LIKED_SONGS_ID, Api.HomeCache.LOCAL_FILES_ID, Api.HomeCache.DOWNLOADS_ID,
                         com.music.spotui.radio.RadioFeaturePref.LIBRARY_ENTRY_ID),
-                    myId, followedShows, setOf(Api.HomeCache.EPISODES_ID, Api.HomeCache.NEW_EPISODES_ID), podcastsShown,
+                    myId, showsWithPin, setOf(Api.HomeCache.EPISODES_ID, Api.HomeCache.NEW_EPISODES_ID), podcastsShown,
                 )
                 val filteredEntries = if (searchQuery.isBlank()) chipEntries
                     else chipEntries.filter {
@@ -364,7 +376,7 @@ fun LibraryScreen(navController: NavController) {
                 val chipNote = when {
                     !podcasts -> null
                     showsLoad is Response.Error -> stringResource(R.string.library_podcasts_error)
-                    showsLoad is Response.Success && followedShows.isEmpty() && searchQuery.isBlank() -> stringResource(R.string.library_podcasts_empty)
+                    showsLoad is Response.Success && showsWithPin.isEmpty() && searchQuery.isBlank() -> stringResource(R.string.library_podcasts_empty)
                     else -> null
                 }
                 val chipRetry: (() -> Unit)? = if (podcasts && showsLoad is Response.Error) { { libraryViewModel.loadFollowedShows() } } else null
@@ -547,7 +559,7 @@ fun SumUpLibraryScreen(
             val key = LibraryOrder.key(entry)
             val dragged = dragKey == key
             val movable = reorderLevel != null && index >= pinned
-            val hasMenu = entry.uri.isNotBlank() && !LibraryEdits.isPending(entry.spotifyId)
+            val hasMenu = (entry.uri.isNotBlank() || entry.spotifyId == Api.HomeCache.NEW_EPISODES_ID) && !LibraryEdits.isPending(entry.spotifyId)
             Row(
                 horizontalArrangement = Arrangement.Start,
                 verticalAlignment = Alignment.CenterVertically,
@@ -647,6 +659,7 @@ fun LibraryEntryCover(entry: LibraryEntry, modifier: Modifier) {
         entry.spotifyId == Api.HomeCache.DOWNLOADS_ID -> R.drawable.downloads_cover
         entry.spotifyId == Api.HomeCache.LOCAL_FILES_ID || entry.spotifyId.startsWith(LOCAL_PLAYLIST_PREFIX) -> R.drawable.local_files_cover
         entry.spotifyId == com.music.spotui.radio.RadioFeaturePref.LIBRARY_ENTRY_ID -> R.drawable.live_radio_cover
+        entry.spotifyId == Api.HomeCache.NEW_EPISODES_ID && entry.coverUri.isBlank() -> R.drawable.new_episodes_cover
         entry.isFolder -> R.drawable.folder_cover
         else -> 0
     }
@@ -704,6 +717,8 @@ fun LibraryGridScreen(
     note: String? = null,
     onRetry: (() -> Unit)? = null,
 ) {
+    var itemMenu by remember { mutableStateOf<LibraryEntry?>(null) }
+    itemMenu?.let { LibraryItemSheet(it, onDismiss = { itemMenu = null }, onChanged = {}) }
     if (entries.isEmpty() && followedArtists.isEmpty() && note == null) {
         Box(
             contentAlignment = Alignment.Center,
@@ -820,17 +835,27 @@ fun LibraryGridScreen(
                         if (dragged) { scaleX = 1.06f; scaleY = 1.06f }
                     }
                     .pressable(0.96f, onPressHint = { prefetchLibraryEntry(entry) }) { openLibraryEntry(entry, navController) }
-                    .then(if (!movable) Modifier else Modifier.pointerInput(key) {
-                        try { detectDragGesturesAfterLongPress(
-                            onDragStart = {
-                                haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
-                                dragKey = key
-                                dragOffset = androidx.compose.ui.geometry.Offset.Zero
-                            },
-                            onDrag = { change, amount -> change.consume(); dragOffset += amount; follow() },
-                            onDragEnd = { finish() },
-                            onDragCancel = { finish() },
-                        ) } finally { if (dragKey == key) finish() }
+                    .then(if (!movable && entry.spotifyId != Api.HomeCache.NEW_EPISODES_ID) Modifier else Modifier.pointerInput(key) {
+                        if (!movable) {
+                            detectDragGesturesAfterLongPress(
+                                onDragStart = {
+                                    haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                                    itemMenu = entry
+                                },
+                                onDrag = { _, _ -> },
+                            )
+                        } else {
+                            try { detectDragGesturesAfterLongPress(
+                                onDragStart = {
+                                    haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                                    dragKey = key
+                                    dragOffset = androidx.compose.ui.geometry.Offset.Zero
+                                },
+                                onDrag = { change, amount -> change.consume(); dragOffset += amount; follow() },
+                                onDragEnd = { finish() },
+                                onDragCancel = { finish() },
+                            ) } finally { if (dragKey == key) finish() }
+                        }
                     })
             ) {
                 LibraryEntryCover(entry, Modifier

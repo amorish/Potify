@@ -45,4 +45,26 @@ class LibraryChipsTest {
         assertEquals(LibraryChip.ARTISTS, LibraryChips.toggle(LibraryChip.ALBUMS, LibraryChip.ARTISTS))
         assertEquals(LibraryChip.ALL, LibraryChips.toggle(LibraryChip.ARTISTS, LibraryChip.ARTISTS))
     }
+
+    @Test fun pinnedNewEpisodesIsNotDuplicatedInPodcastsOrLeakedIntoPlaylists() {
+        val newEpRoot = playlist("new-episodes")
+        val yourEp = playlist("your-episodes")
+        val newEpShow = playlist("new-episodes").copy(coverUri = "https://img/show.jpg", pinned = true)
+        val show1 = album("show:1")
+        val podcastIds = setOf("your-episodes", "new-episodes")
+        val all = entries + newEpRoot + yourEp
+
+        val podcasts = LibraryChips.apply(
+            LibraryChip.PODCASTS, all, artists, songIds,
+            shows = listOf(newEpShow, show1), podcastIds = podcastIds, podcastsShown = true,
+        ).first
+        assertEquals(listOf("your-episodes", "new-episodes", "show:1"), podcasts.map { it.spotifyId })
+        assertEquals("https://img/show.jpg", podcasts[1].coverUri)
+
+        val playlists = LibraryChips.apply(
+            LibraryChip.PLAYLISTS, all, artists, songIds,
+            shows = listOf(newEpShow, show1), podcastIds = podcastIds, podcastsShown = true,
+        ).first
+        assertEquals(listOf("p1", "f1", "p2"), playlists.map { it.spotifyId })
+    }
 }

@@ -39,9 +39,12 @@ object LibraryChips {
             LibraryChip.ALL -> visibleEntries to artists
             LibraryChip.ARTISTS -> emptyList<LibraryEntry>() to artists
             LibraryChip.SONGS -> visibleEntries.filter { it.spotifyId in songIds } to emptyList()
-            LibraryChip.PLAYLISTS -> visibleEntries.filter { it.spotifyId !in songIds && (it.isPlaylist || it.isFolder) } to emptyList()
+            LibraryChip.PLAYLISTS -> visibleEntries.filter { it.spotifyId !in songIds && it.spotifyId !in podcastIds && (it.isPlaylist || it.isFolder) } to emptyList()
             LibraryChip.BY_ME -> visibleEntries.filter { myId != null && it.ownerUri == "spotify:user:$myId" } to emptyList()
-            LibraryChip.PODCASTS -> if (!podcastsShown) emptyList<LibraryEntry>() to emptyList() else (entries.filter { it.spotifyId in podcastIds } + shows) to emptyList()
+            LibraryChip.PODCASTS -> if (!podcastsShown) emptyList<LibraryEntry>() to emptyList() else {
+                val showIds = shows.mapTo(HashSet()) { it.spotifyId }
+                (entries.filter { it.spotifyId in podcastIds && it.spotifyId !in showIds } + shows) to emptyList()
+            }
             LibraryChip.ALBUMS -> visibleEntries.filter { it.spotifyId !in songIds && !it.isPlaylist && !it.isFolder } to emptyList()
         }
     }

@@ -36,4 +36,6 @@
     <string name="settings_genius_detail">Il significato delle canzoni e le annotazioni sui loro versi, e i testi di Genius quando nessun’altra fonte li ha. Disattivato: non viene chiesto nulla a Genius.</string>
     <string name="welcome_start">Inizia</string>
     <string name="setup_account_spotify_next">Poi accedi dalla pagina di Spotify. Potify non vede mai la tua password.</string>
+    <string name="settings_pin_new_episodes">Fissa Nuovi episodi</string>
+    <string name="settings_pin_new_episodes_detail">Mantieni la lista Nuovi episodi fissata in cima alla tua Libreria.</string>
 </resources>

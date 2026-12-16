@@ -541,6 +541,13 @@ fun SettingsScreen(navController: NavController) {
                     onChecked = { com.music.spotui.radio.RadioFeaturePref.set(ctx, it) },
                 )
                 SettingsCardDivider()
+                OptionRow(
+                    label = stringResource(R.string.settings_pin_new_episodes),
+                    detail = stringResource(R.string.settings_pin_new_episodes_detail),
+                    checked = com.music.spotui.data.preferences.NewEpisodesPinPref.pinned,
+                    onChecked = { com.music.spotui.data.preferences.NewEpisodesPinPref.set(ctx, it) },
+                )
+                SettingsCardDivider()
                 // Songs marked "Not interested": skipped by lists, listed here to be shown again.
                 SettingsNavRow(
                     title = stringResource(R.string.hidden_songs_title),

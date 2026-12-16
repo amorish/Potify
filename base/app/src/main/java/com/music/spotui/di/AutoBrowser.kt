@@ -146,12 +146,16 @@ object AutoBrowser {
         return MediaItem(d, MediaItem.FLAG_BROWSABLE)
     }
 
-    private fun libraryTab(context: Context): List<MediaItem> = listOf(
-        browsable("liked", context.getString(R.string.collection_liked_songs_title), resource(context, "aa_ic_liked"), grid = false),
-        browsable("playlists", context.getString(R.string.aa_playlists), resource(context, "aa_ic_playlists"), grid = false),
-        browsable("albums", context.getString(R.string.aa_albums), resource(context, "aa_ic_albums"), grid = false),
-        browsable("artists", context.getString(R.string.aa_artists), resource(context, "aa_ic_artists"), grid = false),
-    )
+    private fun libraryTab(context: Context): List<MediaItem> = buildList {
+        add(browsable("liked", context.getString(R.string.collection_liked_songs_title), resource(context, "aa_ic_liked"), grid = false))
+        if (com.music.spotui.data.api.Features.PODCASTS && com.music.spotui.data.preferences.NewEpisodesPinPref.pinned) {
+            add(browsable("newep", context.getString(R.string.new_episodes_title), resource(context, "new_episodes_cover"),
+                subtitle = context.getString(R.string.new_episodes_subtitle), grid = false))
+        }
+        add(browsable("playlists", context.getString(R.string.aa_playlists), resource(context, "aa_ic_playlists"), grid = false))
+        add(browsable("albums", context.getString(R.string.aa_albums), resource(context, "aa_ic_albums"), grid = false))
+        add(browsable("artists", context.getString(R.string.aa_artists), resource(context, "aa_ic_artists"), grid = false))
+    }
 
     /**
      * "New episodes" (the episodes not played yet of the followed shows), then the followed shows

@@ -649,6 +649,13 @@ fun LibraryItemSheet(entry: LibraryEntry, onDismiss: () -> Unit, onChanged: () -
                         com.music.spotui.di.CollectionQueue.queue(entry.uri, next = false); onDismiss()
                     }
                 }
+                if (entry.spotifyId == com.music.spotui.data.api.Api.HomeCache.NEW_EPISODES_ID) {
+                    val isPinned = com.music.spotui.data.preferences.NewEpisodesPinPref.pinned
+                    SheetRow(Icons.Outlined.PushPin, stringResource(if (isPinned) R.string.library_unpin else R.string.library_pin)) {
+                        com.music.spotui.data.preferences.NewEpisodesPinPref.set(context, !isPinned)
+                        onDismiss()
+                    }
+                }
                 if (entry.uri.startsWith("spotify:")) SheetRow(Icons.Outlined.PushPin, stringResource(if (entry.pinned) R.string.library_unpin else R.string.library_pin)) {
                     act(LibraryEdits.Pin(entry.uri, !entry.pinned)) { if (entry.pinned) api.library.unpin(entry.uri) else api.library.pin(entry.uri) }
                 }
