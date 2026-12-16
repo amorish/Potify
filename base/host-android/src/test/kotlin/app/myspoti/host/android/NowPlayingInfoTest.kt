@@ -43,5 +43,7 @@ class NowPlayingInfoTest {
         assertTrue(a.sameMetadata(a.copy(playing = false, liked = true)))
         assertFalse(a.sameMetadata(a.copy(coverUrl = "https://i.scdn.co/image/x")))
         assertFalse(a.sameAs(a.copy(streamed = false)))
+        assertFalse(a.sameAs(a.copy(speech = true)))
+        assertFalse(a.sameAs(a.copy(speed = 1.5f)))
     }
 }

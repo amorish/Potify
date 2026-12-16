@@ -121,6 +121,7 @@ object AutoBrowser {
             parentId == "podcasts" -> podcastsTab(context)
             parentId == "newep" -> Graph.api.getNewEpisodes().take(MAX_ITEMS).map { playable("", it) }
             parentId.startsWith("sh:") -> showEpisodes(parentId.removePrefix("sh:"))
+            parentId.startsWith("ab:") -> bookChapters(parentId.removePrefix("ab:"))
             parentId == "liked" || parentId.startsWith("pl:") || parentId.startsWith("al:") -> tracksOf(context, contextPage(parentId))
             parentId.startsWith("ar:") -> {
                 val (id, name) = parentId.removePrefix("ar:").split("|", limit = 2).let { it[0] to it.getOrElse(1) { "" } }
@@ -159,11 +160,14 @@ object AutoBrowser {
     private suspend fun podcastsTab(context: Context): List<MediaItem> {
         val entries = Graph.api.followedShows().getOrElse { throw AudioNotReady("podcasts: ${it.message}") }
         val shows = context.getString(R.string.recents_filter_podcasts)
+        val books = context.getString(R.string.audiobooks_title)
         return entries.take(MAX_ITEMS).mapNotNull { e ->
             val showPrefix = com.music.spotui.data.api.Api.SHOW_PREFIX
             when {
                 e.spotifyId == com.music.spotui.data.api.Api.NEW_EPISODES_ID ->
                     browsable("newep", e.name, art(e.coverUri), subtitle = e.subtitle, grid = false)
+                e.spotifyId.startsWith(showPrefix) && e.uri.startsWith("spotify:audiobook:") ->
+                    browsable("ab:" + e.spotifyId.removePrefix(showPrefix), e.name, art(e.coverUri), subtitle = e.subtitle, grid = false, group = books)
                 e.spotifyId.startsWith(showPrefix) ->
                     browsable("sh:" + e.spotifyId.removePrefix(showPrefix), e.name, art(e.coverUri), subtitle = e.subtitle, grid = false, group = shows)
                 else -> null
@@ -174,9 +178,25 @@ object AutoBrowser {
     /** A show's latest episodes (the first page, newest first); a tap plays the episode in its show, as the show screen does. */
     private suspend fun showEpisodes(showId: String): List<MediaItem> {
         val episodes = firstResult { Graph.api.getShowEpisodes(showId) }.orEmpty()
-        if (episodes.isEmpty()) return emptyList()
+        if (episodes.isEmpty()) return bookChapters(showId)
         val page = ContextPageModel(uri = "spotify:show:$showId", type = SHOW, name = episodes.first().album,
             coverUri = episodes.first().coverUri, tracks = episodes.take(MAX_ITEMS))
+        pages[page.uri] = page
+        return page.tracks.map { playable(page.uri, it) }
+    }
+
+    /** An audiobook's chapters (played in its book context so Spotify accepts chapter playback). */
+    private suspend fun bookChapters(bookId: String): List<MediaItem> {
+        val showPage = firstResult { Graph.api.getShowPage("spotify:audiobook:$bookId") } ?: return emptyList()
+        if (showPage.items.isEmpty()) return emptyList()
+        val first = showPage.items.first()
+        val page = ContextPageModel(
+            uri = showPage.contextUri.ifBlank { "spotify:audiobook:$bookId" },
+            type = SHOW,
+            name = showPage.show.name.ifBlank { first.album },
+            coverUri = showPage.coverUri.ifBlank { first.coverUri },
+            tracks = showPage.items.take(MAX_ITEMS),
+        )
         pages[page.uri] = page
         return page.tracks.map { playable(page.uri, it) }
     }

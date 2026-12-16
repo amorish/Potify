@@ -282,6 +282,10 @@ object SongPlayer {
             com.music.spotui.data.preferences.isLyricsWordSync(Graph.app)
         restoreLastTrack(state)
         restoreRepeat(state)
+        val savedSpeechSpeed = loadSavedPodcastSpeed()
+        if (kotlin.math.abs(savedSpeechSpeed - 1.0) >= 0.02) {
+            LocalPlayer.setEpisodeSpeed(savedSpeechSpeed.toFloat())
+        }
         scope.launch { api.player.state.collect { s ->
             // A mirrored page that starts a song takes the audio focus in Chromium. Remember it:
             // the system's pause that follows belongs to that page, not to the user (see below).
@@ -457,6 +461,7 @@ object SongPlayer {
         override fun playFromSearch(query: String) { scope.launch { AutoBrowser.playFromSearch(query) } }
         override fun setRemoteVolume(volume: Int) = SongPlayer.setRemoteVolume(volume)
         override fun setShuffle(on: Boolean) = SongPlayer.setShuffle(on)
+        override fun setSpeed(speed: Float) = SongPlayer.setSpeed(speed.toDouble())
         override val isEpisode: Boolean get() = SongPlayer.isEpisode
         override fun skipBy(deltaMs: Long) {
             // Past the end of the episode a +15 s is the normal end: on to the next item.
@@ -514,11 +519,20 @@ object SongPlayer {
         state.likeState.value = p.getBoolean("liked", false)
         // The media session has the last song, paused, before anything plays: a car or a Bluetooth
         // stereo that binds first (after the app was killed too) shows it and can resume it (#142).
+        val isEp = uri.startsWith("spotify:episode:") || uri.startsWith("spotify:chapter:")
+        val isSpeechNow = isEp || (restoredLocal && p.getBoolean("speech", false))
+        val restoredSpeed = if (isSpeechNow) loadSavedPodcastSpeed().toFloat() else 1f
+        if (isSpeechNow && kotlin.math.abs(restoredSpeed - 1f) >= 0.02f) {
+            _speed.value = restoredSpeed.toDouble()
+            LocalPlayer.setEpisodeSpeed(restoredSpeed)
+        }
         PlaybackService.update(Graph.app, NowPlayingInfo(
             id = uri, title = title, artist = p.getString("singer", "").orEmpty(), album = p.getString("album", "").orEmpty(),
             coverUrl = p.getString("cover", "").orEmpty().ifBlank { null }, durationMs = durationMs, positionMs = positionMs,
             playing = false, liked = state.likeState.value, shuffle = state.shuffle.value == true,
-            episode = uri.startsWith("spotify:episode:") || uri.startsWith("spotify:chapter:"),
+            episode = isEp,
+            speed = restoredSpeed,
+            speech = isSpeechNow,
         ))
         // Spotify's own queue too: the page's replaces it once it reports.
         val rest = com.music.spotui.data.preferences.LastSession.decodeQueue(p.getString("queue", null))
@@ -551,6 +565,7 @@ object SongPlayer {
             .putString("album", song.album).putString("cover", song.coverUri)
             .putLong("duration", durationMs).putLong("position", getCurrentPosition())
             .putBoolean("liked", liked)
+            .putBoolean("speech", isSpeech)
             .apply()
     }
 
@@ -705,6 +720,7 @@ object SongPlayer {
                 isEpisode -> _speed.value.toFloat().coerceIn(0.5f, 3.5f)
                 else -> 1f
             },
+            speech = !ad && isSpeech,
         ))
         com.music.spotui.widget.NowPlayingWidget.show(Graph.app,
             title = title,
@@ -2876,8 +2892,10 @@ object SongPlayer {
                 .edit().putFloat(PODCAST_SPEED_PREF, clamped.toFloat()).apply()
         }
         LocalPlayer.setEpisodeSpeed(clamped.toFloat())
-        command { api.player.setSpeed(clamped) }
-        boundState?.let { pushNotification(null, it.likeState.value) }
+        if (!LocalPlayer.active.value || routing) {
+            command { api.player.setSpeed(clamped) }
+        }
+        pushNotification(null, boundState?.likeState?.value ?: false)
     }
 
     private val _speed = mutableStateOf(1.0)
@@ -2903,6 +2921,9 @@ object SongPlayer {
      * skips, speed, no shuffle), not the music ones.
      */
     val isEpisode: Boolean get() = _nowPlaying.value.uri.startsWith("spotify:episode:") || _nowPlaying.value.uri.startsWith("spotify:chapter:")
+
+    /** What plays is spoken word (a Spotify episode or audiobook chapter, a downloaded episode, or a local audiobook/podcast). */
+    val isSpeech: Boolean get() = isEpisode || (LocalPlayer.active.value && !routing && LocalPlayer.current()?.speech == true)
 
     fun lyricsTrack(s: SongsModel) = com.music.spotui.data.api.LyricsApi.Track(
         trackId = s.spotifyTrackId, title = s.title, artist = s.singer, album = s.album,
@@ -4124,6 +4145,7 @@ object SongPlayer {
                 st.likeState.value = liked
                 st.updateSongState(cover, song.title, song.singer, isPlaying, song.id, 0, song.album)
             }
+            if (t.speech) _speed.value = LocalPlayer.rate().toDouble()
             pushNotification(song.copy(coverUri = cover), liked)
             if (songChanged) refreshCurrentLiked()
             com.music.spotui.extensions.Extensions.mirrorTick(isPlaying, uri)

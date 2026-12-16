@@ -11,4 +11,5 @@
     <string name="msp_channel_playback">Lecture</string>
     <string name="msp_back_15">Reculer de 15 secondes</string>
     <string name="msp_forward_15">Avancer de 15 secondes</string>
+    <string name="msp_speed_action">Vitesse de lecture %1$s×</string>
 </resources>

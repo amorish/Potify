@@ -11,4 +11,5 @@
     <string name="msp_channel_playback">播放</string>
     <string name="msp_back_15">后退 15 秒</string>
     <string name="msp_forward_15">快进 15 秒</string>
+    <string name="msp_speed_action">播放速度 %1$s×</string>
 </resources>

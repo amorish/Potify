@@ -53,6 +53,7 @@ data class NowPlayingInfo(
     val episode: Boolean = false,
     val streamed: Boolean = true,
     val speed: Float = 1f,
+    val speech: Boolean = false,
 ) {
     /**
      * Audio goes on, or is about to: a song plays or loads, or an ad break runs. An ad is shown
@@ -66,7 +67,7 @@ data class NowPlayingInfo(
     /** Everything but the position: a moving position alone is not a new state. */
     fun sameAs(other: NowPlayingInfo) = sameMetadata(other) && playing == other.playing && buffering == other.buffering &&
         liked == other.liked && shuffle == other.shuffle && episode == other.episode && streamed == other.streamed &&
-        kotlin.math.abs(speed - other.speed) < 0.01f
+        speech == other.speech && kotlin.math.abs(speed - other.speed) < 0.01f
 
     /** The session's metadata is the same (what it carries with its artwork, sent again only when it changes). */
     fun sameMetadata(other: NowPlayingInfo) = id == other.id && title == other.title && artist == other.artist &&
@@ -113,6 +114,8 @@ interface PlaybackControls {
     fun playFromSearch(query: String)
     fun setRemoteVolume(volume: Int)
     fun setShuffle(on: Boolean) {}
+    /** Sets playback speed (for podcasts and audiobooks). */
+    fun setSpeed(speed: Float) {}
     /** What plays is a podcast episode. */
     val isEpisode: Boolean get() = false
     /** Skips [deltaMs] within the episode; at its end, goes on to the next item. */
@@ -320,10 +323,19 @@ class PlaybackService : MediaBrowserServiceCompat() {
             // "Play music" with no words (Assistant, the car's voice button) is a plain play, not a search.
             if (query.isBlank()) play() else playFromSearch(query)
         }
+        override fun onSetPlaybackSpeed(speed: Float) {
+            if (current?.let { it.episode || it.speech } == true) {
+                command("speed $speed", wake = false) { setSpeed(speed) }
+            }
+        }
         override fun onCustomAction(action: String, extras: Bundle?) {
             when (action) {
                 ACTION_LIKE -> command("like", wake = false) { setLiked(!(current?.liked ?: false)) }
                 ACTION_SHUFFLE -> command("shuffle", wake = false) { setShuffle(!(current?.shuffle ?: false)) }
+                ACTION_SPEED -> {
+                    val next = PlaybackSpeedCycle.next(current?.speed ?: 1f)
+                    command("speed $next", wake = false) { setSpeed(next) }
+                }
             }
         }
     }
@@ -379,15 +391,36 @@ class PlaybackService : MediaBrowserServiceCompat() {
             info.playing -> PlaybackStateCompat.STATE_PLAYING
             else -> PlaybackStateCompat.STATE_PAUSED
         }
+        val speech = info.episode || info.speech
+        var actions = ACTIONS
+        if (info.episode) actions = actions or SKIP_ACTIONS
+        if (speech) actions = actions or PlaybackStateCompat.ACTION_SET_PLAYBACK_SPEED
         session.setShuffleMode(if (info.shuffle) PlaybackStateCompat.SHUFFLE_MODE_ALL else PlaybackStateCompat.SHUFFLE_MODE_NONE)
-        session.setPlaybackState(PlaybackStateCompat.Builder()
-            .setActions(if (info.episode) ACTIONS or SKIP_ACTIONS else ACTIONS)
-            // Like on the left of previous / play / next, shuffle on the right: five buttons, so
-            // play / pause sits in the middle (lock screen, Samsung Now Bar, Android 13+ shade).
+        val builder = PlaybackStateCompat.Builder()
+            .setActions(actions)
+            // Like on the left of previous / play / next, shuffle (or playback speed on podcasts and
+            // audiobooks) on the right: five buttons, so play / pause sits in the middle (lock screen,
+            // Samsung Now Bar, Android 13+ shade, Android Auto).
             .addCustomAction(ACTION_LIKE, getString(if (info.liked) R.string.msp_unlike else R.string.msp_like),
                 if (info.liked) R.drawable.msp_ic_liked else R.drawable.msp_ic_like)
-            .addCustomAction(ACTION_SHUFFLE, getString(if (info.shuffle) R.string.msp_shuffle_off else R.string.msp_shuffle_on),
+        if (speech) {
+            val icon = when (PlaybackSpeedCycle.iconFor(info.speed)) {
+                PlaybackSpeedCycle.Icon.X1 -> R.drawable.msp_ic_speed_1x
+                PlaybackSpeedCycle.Icon.X1_5 -> R.drawable.msp_ic_speed_1_5x
+                PlaybackSpeedCycle.Icon.X2 -> R.drawable.msp_ic_speed_2x
+                PlaybackSpeedCycle.Icon.X2_5 -> R.drawable.msp_ic_speed_2_5x
+                PlaybackSpeedCycle.Icon.X3 -> R.drawable.msp_ic_speed_3x
+            }
+            builder.addCustomAction(
+                ACTION_SPEED,
+                getString(R.string.msp_speed_action, PlaybackSpeedCycle.formatSpeed(info.speed)),
+                icon,
+            )
+        } else {
+            builder.addCustomAction(ACTION_SHUFFLE, getString(if (info.shuffle) R.string.msp_shuffle_off else R.string.msp_shuffle_on),
                 if (info.shuffle) R.drawable.msp_ic_shuffle_on else R.drawable.msp_ic_shuffle)
+        }
+        session.setPlaybackState(builder
             .setState(state, info.positionMs, if (info.playing && !info.buffering) info.speed else 0f)
             .setActiveQueueItemId(QueueSync.activeRow(queue, activeQueueId, info.title, info.artist))
             .build())
@@ -815,6 +848,7 @@ class PlaybackService : MediaBrowserServiceCompat() {
         private const val NOTIFICATION_ID = 1
         private const val ACTION_LIKE = "like"
         private const val ACTION_SHUFFLE = "shuffle"
+        private const val ACTION_SPEED = "speed"
         /** Everything the car, the lock screen and the notification may ask for. */
         private val ACTIONS = PlaybackStateCompat.ACTION_PLAY or PlaybackStateCompat.ACTION_PAUSE or PlaybackStateCompat.ACTION_PLAY_PAUSE or
             PlaybackStateCompat.ACTION_SKIP_TO_NEXT or PlaybackStateCompat.ACTION_SKIP_TO_PREVIOUS or

@@ -11,4 +11,5 @@
     <string name="msp_channel_playback">Αναπαραγωγή</string>
     <string name="msp_back_15">Πίσω 15 δευτερόλεπτα</string>
     <string name="msp_forward_15">Μπροστά 15 δευτερόλεπτα</string>
+    <string name="msp_speed_action">Ταχύτητα αναπαραγωγής %1$s×</string>
 </resources>

@@ -11,4 +11,5 @@
     <string name="msp_channel_playback">Reprodução</string>
     <string name="msp_back_15">Recuar 15 segundos</string>
     <string name="msp_forward_15">Avançar 15 segundos</string>
+    <string name="msp_speed_action">Velocidade de reprodução %1$s×</string>
 </resources>

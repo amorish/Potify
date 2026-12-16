@@ -11,4 +11,5 @@
     <string name="msp_channel_playback">재생</string>
     <string name="msp_back_15">15초 뒤로</string>
     <string name="msp_forward_15">15초 앞으로</string>
+    <string name="msp_speed_action">재생 속도 %1$s×</string>
 </resources>
