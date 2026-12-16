@@ -1,13 +1,13 @@
 
 
 <p align="center">
-  <img src="docs/brand/app-icons_versions/app_logo_github.png" width="124" height="124" alt="Potify logo" />
+  <img src="docs/brand/app-icons_versions/app_logo_github.png" width="124" height="124" alt="Audioaura logo" />
 </p>
 
-<h1 align="center">Potify</h1>
+<h1 align="center">Audioaura</h1>
 
 <p align="center">
-  <strong>A modern, Classic-UI Spotify music client for Android, Android TV, and Wear OS.</strong>
+  <strong>A modern, Classic-UI audio client for Spotify, YouTube Music, Live Radio, and Podcasts on Android, Android TV, and Wear OS.</strong>
 </p>
 
 <p align="center">
@@ -23,9 +23,9 @@
 </p>
 
 <p align="center">
-  <img src="docs/brand/banner_github_potify.png" width="100%" alt="Potify Banner" />
-  <img src="docs/brand/banner_2.jpg" width="100%" alt="Potify Banner 2" />
-  <img src="docs/brand/banner_3.jpg" width="100%" alt="Potify Banner 3" />
+  <img src="docs/brand/banner_github_potify.png" width="100%" alt="Audioaura Banner" />
+  <img src="docs/brand/banner_2.jpg" width="100%" alt="Audioaura Banner 2" />
+  <img src="docs/brand/banner_3.jpg" width="100%" alt="Audioaura Banner 3" />
 </p>
 
 

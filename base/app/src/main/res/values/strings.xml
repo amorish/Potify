@@ -1,5 +1,5 @@
 <resources xmlns:tools="http://schemas.android.com/tools">
-    <string name="app_name">Potify</string>
+    <string name="app_name">Audioaura</string>
     <string name="aa_playlists">Playlists</string>
     <string name="aa_albums">Albums</string>
     <string name="aa_artists">Artists</string>
@@ -92,7 +92,7 @@
     <string name="app_icon_dune" tools:ignore="MissingTranslation">Dune</string>
     <string name="app_icon_gta_vi" tools:ignore="MissingTranslation">GTA VI</string>
     <string name="restart_app_icon_title" tools:ignore="MissingTranslation">Restart app?</string>
-    <string name="restart_app_icon_message" tools:ignore="MissingTranslation">Restart Potify now to update the app icon on your home screen launcher.</string>
+    <string name="restart_app_icon_message" tools:ignore="MissingTranslation">Restart Audioaura now to update the app icon on your home screen launcher.</string>
     <string name="restart_app_action" tools:ignore="MissingTranslation">Restart app</string>
     <string name="youtube_station_unavailable" tools:ignore="MissingTranslation">No YouTube station available for this artist</string>
     <string name="youtube_artist_station_title" tools:ignore="MissingTranslation">%1$s · YouTube Station</string>

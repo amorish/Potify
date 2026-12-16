@@ -55,7 +55,7 @@ android {
             localTestApp -> "app.potify.local"
             else -> "app.potify.dev"
         }
-        manifestPlaceholders["appLabel"] = if (automixLab) "Potify Mix Lab" else "Potify"
+        manifestPlaceholders["appLabel"] = if (automixLab) "Audioaura Mix Lab" else "Audioaura"
         // The adb command line (com.music.spotui.cli): betas and debug builds only.
         manifestPlaceholders["cliEnabled"] = beta.toString()
         minSdk = 29
@@ -123,9 +123,9 @@ android {
         debug {
             // Installs next to the release apps (own data, own sign-in).
             manifestPlaceholders["appLabel"] = when {
-                automixLab -> "Potify Mix Lab"
-                localTestApp -> "Potify test"
-                else -> "Potify dev"
+                automixLab -> "Audioaura Mix Lab"
+                localTestApp -> "Audioaura test"
+                else -> "Audioaura dev"
             }
             manifestPlaceholders["cliEnabled"] = "true"
             buildConfigField("String", "UPDATE_REPO", "\"\"")
@@ -137,7 +137,7 @@ android {
             // -PoverDev: the optimised build under the dev app's id, to measure the speed of a
             // beta on the test phone without replacing the signed beta installed there.
             if (findProperty("overDev") != null && !automixLab) {
-                manifestPlaceholders["appLabel"] = "Potify dev"
+                manifestPlaceholders["appLabel"] = "Audioaura dev"
                 buildConfigField("String", "UPDATE_REPO", "\"\"")
             }
             // The Mix Lab stays drivable from the CLI in its optimised build, as in its debug one.

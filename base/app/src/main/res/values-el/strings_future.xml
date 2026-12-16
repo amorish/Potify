@@ -35,7 +35,7 @@
     <string name="settings_genius_title">Genius</string>
     <string name="settings_genius_detail">Τι σημαίνουν τα τραγούδια και οι σημειώσεις στους στίχους τους, και οι στίχοι του Genius όταν δεν τους έχει άλλη πηγή. Απενεργοποιημένο: τίποτα δεν ζητείται από το Genius.</string>
     <string name="welcome_start">Ας ξεκινήσουμε</string>
-    <string name="setup_account_spotify_next">Μετά συνδέεσαι στη σελίδα του Spotify. Το Potify δεν βλέπει ποτέ τον κωδικό σου.</string>
+    <string name="setup_account_spotify_next">Μετά συνδέεσαι στη σελίδα του Spotify. Το Audioaura δεν βλέπει ποτέ τον κωδικό σου.</string>
     <string name="settings_pin_new_episodes">Καρφίτσωμα Νέων επεισοδίων</string>
     <string name="settings_pin_new_episodes_detail">Διατήρηση της λίστας Νέα επεισόδια καρφιτσωμένης στην κορυφή της Βιβλιοθήκης σου.</string>
 </resources>

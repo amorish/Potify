@@ -2,6 +2,11 @@
 
 Each release on GitHub shows its section below. The app shows it too when it offers the update. Every detail: [docs/CHANGELOG-full.md](docs/CHANGELOG-full.md).
 
+## 1.4.6
+
+- **Audioaura Rebrand**: Rebranded all user-facing names, labels, localized strings, settings/about pages, share cards, notifications, diagnostic reports, public download/audiobook folders, and repository documentation from Potify to **Audioaura** while preserving package IDs (`app.potify.dev`) and GPL-3.0 upstream credits.
+- **New Vinyl Turntable Branding & Icons**: Replaced launcher icons (adaptive phone/Wear OS and monochrome themed icons), splash screen icon, notification icon, home-screen widget emblem, welcome/settings artwork, Android TV banner, and GitHub banners with the new **Audioaura** vinyl turntable icon.
+
 ## 1.4.5
 
 - **New Episodes "Continue listening" Header Card**: Displays a rounded **Continue listening** card at the top of **New Episodes** when you have an in-progress or recently played episode, complete with artwork, 1-line title, `Relative Date • Duration/Time Left`, progress bar, and a `✓` button to mark the episode as finished.

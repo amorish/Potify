@@ -59,7 +59,7 @@ data class OpenAudiobook(
  * - YouTube long-form audiobooks (`YouTubeSource` / NewPipeExtractor, including `streamSegments` chapters)
  */
 object OpenAudiobookClient {
-    private const val UA = "Potify/1.0 (Android; GPL-3.0)"
+    private const val UA = "Audioaura/1.0 (Android; GPL-3.0)"
     private const val LIBRIVOX_BASE = "https://librivox.org/api/feed/audiobooks"
     private const val ARCHIVE_SEARCH_URL = "https://archive.org/advancedsearch.php"
     private const val ARCHIVE_METADATA_URL = "https://archive.org/metadata"

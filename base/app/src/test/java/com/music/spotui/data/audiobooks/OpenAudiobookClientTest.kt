@@ -155,7 +155,7 @@ class OpenAudiobookClientTest {
         assertEquals(2, localTracks.size)
         assertTrue(localTracks.all { it.speech && it.isAudiobook })
         assertEquals(listOf(1, 2), localTracks.map { it.trackNo })
-        assertEquals("Potify Audiobooks/Demo Book/", localTracks[0].folder)
+        assertEquals("Audioaura Audiobooks/Demo Book/", localTracks[0].folder)
     }
 
     @Test

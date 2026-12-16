@@ -67,7 +67,7 @@ object ShareCard {
                 val cover = loadCover(context, coverUri)
                 val customPhoto = if (bgMode == 3 && customPhotoUri != null) loadLocalUri(context, customPhotoUri) else null
                 val card = renderSong(context, title, artist, cover, bgMode, primaryArgb, vibrantArgb, customPhoto)
-                writeSharedPng(context, card, "potify_song_card.png")
+                writeSharedPng(context, card, "audioaura_song_card.png")
             }.getOrNull()
         } ?: return
         dispatchSharePng(context, file, chooserTitle)
@@ -89,7 +89,7 @@ object ShareCard {
             runCatching {
                 val cover = loadCover(context, coverUri)
                 val card = renderLyrics(context, title, artist, cover, cleanLines, topArgb, bottomArgb)
-                writeSharedPng(context, card, "potify_lyrics_card.png")
+                writeSharedPng(context, card, "audioaura_lyrics_card.png")
             }.getOrNull()
         } ?: return
         dispatchSharePng(context, file, chooserTitle)
@@ -341,7 +341,7 @@ object ShareCard {
         }
         val fm = textPaint.fontMetrics
         val baseline = y + heightPx / 2f - (fm.ascent + fm.descent) / 2f
-        c.drawText("Potify", x + heightPx + 14f, baseline, textPaint)
+        c.drawText(context.getString(R.string.brand_name), x + heightPx + 14f, baseline, textPaint)
     }
 
     private fun darkenColor(argb: Int, factor: Float): Int {

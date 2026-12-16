@@ -43,7 +43,7 @@ import java.util.Locale
  */
 object CatalogRuntime {
     /** A generic name with a contact, as MusicBrainz asks; nothing about the user. */
-    const val USER_AGENT = "Potify/1.0 (https://github.com/jasonbburks/Potify)"
+    const val USER_AGENT = "Audioaura/1.0 (https://github.com/jasonbburks/Potify)"
 
     /** The url of a song of another provider in the UI's lists ([com.music.spotui.data.entity.SongsModel.url]). */
     const val PLAY_PREFIX = "catalog:"

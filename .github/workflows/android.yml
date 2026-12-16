@@ -256,7 +256,7 @@ jobs:
           fi
           BASE_DL="https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME"
           {
-            echo "![Potify](https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_REF_NAME/docs/brand/banner_github_potify.png)"
+            echo "![Audioaura](https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_REF_NAME/docs/brand/banner_github_potify.png)"
             echo ""
             cat release-notes-body.md
             echo ""

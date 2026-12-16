@@ -129,6 +129,10 @@ object OfflineStore {
 
     private val publicSongDir: File
         @Suppress("DEPRECATION")
+        get() = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "Audioaura")
+
+    private val legacyPotifyDownloadDir: File
+        @Suppress("DEPRECATION")
         get() = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "Potify")
 
     private val legacyReveraDownloadDir: File
@@ -148,6 +152,7 @@ object OfflineStore {
     fun audioFile(t: OfflineTrack): File {
         if (!t.public) return File(audioDir, t.file)
         return File(publicSongDir, t.file).takeIf { it.isFile }
+            ?: File(legacyPotifyDownloadDir, t.file).takeIf { it.isFile }
             ?: File(legacyReveraDownloadDir, t.file).takeIf { it.isFile }
             ?: File(legacyOrpheonDownloadDir, t.file).takeIf { it.isFile }
             ?: File(legacyPublicSongDir, t.file)

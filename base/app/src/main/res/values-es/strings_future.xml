@@ -35,7 +35,7 @@
     <string name="settings_genius_title">Genius</string>
     <string name="settings_genius_detail">El significado de las canciones y las anotaciones de sus versos, y las letras de Genius cuando ninguna otra fuente las tiene. Desactivado: no se pide nada a Genius.</string>
     <string name="welcome_start">Empezar</string>
-    <string name="setup_account_spotify_next">Después inicias sesión en la página oficial de Spotify. Potify nunca ve tu contraseña.</string>
+    <string name="setup_account_spotify_next">Después inicias sesión en la página oficial de Spotify. Audioaura nunca ve tu contraseña.</string>
     <string name="settings_pin_new_episodes">Fijar Episodios nuevos</string>
     <string name="settings_pin_new_episodes_detail">Mantener la lista Episodios nuevos fijada al principio de Tu biblioteca.</string>
 </resources>

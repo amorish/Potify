@@ -40,7 +40,7 @@ data class OpenBookDownloadState(
 object OpenAudiobookStore {
     private const val DIR_NAME = "open_audiobooks"
     private const val INDEX_FILE = "book.json"
-    private const val UA = "Potify/1.0 (Android; GPL-3.0)"
+    private const val UA = "Audioaura/1.0 (Android; GPL-3.0)"
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val jobs = ConcurrentHashMap<String, Job>()
@@ -111,7 +111,7 @@ object OpenAudiobookStore {
 
     internal fun toLocalTracks(book: OpenAudiobook): List<LocalTrack> {
         val coverUri = Uri.parse(book.coverUrl.ifBlank { "" })
-        val folder = "Potify Audiobooks/${book.title}/"
+        val folder = "Audioaura Audiobooks/${book.title}/"
         return book.chapters.mapNotNull { ch ->
             val path = ch.localFilePath ?: return@mapNotNull null
             val file = File(path)

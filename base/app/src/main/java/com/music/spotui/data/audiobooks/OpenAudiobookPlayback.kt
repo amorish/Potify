@@ -138,7 +138,7 @@ object OpenAudiobookPlayback {
                 album = book.title,
                 durationMs = ch.durationMs.coerceAtLeast(0L),
                 artUri = coverUri,
-                folder = "Potify Audiobooks/${book.title}/",
+                folder = "Audioaura Audiobooks/${book.title}/",
                 trackNo = ch.index + 1,
                 speech = true,
                 fileName = localFile?.name.orEmpty(),
