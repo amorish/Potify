@@ -382,7 +382,8 @@ fun LibraryScreen(navController: NavController) {
                 val chipRetry: (() -> Unit)? = if (podcasts && showsLoad is Response.Error) { { libraryViewModel.loadFollowedShows() } } else null
                 if (podcasts && showsLoad is Response.Loading) LibrarySkeleton(PaddingValues(0.dp))
                 else if (gridView) LibraryGridScreen(PaddingValues(0.dp), filteredEntries, filteredArtists, navController,
-                    reorderLevel = if (movable) LibraryOrder.ROOT else null, pinned = rootPinned, note = chipNote, onRetry = chipRetry)
+                    reorderLevel = if (movable) LibraryOrder.ROOT else null, pinned = rootPinned,
+                    onChanged = { libraryViewModel.load() }, note = chipNote, onRetry = chipRetry)
                 else SumUpLibraryScreen(PaddingValues(0.dp), filteredEntries, filteredArtists, navController,
                     reorderLevel = if (movable) LibraryOrder.ROOT else null, pinned = rootPinned,
                     onChanged = { libraryViewModel.load() }, note = chipNote, onRetry = chipRetry)
@@ -559,7 +560,7 @@ fun SumUpLibraryScreen(
             val key = LibraryOrder.key(entry)
             val dragged = dragKey == key
             val movable = reorderLevel != null && index >= pinned
-            val hasMenu = (entry.uri.isNotBlank() || entry.spotifyId == Api.HomeCache.NEW_EPISODES_ID) && !LibraryEdits.isPending(entry.spotifyId)
+            val hasMenu = libraryEntryHasMenu(entry)
             Row(
                 horizontalArrangement = Arrangement.Start,
                 verticalAlignment = Alignment.CenterVertically,
@@ -651,6 +652,9 @@ fun SumUpLibraryScreen(
     }
 }
 
+internal fun libraryEntryHasMenu(entry: LibraryEntry): Boolean =
+    (entry.uri.isNotBlank() || entry.spotifyId == Api.HomeCache.NEW_EPISODES_ID) && !LibraryEdits.isPending(entry.spotifyId)
+
 /** An entry's artwork: Spotify's image, or the drawn cover of the app's own folders. */
 @OptIn(ExperimentalGlideComposeApi::class)
 @Composable
@@ -713,12 +717,14 @@ fun LibraryGridScreen(
     reorderLevel: String? = null,
     /** Entries at the top that never move (Liked Songs, Local Files, Downloaded). */
     pinned: Int = 0,
+    /** A pin, move or delete changed the library: load it again. */
+    onChanged: () -> Unit = {},
     /** As in [SumUpLibraryScreen]. */
     note: String? = null,
     onRetry: (() -> Unit)? = null,
 ) {
     var itemMenu by remember { mutableStateOf<LibraryEntry?>(null) }
-    itemMenu?.let { LibraryItemSheet(it, onDismiss = { itemMenu = null }, onChanged = {}) }
+    itemMenu?.let { LibraryItemSheet(it, onDismiss = { itemMenu = null }, onChanged = onChanged) }
     if (entries.isEmpty() && followedArtists.isEmpty() && note == null) {
         Box(
             contentAlignment = Alignment.Center,
@@ -821,6 +827,7 @@ fun LibraryGridScreen(
             val key = LibraryOrder.key(entry)
             val dragged = dragKey == key
             val movable = reorderLevel != null && index >= pinned
+            val hasMenu = libraryEntryHasMenu(entry)
             Column(
                 modifier = Modifier
                     // Same modifier chain while dragging (see the list view).
@@ -835,7 +842,7 @@ fun LibraryGridScreen(
                         if (dragged) { scaleX = 1.06f; scaleY = 1.06f }
                     }
                     .pressable(0.96f, onPressHint = { prefetchLibraryEntry(entry) }) { openLibraryEntry(entry, navController) }
-                    .then(if (!movable && entry.spotifyId != Api.HomeCache.NEW_EPISODES_ID) Modifier else Modifier.pointerInput(key) {
+                    .then(if (!movable && !hasMenu) Modifier else Modifier.pointerInput(key) {
                         if (!movable) {
                             detectDragGesturesAfterLongPress(
                                 onDragStart = {
@@ -864,8 +871,29 @@ fun LibraryGridScreen(
                     .clip(RoundedCornerShape(if (entry.isPlaylist) 6.dp else 4.dp)),
                 )
                 Spacer(modifier = Modifier.height(6.dp))
-                Text(text = entry.name, color = AppText, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(text = entry.subtitle, color = AppMuted, fontSize = 11.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(text = entry.name, color = AppText, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (entry.pinned) Icon(Icons.Default.PushPin, null, tint = com.music.spotui.ui.theme.AppAccent,
+                                modifier = Modifier.padding(end = 3.dp).size(11.dp))
+                            Text(text = entry.subtitle, color = AppMuted, fontSize = 11.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                    if (hasMenu) Icon(
+                        Icons.Default.MoreVert,
+                        stringResource(R.string.content_description_context_menu),
+                        tint = AppMuted,
+                        modifier = Modifier
+                            .size(28.dp)
+                            .clip(CircleShape)
+                            .clickable { itemMenu = entry }
+                            .padding(5.dp),
+                    )
+                }
             }
         }
         if (followedArtists.isNotEmpty()) {

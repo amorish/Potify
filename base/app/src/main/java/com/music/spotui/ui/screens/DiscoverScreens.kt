@@ -26,9 +26,11 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -82,7 +84,11 @@ private val Background: Color get() = com.music.spotui.ui.theme.PageFill
 private val Subtle: androidx.compose.ui.graphics.Color get() = AppMuted
 
 @Composable
-private fun ScreenHeader(title: String, navController: NavController) {
+private fun ScreenHeader(
+    title: String,
+    navController: NavController,
+    trailing: (@Composable () -> Unit)? = null,
+) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.fillMaxWidth().padding(8.dp, 12.dp, 16.dp, 8.dp),
@@ -94,7 +100,8 @@ private fun ScreenHeader(title: String, navController: NavController) {
             modifier = Modifier.wideClickable(horizontal = 8.dp, vertical = 10.dp) { navController.popBackStack() }.size(40.dp).padding(8.dp),
         )
         Text(title, fontWeight = FontWeight.Bold, color = AppText, fontSize = 22.sp, maxLines = 1,
-            overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 6.dp))
+            overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(start = 6.dp))
+        trailing?.invoke()
     }
 }
 
@@ -227,8 +234,40 @@ fun EpisodesScreen(navController: NavController) {
 @Composable
 fun NewEpisodesScreen(navController: NavController) {
     val episodes by produceState<List<com.music.spotui.data.entity.SongsModel>?>(null) { value = Graph.api.getNewEpisodes() }
+    val newEpisodesTitle = stringResource(R.string.new_episodes_title)
+    val newEpisodesSubtitle = stringResource(R.string.new_episodes_subtitle)
+    var showMenu by remember { mutableStateOf(false) }
+    if (showMenu) {
+        LibraryItemSheet(
+            entry = com.music.spotui.data.entity.LibraryEntry(
+                spotifyId = com.music.spotui.data.api.Api.HomeCache.NEW_EPISODES_ID,
+                name = newEpisodesTitle,
+                subtitle = newEpisodesSubtitle,
+                coverUri = "",
+                isPlaylist = true,
+                pinned = com.music.spotui.data.preferences.NewEpisodesPinPref.pinned,
+            ),
+            onDismiss = { showMenu = false },
+            onChanged = {},
+        )
+    }
     Column(Modifier.fillMaxSize().background(Background).statusBarsPadding()) {
-        ScreenHeader(stringResource(R.string.new_episodes_title), navController)
+        ScreenHeader(
+            title = newEpisodesTitle,
+            navController = navController,
+            trailing = {
+                Icon(
+                    imageVector = Icons.Default.MoreVert,
+                    contentDescription = stringResource(R.string.content_description_context_menu),
+                    tint = AppText,
+                    modifier = Modifier
+                        .size(com.music.spotui.ui.components.MinTouch)
+                        .clip(CircleShape)
+                        .clickable { showMenu = true }
+                        .padding(12.dp),
+                )
+            },
+        )
         when (val list = episodes) {
             null -> Loading()
             else -> if (list.isEmpty()) Text(stringResource(R.string.new_episodes_empty), color = Subtle, fontSize = 14.sp, modifier = Modifier.padding(20.dp))
