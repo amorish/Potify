@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -97,6 +98,7 @@ fun ShowScreen(navController: NavController, showId: String, showName: String = 
     var tab by remember { mutableStateOf(0) }
     var oldestFirst by remember { mutableStateOf(false) }
     var menuSong by remember { mutableStateOf<SongsModel?>(null) }
+    var addToPlaylistSong by remember { mutableStateOf<SongsModel?>(null) }
     var showAlternatives by remember { mutableStateOf(false) }
     val np by SongPlayer.nowPlaying
 
@@ -130,13 +132,30 @@ fun ShowScreen(navController: NavController, showId: String, showName: String = 
         EpisodeOptionsSheet(
             song = sel,
             finished = vm.isFinished(sel),
+            publisher = sel.publisher.ifBlank { show?.publisher.orEmpty() },
             onPlay = {
                 val index = items.indexOfFirst { it.url == sel.url }
                 if (index >= 0) playAt(index)
             },
             onMarkFinished = { vm.setFinished(sel, it) },
+            onAddToPlaylist = { addToPlaylistSong = sel },
+            onGoToQueue = { navController.navigate(com.music.spotui.ui.navigation.Routes.Queue.route) },
+            onGoToPodcast = {
+                val targetId = sel.showId.ifBlank { showId }
+                val targetName = sel.singer.ifBlank { show?.name?.ifBlank { showName } ?: showName }
+                navController.navigate(com.music.spotui.ui.navigation.showRoute(targetId, targetName)) {
+                    launchSingleTop = true
+                }
+            },
             onOpen = { navController.navigate(episodeRoute(sel.url, sel.title)) },
             onDismiss = { menuSong = null },
+        )
+    }
+    addToPlaylistSong?.let { sel ->
+        com.music.spotui.ui.components.AddToPlaylistSheet(
+            song = sel,
+            context = context,
+            onDismiss = { addToPlaylistSong = null },
         )
     }
 
@@ -239,18 +258,25 @@ fun ShowScreen(navController: NavController, showId: String, showName: String = 
                     item { About(show) }
                 }
             }
-            if (tab == 0) items(rows, key = { it.url }) { ep ->
+            if (tab == 0) itemsIndexed(rows, key = { _, it -> it.url }) { index, ep ->
+                val playing = np.uri == "spotify:${ep.url}" && SongPlayer.isPlaying()
                 EpisodeRow(
                     episode = ep,
-                    playing = np.uri == "spotify:${ep.url}" && SongPlayer.isPlaying(),
+                    playing = playing,
                     finished = vm.isFinished(ep),
                     isNew = vm.isNew(ep),
+                    showDivider = index < rows.lastIndex,
                     onPlay = {
-                        val index = items.indexOfFirst { it.url == ep.url }
-                        if (index >= 0) playAt(index)
+                        if (playing) {
+                            SongPlayer.pause()
+                        } else {
+                            val itemIdx = items.indexOfFirst { it.url == ep.url }
+                            if (itemIdx >= 0) playAt(itemIdx)
+                        }
                     },
                     onOpen = { navController.navigate(episodeRoute(ep.url, ep.title)) },
                     onMenu = { menuSong = ep },
+                    onToggleFinished = { vm.setFinished(ep, it) },
                 )
             }
         }
@@ -442,8 +468,7 @@ private fun About(show: PodcastModel?) {
     }
 }
 
-/** One episode (or chapter): cover, title, snippet, date • length, then its own controls. */
-@OptIn(ExperimentalGlideComposeApi::class)
+/** One episode (or chapter) card using the shared Spotify-style episode card layout. */
 @Composable
 internal fun EpisodeRow(
     episode: SongsModel,
@@ -453,115 +478,18 @@ internal fun EpisodeRow(
     onPlay: () -> Unit,
     onOpen: () -> Unit,
     onMenu: () -> Unit,
+    showDivider: Boolean = true,
+    onToggleFinished: (Boolean) -> Unit = {},
 ) {
-    val date = episodeDateLabel(episode.releaseDate)
-    val minutes = episodeMinutes(episode.durationMs)
-    val cleanDescription = remember(episode.description) {
-        episode.description.replace(Regex("\\s+"), " ").trim()
-    }
-    Column(Modifier.fillMaxWidth().clickable(onClick = onOpen).padding(horizontal = 16.dp, vertical = 7.dp)) {
-        Row {
-            GlideImage(
-                model = episode.coverUri,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                failure = placeholder(R.drawable.placeholder),
-                modifier = Modifier.size(44.dp).clip(RoundedCornerShape(4.dp)),
-            )
-            Column(Modifier.weight(1f).padding(start = 10.dp)) {
-                Text(
-                    text = episode.title,
-                    color = if (playing) AppAccent else AppText,
-                    fontSize = 14.sp,
-                    lineHeight = 18.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                if (cleanDescription.isNotBlank()) {
-                    Spacer(Modifier.height(2.dp))
-                    Text(
-                        text = cleanDescription,
-                        color = AppText.copy(alpha = 0.65f),
-                        fontSize = 12.sp,
-                        lineHeight = 15.sp,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                Spacer(Modifier.height(3.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (isNew) {
-                        Text(
-                            stringResource(R.string.episode_new),
-                            color = AppAccent,
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.Bold,
-                        )
-                        Spacer(Modifier.width(5.dp))
-                        Text("•", color = AppText.copy(alpha = 0.4f), fontSize = 11.5.sp)
-                        Spacer(Modifier.width(5.dp))
-                    }
-                    if (finished) {
-                        Icon(Icons.Default.Check, contentDescription = null, tint = AppAccent, modifier = Modifier.size(13.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text(stringResource(R.string.episode_marked_played), color = AppText.copy(alpha = 0.6f), fontSize = 11.5.sp)
-                        Spacer(Modifier.width(5.dp))
-                        Text("•", color = AppText.copy(alpha = 0.4f), fontSize = 11.5.sp)
-                        Spacer(Modifier.width(5.dp))
-                    }
-                    val started = episode.playedPositionMs > 0 && !finished
-                    Text(
-                        text = when {
-                            date.isBlank() -> minutes
-                            else -> "$date • $minutes"
-                        },
-                        color = AppText.copy(alpha = 0.6f),
-                        fontSize = 11.5.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    if (started) {
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = stringResource(R.string.episode_remaining, episodeClock(episode.durationMs - episode.playedPositionMs)),
-                            color = AppAccent,
-                            fontSize = 11.5.sp,
-                            maxLines = 1,
-                        )
-                    }
-                }
-                if (!finished) {
-                    Spacer(Modifier.height(4.dp))
-                    EpisodeProgressBar(episode.playedPositionMs, episode.durationMs, AppAccent, AppText.copy(alpha = 0.15f))
-                }
-            }
-        }
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.End,
-            modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
-        ) {
-            Icon(
-                Icons.Default.MoreVert,
-                contentDescription = stringResource(R.string.episode_options),
-                tint = AppText.copy(alpha = 0.8f),
-                modifier = Modifier.size(20.dp).pressable(0.9f, onClick = onMenu),
-            )
-            Spacer(Modifier.weight(1f))
-            EpisodeDownloadButton(episode, size = 22.dp)
-            Spacer(Modifier.width(6.dp))
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier.size(34.dp).clip(CircleShape).background(AppText).pressable(0.92f, onClick = onPlay),
-            ) {
-                com.music.spotui.ui.components.PlayPauseIcon(
-                    playing = playing,
-                    contentDescription = stringResource(R.string.episode_play),
-                    tint = com.music.spotui.ui.theme.AppBackground,
-                    modifier = Modifier.size(18.dp),
-                )
-            }
-        }
-    }
+    com.music.spotui.ui.components.PodcastEpisodeCard(
+        episode = episode,
+        playing = playing,
+        finished = finished,
+        isNew = isNew,
+        showDivider = showDivider,
+        onCardClick = onOpen,
+        onPlayClick = onPlay,
+        onMenuClick = onMenu,
+        onToggleFinished = onToggleFinished,
+    )
 }

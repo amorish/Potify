@@ -452,14 +452,23 @@ class Api constructor(
     suspend fun getNewEpisodes(): List<SongsModel> {
         if (!ready()) return emptyList()
         newEpisodes?.let { (at, list) -> if (System.currentTimeMillis() - at < NEW_EPISODES_TTL_MS) return list }
-        val shows = getFollowedShows().filter { it.spotifyId.startsWith(SHOW_PREFIX) }.map { it.spotifyId.removePrefix(SHOW_PREFIX) }
+        val followed = getFollowedShows().filter { it.spotifyId.startsWith(SHOW_PREFIX) }
+        val shows = followed.map { it.spotifyId.removePrefix(SHOW_PREFIX) }
+        val publisherByShowId = followed.associate { entry ->
+            entry.spotifyId.removePrefix(SHOW_PREFIX) to entry.subtitle.substringAfter(" • ", "").trim()
+        }
         val gate = kotlinx.coroutines.sync.Semaphore(PLAYLIST_PARALLEL)
         val found = coroutineScope {
             shows.map { id ->
                 async(Dispatchers.IO) { gate.withPermit { runCatching { api.podcasts.episodes("spotify:show:$id", 0, NEW_PER_SHOW).items }.getOrDefault(emptyList()) } }
             }.map { it.await() }.flatten()
         }
-        val list = found.map(::episodeSong).filter { !it.played && it.releaseDate.isNotBlank() }
+        val list = found.map(::episodeSong)
+            .map { ep ->
+                val pub = publisherByShowId[ep.showId].orEmpty()
+                if (pub.isNotBlank() && ep.publisher.isBlank()) ep.copy(publisher = pub) else ep
+            }
+            .filter { !it.played && it.releaseDate.isNotBlank() }
             .sortedByDescending { it.releaseDate }.take(NEW_EPISODES_MAX)
         if (list.isNotEmpty()) newEpisodes = System.currentTimeMillis() to list
         return list
@@ -756,7 +765,10 @@ class Api constructor(
             narrators = book?.narrators.orEmpty(),
             audiobook = audiobook,
         )
-        return ShowPage(model, rows, audiobook, cover, showContextUri(showId, book?.uri, audiobook))
+        val enrichedRows = if (model.publisher.isBlank()) rows else rows.map {
+            if (it.publisher.isBlank()) it.copy(publisher = model.publisher) else it
+        }
+        return ShowPage(model, enrichedRows, audiobook, cover, showContextUri(showId, book?.uri, audiobook))
     }
 
     /** One episode (or chapter) by raw Spotify id, for the episode page. */
@@ -777,6 +789,7 @@ class Api constructor(
      */
     suspend fun setEpisodePlayed(episodeUri: String, played: Boolean) {
         if (episodeUri.isBlank()) return
+        newEpisodes = null
         MyspotiRuntime.spotify.raw.service(
             "CollectionPlatformAPI",
             if (played) "add" else "remove",

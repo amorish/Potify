@@ -587,7 +587,19 @@ object SongPlayer {
             val uri = p.getString("uri", "").orEmpty()
             val now = if (LocalPlayer.active.value) localSpotifyUri(LocalPlayer.current()) else _nowPlaying.value.uri
             if (uri.isBlank() || uri != now) return
-            p.edit().putLong("position", getCurrentPosition()).apply()
+            val pos = getCurrentPosition()
+            p.edit().putLong("position", pos).apply()
+            if (uri.startsWith("spotify:episode:")) {
+                val st = boundState
+                com.music.spotui.data.preferences.PodcastPrefs.recordEpisodePlayback(
+                    uri = uri,
+                    title = st?.title?.value.orEmpty(),
+                    showName = st?.singer?.value.orEmpty(),
+                    coverUri = st?.coverUri?.value.orEmpty(),
+                    durationMs = durationMs,
+                    positionMs = pos,
+                )
+            }
         }
     }
     init { main.postDelayed(savePosition, POSITION_SAVE_MS) }
@@ -989,6 +1001,16 @@ object SongPlayer {
             album = song.album,
         )
         pushNotification(song, liked)
+        if (epNow) {
+            com.music.spotui.data.preferences.PodcastPrefs.recordEpisodePlayback(
+                uri = uri,
+                title = song.title,
+                showName = song.singer,
+                coverUri = song.coverUri,
+                durationMs = durationMs,
+                positionMs = positionMs,
+            )
+        }
         saveLastTrack(song, uri, liked, s.contextUri.orEmpty(), s.contextName.orEmpty(), queue = spotifyQueueOf(id))
         trackListen(uri, song, com.music.spotui.data.local.ListenHistory.Source.SPOTIFY, playing)
         // A song never asked about (the one restored at launch is not a change): its state is asked
@@ -2972,6 +2994,13 @@ object SongPlayer {
         if (!url.startsWith("episode:") && !url.startsWith("chapter:")) return
         Haptics.confirm()
         command { api.player.addToQueue(listOf("spotify:$url")) }
+    }
+
+    /** "Add to queue" for a podcast episode model, preserving active [EpisodeListQueue]. */
+    fun addEpisodeToQueue(episode: SongsModel) {
+        Haptics.confirm()
+        if (EpisodeListQueue.active && EpisodeListQueue.enqueue(episode)) return
+        addEpisodeToQueue(episode.url)
     }
 
     /**

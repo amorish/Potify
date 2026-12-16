@@ -88,7 +88,7 @@ fun AddToPlaylistSheet(
 
     fun addTo(playlist: EditablePlaylist) {
         onDismiss()
-        SpotifySync.addTrackToPlaylist(context, playlist.id, song.spotifyTrackId) { ok ->
+        val cb: (Boolean) -> Unit = { ok ->
             // The write runs on the main dispatcher already; posted anyway so the toast
             // survives the sheet's teardown.
             Handler(Looper.getMainLooper()).post {
@@ -96,6 +96,12 @@ fun AddToPlaylistSheet(
                 else context.getString(R.string.playlist_change_refused)
                 Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
             }
+        }
+        if (song.isEpisode || song.isChapter || song.url.startsWith("spotify:episode:") || song.url.startsWith("spotify:chapter:")) {
+            val uri = song.url.takeIf { it.startsWith("spotify:") } ?: song.spotifyUri
+            SpotifySync.addUrisToPlaylist(context, playlist.id, listOf(uri), cb)
+        } else {
+            SpotifySync.addTrackToPlaylist(context, playlist.id, song.spotifyTrackId, cb)
         }
     }
 

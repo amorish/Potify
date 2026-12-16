@@ -1233,19 +1233,35 @@ private fun PodcastAudiobookSpotlightCard(
     }
 
     var showMenu by remember { mutableStateOf(false) }
+    var addToPlaylistSong by remember { mutableStateOf<com.music.spotui.data.entity.SongsModel?>(null) }
     var finished by remember(targetUri) { mutableStateOf(meta?.episodeSong?.played == true) }
+    addToPlaylistSong?.let { target ->
+        com.music.spotui.ui.components.AddToPlaylistSheet(
+            song = target,
+            context = context,
+            onDismiss = { addToPlaylistSong = null },
+        )
+    }
     if (showMenu) {
         val epSong = meta?.episodeSong
         if (item.isEpisode && epSong != null) {
+            val isEpFinished = com.music.spotui.data.preferences.PodcastPrefs.isFinished(epSong) || finished
             com.music.spotui.ui.components.EpisodeOptionsSheet(
                 song = epSong,
-                finished = finished,
+                finished = isEpFinished,
                 onPlay = { playOrToggleShow() },
                 onMarkFinished = { mark ->
                     finished = mark
+                    com.music.spotui.data.preferences.PodcastPrefs.setEpisodeFinished(targetUri, mark)
                     scope.launch(Dispatchers.IO) {
                         runCatching { com.music.spotui.di.Graph.api.setEpisodePlayed(targetUri, mark) }
                     }
+                },
+                publisher = publisher,
+                onAddToPlaylist = { addToPlaylistSong = epSong },
+                onGoToQueue = { navController.navigate(com.music.spotui.ui.navigation.Routes.Queue.route) },
+                onGoToPodcast = epSong.showId.takeIf { it.isNotBlank() }?.let { showId ->
+                    { navController.navigate(com.music.spotui.ui.navigation.showRoute(if (epSong.isChapter) "spotify:audiobook:$showId" else showId, epSong.singer)) }
                 },
                 onOpen = { navController.navigate(com.music.spotui.ui.navigation.episodeRoute(epSong.url, epSong.title)) },
                 onDismiss = { showMenu = false },

@@ -124,4 +124,129 @@ object PodcastPrefs {
         if (!isFollowed(showId)) return false
         return releasedAfter(latest(showId), lastOpened(showId))
     }
+
+    /** Reactive finished state overrides (`episode:<id>` / `chapter:<id>` -> finished). */
+    val finishedOverrides = androidx.compose.runtime.mutableStateMapOf<String, Boolean>()
+
+    fun normalizedEpisodeUrl(urlOrUri: String): String = when {
+        urlOrUri.startsWith("spotify:episode:") -> "episode:${urlOrUri.removePrefix("spotify:episode:")}"
+        urlOrUri.startsWith("spotify:chapter:") -> "chapter:${urlOrUri.removePrefix("spotify:chapter:")}"
+        else -> urlOrUri
+    }
+
+    fun isFinished(episode: SongsModel): Boolean =
+        finishedOverrides[normalizedEpisodeUrl(episode.url)] ?: episode.played
+
+    fun setEpisodeFinished(urlOrUri: String, finished: Boolean) {
+        val norm = normalizedEpisodeUrl(urlOrUri)
+        if (norm.isBlank()) return
+        finishedOverrides[norm] = finished
+        runCatching {
+            val p = prefs()
+            val last = lastPlayedEpisode()
+            if (finished && last != null && normalizedEpisodeUrl(last.url) == norm) {
+                p.edit().remove("last_episode").apply()
+            } else if (!finished && last != null && normalizedEpisodeUrl(last.url) == norm) {
+                recordEpisodeProgress(last.copy(played = false))
+            }
+        }
+        tick++
+    }
+
+    fun recordEpisodeProgress(episode: SongsModel) {
+        val norm = normalizedEpisodeUrl(episode.url)
+        if (norm.isBlank() || episode.title.isBlank()) return
+        runCatching {
+            val existing = lastPlayedEpisode()?.takeIf { normalizedEpisodeUrl(it.url) == norm }
+            val json = org.json.JSONObject()
+                .put("id", episode.id)
+                .put("url", norm)
+                .put("title", episode.title)
+                .put("singer", episode.singer.ifBlank { existing?.singer.orEmpty() })
+                .put("publisher", episode.publisher.ifBlank { existing?.publisher.orEmpty() })
+                .put("coverUri", episode.coverUri.ifBlank { existing?.coverUri.orEmpty() })
+                .put("durationMs", episode.durationMs.takeIf { it > 0 } ?: existing?.durationMs ?: 0)
+                .put("playedPositionMs", episode.playedPositionMs.coerceAtLeast(0L))
+                .put("releaseDate", episode.releaseDate.ifBlank { existing?.releaseDate.orEmpty() })
+                .put("showId", episode.showId.ifBlank { existing?.showId.orEmpty() })
+                .put("description", episode.description.ifBlank { existing?.description.orEmpty() })
+                .put("atMs", System.currentTimeMillis())
+                .toString()
+            prefs().edit().putString("last_episode", json).apply()
+            finishedOverrides[norm] = false
+        }
+        tick++
+    }
+
+    fun recordEpisodePlayback(
+        uri: String,
+        title: String,
+        showName: String,
+        coverUri: String,
+        durationMs: Long,
+        positionMs: Long,
+    ) {
+        val norm = normalizedEpisodeUrl(uri)
+        if (norm.isBlank() || title.isBlank()) return
+        val existing = lastPlayedEpisode()?.takeIf { normalizedEpisodeUrl(it.url) == norm }
+        val dur = durationMs.toInt().takeIf { it > 0 } ?: existing?.durationMs ?: 0
+        // Consider finished if within last 5 seconds of a non-trivial episode
+        if (dur > 30_000 && positionMs >= dur - 5_000L) {
+            setEpisodeFinished(norm, true)
+            return
+        }
+        val ep = SongsModel(
+            id = existing?.id ?: norm.hashCode(),
+            title = title,
+            album = showName,
+            singer = showName,
+            coverUri = coverUri.ifBlank { existing?.coverUri.orEmpty() },
+            url = norm,
+            durationMs = dur,
+            description = existing?.description.orEmpty(),
+            releaseDate = existing?.releaseDate.orEmpty(),
+            played = false,
+            playedPositionMs = positionMs.coerceAtLeast(0L),
+            showId = existing?.showId.orEmpty(),
+            publisher = existing?.publisher.orEmpty(),
+        )
+        recordEpisodeProgress(ep)
+    }
+
+    fun lastPlayedEpisode(): SongsModel? {
+        @Suppress("UNUSED_VARIABLE") val read = tick
+        val raw = runCatching { prefs().getString("last_episode", null) }.getOrNull().orEmpty()
+        if (raw.isBlank()) return null
+        return runCatching {
+            val o = org.json.JSONObject(raw)
+            val url = o.getString("url")
+            if (finishedOverrides[url] == true) return null
+            SongsModel(
+                id = o.optInt("id", url.hashCode()),
+                title = o.getString("title"),
+                album = o.optString("singer"),
+                singer = o.optString("singer"),
+                coverUri = o.optString("coverUri"),
+                url = url,
+                durationMs = o.optInt("durationMs", 0),
+                description = o.optString("description"),
+                releaseDate = o.optString("releaseDate"),
+                played = false,
+                playedPositionMs = o.optLong("playedPositionMs", 0L),
+                showId = o.optString("showId"),
+                publisher = o.optString("publisher"),
+            )
+        }.getOrNull()
+    }
+
+    fun effectivePositionMs(episode: SongsModel): Long {
+        @Suppress("UNUSED_VARIABLE") val read = tick
+        val norm = normalizedEpisodeUrl(episode.url)
+        val last = lastPlayedEpisode()
+        return if (last != null && normalizedEpisodeUrl(last.url) == norm && last.playedPositionMs > 0L) {
+            maxOf(episode.playedPositionMs, last.playedPositionMs)
+        } else {
+            episode.playedPositionMs
+        }
+    }
 }

@@ -66,6 +66,7 @@ import com.bumptech.glide.integration.compose.GlideImage
 import com.music.spotui.data.entity.SongsModel
 import com.music.spotui.di.Graph
 import com.music.spotui.di.SongPlayer
+import com.music.spotui.ui.components.AddToPlaylistSheet
 import com.music.spotui.ui.components.DevicesSheet
 import com.music.spotui.ui.components.EpisodeOptionsSheet
 import com.music.spotui.ui.components.PodcastSpeedSheet
@@ -168,6 +169,7 @@ fun PodcastPlayerScreen(navController: NavController) {
     var showDevices by remember { mutableStateOf(false) }
     var showQueue by remember { mutableStateOf(false) }
     var showMenu by remember { mutableStateOf(false) }
+    var addToPlaylistSong by remember { mutableStateOf<SongsModel?>(null) }
     var showChaptersAndBookmarks by remember { mutableStateOf(false) }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
 
@@ -211,6 +213,13 @@ fun PodcastPlayerScreen(navController: NavController) {
             onDismiss = { showChaptersAndBookmarks = false },
         )
     }
+    addToPlaylistSong?.let { target ->
+        AddToPlaylistSheet(
+            song = target,
+            context = context,
+            onDismiss = { addToPlaylistSong = null },
+        )
+    }
     if (showMenu) {
         if (isLocalSpeech) {
             LocalAudiobookPlayerMenuSheet(
@@ -228,18 +237,32 @@ fun PodcastPlayerScreen(navController: NavController) {
                 onDismiss = { showMenu = false },
             )
         } else {
+            val isFinished = com.music.spotui.data.preferences.PodcastPrefs.isFinished(song)
             EpisodeOptionsSheet(
                 song = song,
-                finished = false,
+                finished = isFinished,
                 onPlay = { SongPlayer.play() },
                 onMarkFinished = { played ->
+                    com.music.spotui.data.preferences.PodcastPrefs.setEpisodeFinished(uri, played)
                     scope.launch {
                         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                             runCatching { Graph.api.setEpisodePlayed(uri, played) }
                         }
                     }
                 },
-                onOpen = { navController.navigate(com.music.spotui.ui.navigation.episodeRoute(uri, title)) },
+                onAddToPlaylist = { addToPlaylistSong = song },
+                onGoToQueue = {
+                    com.music.spotui.ui.navigation.PlayerSheet.close()
+                    navController.navigate(com.music.spotui.ui.navigation.Routes.Queue.route)
+                },
+                onGoToPodcast = {
+                    com.music.spotui.ui.navigation.PlayerSheet.close()
+                    openEpisodeShow(navController, np.contextUri, np.uri, showName)
+                },
+                onOpen = {
+                    com.music.spotui.ui.navigation.PlayerSheet.close()
+                    navController.navigate(com.music.spotui.ui.navigation.episodeRoute(uri, title))
+                },
                 onDismiss = { showMenu = false },
             )
         }

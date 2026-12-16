@@ -1,5 +1,6 @@
 package com.music.spotui.ui.screens
 
+import com.music.spotui.ui.components.spotifyUri
 import com.music.spotui.ui.components.wideClickable
 import com.music.spotui.ui.theme.tone
 import com.music.spotui.ui.theme.AppText
@@ -174,14 +175,47 @@ fun NewReleasesScreen(navController: NavController) {
     }
 }
 
-/** "Your Episodes": saved podcast episodes, newest first, playable in place. */
-@OptIn(ExperimentalGlideComposeApi::class)
+/** "Your Episodes": saved podcast episodes, newest first, using the shared Spotify-style card. */
 @Composable
 fun EpisodesScreen(navController: NavController) {
+    val context = LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
     val episodes by produceState<List<com.music.spotui.data.entity.SongsModel>?>(null) { value = Graph.api.getSavedEpisodes() }
     var filter by remember { mutableStateOf(com.music.spotui.data.preferences.PodcastPrefs.libraryFilter()) }
+    var menuSong by remember { mutableStateOf<com.music.spotui.data.entity.SongsModel?>(null) }
+    var addToPlaylistSong by remember { mutableStateOf<com.music.spotui.data.entity.SongsModel?>(null) }
+    val np by SongPlayer.nowPlaying
+
+    fun toggleFinished(ep: com.music.spotui.data.entity.SongsModel, played: Boolean) {
+        com.music.spotui.data.preferences.PodcastPrefs.setEpisodeFinished(ep.url, played)
+        scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching { Graph.api.setEpisodePlayed(ep.spotifyUri, played) }
+        }
+    }
+
+    menuSong?.let { ep ->
+        com.music.spotui.ui.components.EpisodeOptionsSheet(
+            song = ep,
+            finished = com.music.spotui.data.preferences.PodcastPrefs.isFinished(ep),
+            onMarkFinished = { played -> toggleFinished(ep, played) },
+            onAddToPlaylist = { addToPlaylistSong = ep },
+            onGoToQueue = { navController.navigate(com.music.spotui.ui.navigation.Routes.Queue.route) },
+            onGoToPodcast = ep.showId.takeIf { it.isNotBlank() }?.let { sid -> { navController.navigate(showRoute(sid, ep.singer)) } },
+            onOpen = { navController.navigate(episodeRoute(ep.url, ep.title)) },
+            onDismiss = { menuSong = null },
+        )
+    }
+    addToPlaylistSong?.let { ep ->
+        com.music.spotui.ui.components.AddToPlaylistSheet(
+            song = ep,
+            context = context,
+            onDismiss = { addToPlaylistSong = null },
+        )
+    }
+
     Column(Modifier.fillMaxSize().background(Background).statusBarsPadding()) {
-        ScreenHeader(stringResource(R.string.your_episodes_title), navController)
+        val yourEpisodesTitle = stringResource(R.string.your_episodes_title)
+        ScreenHeader(yourEpisodesTitle, navController)
         when (val list = episodes) {
             null -> Loading()
             else -> if (list.isEmpty()) Text(stringResource(R.string.your_episodes_empty), color = Subtle, fontSize = 14.sp, modifier = Modifier.padding(20.dp))
@@ -200,49 +234,66 @@ fun EpisodesScreen(navController: NavController) {
                             .padding(16.dp, 12.dp),
                     )
                 }
-                val shown = filter.apply(list) { it.played }
+                val shown = filter.apply(list) { com.music.spotui.data.preferences.PodcastPrefs.isFinished(it) }
                 if (shown.isEmpty()) item(key = "all-played") {
                     Text(stringResource(R.string.show_filter_all_played), color = Subtle, fontSize = 14.sp, modifier = Modifier.padding(20.dp))
                 }
-                items(shown, key = { it.url }) { e ->
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.fillMaxWidth().clickable {
-                            SongPlayer.registerContext(list.map { it.url }, "spotify:collection:your-episodes")
-                            SongPlayer.playSong(e.url)
-                        }.padding(16.dp, 8.dp),
-                    ) {
-                        GlideImage(model = e.coverUri, contentDescription = null, contentScale = ContentScale.Crop,
-                            modifier = Modifier.size(56.dp).clip(RoundedCornerShape(6.dp)))
-                        Column(Modifier.padding(start = 12.dp).weight(1f)) {
-                            Text(e.title, color = AppText, fontSize = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            Text(e.singer + " • " + formatMinutes(e.durationMs / 60_000L), color = Subtle, fontSize = 12.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                            if (!e.played) {
-                                Spacer(Modifier.height(4.dp))
-                                com.music.spotui.ui.components.EpisodeProgressBar(e.playedPositionMs, e.durationMs, AppAccent, AppText.copy(alpha = 0.15f))
+                itemsIndexed(shown, key = { _, it -> it.url }) { index, e ->
+                    val current = np.uri == e.spotifyUri || Graph.currentSongState.songId.value == e.id
+                    val playing = current && (SongPlayer.isPlaying() || Graph.currentSongState.playingState.value)
+                    com.music.spotui.ui.components.PodcastEpisodeCard(
+                        episode = e,
+                        playing = playing,
+                        finished = com.music.spotui.data.preferences.PodcastPrefs.isFinished(e),
+                        showDivider = index < shown.lastIndex,
+                        onCardClick = { navController.navigate(episodeRoute(e.url, e.title)) },
+                        onPlayClick = {
+                            when {
+                                playing -> SongPlayer.pause()
+                                current && com.music.spotui.di.EpisodeListQueue.active -> SongPlayer.play()
+                                else -> com.music.spotui.di.EpisodeListQueue.start(
+                                    episodes = shown,
+                                    startIndex = index,
+                                    contextName = yourEpisodesTitle,
+                                    contextUri = "spotify:collection:your-episodes",
+                                )
                             }
-                        }
-                        if (e.played) Icon(Icons.Default.Check, contentDescription = stringResource(R.string.episode_marked_played), tint = AppAccent, modifier = Modifier.padding(start = 8.dp).size(18.dp))
-                    }
+                        },
+                        onMenuClick = { menuSong = e },
+                        onToggleFinished = { mark -> toggleFinished(e, mark) },
+                    )
                 }
             }
         }
     }
 }
 
-/** "New episodes": the episodes not played yet of the followed shows, newest first; a tap opens the episode. */
-@OptIn(ExperimentalGlideComposeApi::class)
+/** "New episodes": Continue listening header + Spotify-style episode cards with playlist-style queue playback. */
 @Composable
 fun NewEpisodesScreen(
     navController: NavController,
     episodesOverride: List<com.music.spotui.data.entity.SongsModel>? = null,
+    continueEpisodeOverride: com.music.spotui.data.entity.SongsModel? = null,
 ) {
+    val context = LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
     val episodes by produceState<List<com.music.spotui.data.entity.SongsModel>?>(episodesOverride, episodesOverride) {
         if (episodesOverride == null) value = Graph.api.getNewEpisodes()
     }
     val newEpisodesTitle = stringResource(R.string.new_episodes_title)
     val newEpisodesSubtitle = stringResource(R.string.new_episodes_subtitle)
     var showMenu by remember { mutableStateOf(false) }
+    var menuSong by remember { mutableStateOf<com.music.spotui.data.entity.SongsModel?>(null) }
+    var addToPlaylistSong by remember { mutableStateOf<com.music.spotui.data.entity.SongsModel?>(null) }
+    val np by SongPlayer.nowPlaying
+
+    fun toggleFinished(ep: com.music.spotui.data.entity.SongsModel, played: Boolean) {
+        com.music.spotui.data.preferences.PodcastPrefs.setEpisodeFinished(ep.url, played)
+        scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching { Graph.api.setEpisodePlayed(ep.spotifyUri, played) }
+        }
+    }
+
     if (showMenu) {
         LibraryItemSheet(
             entry = com.music.spotui.data.entity.LibraryEntry(
@@ -257,6 +308,52 @@ fun NewEpisodesScreen(
             onChanged = {},
         )
     }
+    menuSong?.let { ep ->
+        com.music.spotui.ui.components.EpisodeOptionsSheet(
+            song = ep,
+            finished = com.music.spotui.data.preferences.PodcastPrefs.isFinished(ep),
+            onMarkFinished = { played -> toggleFinished(ep, played) },
+            onAddToPlaylist = { addToPlaylistSong = ep },
+            onGoToQueue = { navController.navigate(com.music.spotui.ui.navigation.Routes.Queue.route) },
+            onGoToPodcast = ep.showId.takeIf { it.isNotBlank() }?.let { sid -> { navController.navigate(showRoute(sid, ep.singer)) } },
+            onOpen = { navController.navigate(episodeRoute(ep.url, ep.title)) },
+            onDismiss = { menuSong = null },
+        )
+    }
+    addToPlaylistSong?.let { ep ->
+        com.music.spotui.ui.components.AddToPlaylistSheet(
+            song = ep,
+            context = context,
+            onDismiss = { addToPlaylistSong = null },
+        )
+    }
+
+    val lastPlayed = com.music.spotui.data.preferences.PodcastPrefs.lastPlayedEpisode()
+    val continueEpisode by remember(continueEpisodeOverride, lastPlayed, episodes) {
+        androidx.compose.runtime.derivedStateOf {
+            val raw = when {
+                continueEpisodeOverride != null -> continueEpisodeOverride
+                lastPlayed != null -> {
+                    val match = episodes?.firstOrNull {
+                        com.music.spotui.data.preferences.PodcastPrefs.normalizedEpisodeUrl(it.url) ==
+                            com.music.spotui.data.preferences.PodcastPrefs.normalizedEpisodeUrl(lastPlayed.url)
+                    }
+                    if (match != null) {
+                        match.copy(
+                            playedPositionMs = maxOf(match.playedPositionMs, lastPlayed.playedPositionMs),
+                            durationMs = match.durationMs.takeIf { it > 0 } ?: lastPlayed.durationMs,
+                        )
+                    } else lastPlayed
+                }
+                else -> episodes?.firstOrNull {
+                    !com.music.spotui.data.preferences.PodcastPrefs.isFinished(it) &&
+                        com.music.spotui.data.preferences.PodcastPrefs.effectivePositionMs(it) > 0L
+                }
+            }
+            raw?.takeUnless { com.music.spotui.data.preferences.PodcastPrefs.isFinished(it) }
+        }
+    }
+
     Column(Modifier.fillMaxSize().background(Background).statusBarsPadding()) {
         ScreenHeader(
             title = newEpisodesTitle,
@@ -276,31 +373,64 @@ fun NewEpisodesScreen(
         )
         when (val list = episodes) {
             null -> Loading()
-            else -> if (list.isEmpty()) Text(stringResource(R.string.new_episodes_empty), color = Subtle, fontSize = 14.sp, modifier = Modifier.padding(20.dp))
-            else LazyColumn(contentPadding = PaddingValues(bottom = com.music.spotui.ui.components.bottomBarsSpace())) {
-                itemsIndexed(list, key = { _, item -> item.url }) { index, e ->
-                    val current = Graph.currentSongState.songId.value == e.id
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.fillMaxWidth().clickable {
-                            com.music.spotui.di.EpisodeListQueue.start(list, index, contextName = newEpisodesTitle)
-                        }.padding(16.dp, 8.dp),
-                    ) {
-                        GlideImage(model = e.coverUri, contentDescription = null, contentScale = ContentScale.Crop,
-                            modifier = Modifier.size(56.dp).clip(RoundedCornerShape(6.dp)))
-                        Column(Modifier.padding(start = 12.dp).weight(1f)) {
-                            Text(e.title, color = if (current) AppAccent else AppText, fontSize = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            Text(e.singer + " • " + e.releaseDate.take(10), color = Subtle, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            else -> if (list.isEmpty() && continueEpisode == null) {
+                Text(stringResource(R.string.new_episodes_empty), color = Subtle, fontSize = 14.sp, modifier = Modifier.padding(20.dp))
+            } else {
+                LazyColumn(contentPadding = PaddingValues(bottom = com.music.spotui.ui.components.bottomBarsSpace())) {
+                    continueEpisode?.let { cont ->
+                        item(key = "continue-listening") {
+                            val contCurrent = np.uri == cont.spotifyUri ||
+                                Graph.currentSongState.songId.value == cont.id
+                            val contPlaying = contCurrent && (SongPlayer.isPlaying() || Graph.currentSongState.playingState.value)
+                            com.music.spotui.ui.components.ContinueListeningCard(
+                                episode = cont,
+                                playing = contPlaying,
+                                onOpenOrPlay = {
+                                    val idx = list.indexOfFirst {
+                                        com.music.spotui.data.preferences.PodcastPrefs.normalizedEpisodeUrl(it.url) ==
+                                            com.music.spotui.data.preferences.PodcastPrefs.normalizedEpisodeUrl(cont.url)
+                                    }
+                                    if (idx >= 0) {
+                                        com.music.spotui.di.EpisodeListQueue.start(list, idx, contextName = newEpisodesTitle)
+                                    } else {
+                                        val pos = com.music.spotui.data.preferences.PodcastPrefs.effectivePositionMs(cont).takeIf { it > 0L }
+                                        SongPlayer.playSong(cont.url, context, positionMs = pos)
+                                        Graph.currentSongState.updateSongState(cont.coverUri, cont.title, cont.singer, true, cont.id, 0, cont.album)
+                                    }
+                                },
+                                onMarkFinished = { toggleFinished(cont, true) },
+                            )
                         }
+                    }
+                    itemsIndexed(list, key = { _, item -> item.url }) { index, e ->
+                        val current = np.uri == e.spotifyUri ||
+                            Graph.currentSongState.songId.value == e.id
+                        val playing = current && (SongPlayer.isPlaying() || Graph.currentSongState.playingState.value)
+                        val finished = com.music.spotui.data.preferences.PodcastPrefs.isFinished(e)
+                        com.music.spotui.ui.components.PodcastEpisodeCard(
+                            episode = e,
+                            playing = playing,
+                            finished = finished,
+                            showDivider = index < list.lastIndex,
+                            onCardClick = {
+                                com.music.spotui.di.EpisodeListQueue.start(list, index, contextName = newEpisodesTitle)
+                            },
+                            onPlayClick = {
+                                when {
+                                    playing -> SongPlayer.pause()
+                                    current && com.music.spotui.di.EpisodeListQueue.active -> SongPlayer.play()
+                                    else -> com.music.spotui.di.EpisodeListQueue.start(list, index, contextName = newEpisodesTitle)
+                                }
+                            },
+                            onMenuClick = { menuSong = e },
+                            onToggleFinished = { mark -> toggleFinished(e, mark) },
+                        )
                     }
                 }
             }
         }
     }
 }
-
-@Composable
-private fun formatMinutes(min: Long) = if (min >= 60) "${min / 60} h ${min % 60} min" else "$min min"
 
 /**
  * Listening stats ("On Spotify" & "On this phone"): combines Spotify account top rankings with

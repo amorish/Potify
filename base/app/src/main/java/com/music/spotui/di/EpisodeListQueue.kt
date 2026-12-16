@@ -71,6 +71,10 @@ internal class EpisodeQueuePlan(
         entries.add(insertAt, moved)
         return true
     }
+
+    fun append(episode: SongsModel) {
+        entries.add(episode)
+    }
 }
 
 object EpisodeListQueue {
@@ -190,6 +194,15 @@ object EpisodeListQueue {
         return true
     }
 
+    fun enqueue(episode: SongsModel): Boolean {
+        val p = plan ?: return false
+        if (episode.url.isBlank()) return false
+        p.append(episode)
+        Graph.currentSongState.updateQueue(p.items())
+        SongPlayer.publishEpisodeQueue()
+        return true
+    }
+
     fun onNativeContextEnded(endedUri: String): Boolean {
         val p = plan ?: return false
         if (dispatching || LocalPlayer.active.value) return false
@@ -248,6 +261,7 @@ object EpisodeListQueue {
         val entry = p.current() ?: return
         expectedUri = spotifyUriOf(entry)
         sawPlayingCurrent = false
+        com.music.spotui.data.preferences.PodcastPrefs.recordEpisodeProgress(entry)
         dispatching = true
         try {
             Graph.currentSongState.updateQueue(p.items())

@@ -60,9 +60,15 @@ class EpisodeViewModel constructor(
     fun setFinished(episode: SongsModel, played: Boolean) {
         finished.value = played
         _episode.value = episode.copy(played = played)
+        com.music.spotui.data.preferences.PodcastPrefs.setEpisodeFinished(episode.url, played)
         viewModelScope.launch(Dispatchers.IO) {
             runCatching { api.setEpisodePlayed("spotify:${episode.url}", played) }
-                .onFailure { kotlinx.coroutines.withContext(Dispatchers.Main) { finished.value = episode.played } }
+                .onFailure {
+                    kotlinx.coroutines.withContext(Dispatchers.Main) {
+                        finished.value = episode.played
+                        com.music.spotui.data.preferences.PodcastPrefs.setEpisodeFinished(episode.url, episode.played)
+                    }
+                }
         }
     }
 }

@@ -83,8 +83,9 @@ fun EpisodeScreen(navController: NavController, episodeId: String, fallbackName:
     LaunchedEffect(episodeId) { vm.load(episodeId) }
 
     val episode by vm.episode.collectAsState()
-    val finished = vm.finished.value
+    val finished = episode?.let { com.music.spotui.data.preferences.PodcastPrefs.isFinished(it) } ?: vm.finished.value
     var menuOpen by remember { mutableStateOf(false) }
+    var addToPlaylistSong by remember { mutableStateOf<com.music.spotui.data.entity.SongsModel?>(null) }
     var expanded by remember { mutableStateOf(false) }
     val np by SongPlayer.nowPlaying
     val uri = if (episodeId.startsWith("spotify:")) episodeId else "spotify:episode:$episodeId"
@@ -104,7 +105,20 @@ fun EpisodeScreen(navController: NavController, episodeId: String, fallbackName:
             finished = finished,
             onPlay = ::play,
             onMarkFinished = { vm.setFinished(ep, it) },
+            publisher = ep.publisher,
+            onAddToPlaylist = { addToPlaylistSong = ep },
+            onGoToQueue = { navController.navigate(com.music.spotui.ui.navigation.Routes.Queue.route) },
+            onGoToPodcast = ep.showId.takeIf { it.isNotBlank() }?.let { sid ->
+                { navController.navigate(showRoute(if (ep.isChapter) "spotify:audiobook:$sid" else sid, ep.singer)) }
+            },
             onDismiss = { menuOpen = false },
+        )
+    }
+    addToPlaylistSong?.let { target ->
+        com.music.spotui.ui.components.AddToPlaylistSheet(
+            song = target,
+            context = context,
+            onDismiss = { addToPlaylistSong = null },
         )
     }
 

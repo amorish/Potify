@@ -2,6 +2,13 @@
 
 Each release on GitHub shows its section below. The app shows it too when it offers the update. Every detail: [docs/CHANGELOG-full.md](docs/CHANGELOG-full.md).
 
+## 1.4.5
+
+- **New Episodes "Continue listening" Header Card**: Displays a rounded **Continue listening** card at the top of **New Episodes** when you have an in-progress or recently played episode, complete with artwork, 1-line title, `Relative Date • Duration/Time Left`, progress bar, and a `✓` button to mark the episode as finished.
+- **Spotify-Style Podcast Episode Cards**: Redesigned **New Episodes**, **Your Episodes**, and podcast/audiobook profile episode rows into a clean multi-row card layout featuring cover art, bold title + show name, cleaned 2-line description preview (with HTML tags stripped), relative date (`Today`, `Yesterday`, or date) with compact duration / remaining time + progress bar, and bottom controls (`⋮`, `✓`, `↓`, `+`/`✓`, and a solid circular white Play/Pause button).
+- **Playlist-Style New Episodes Playback**: Tapping an episode card or its Play button in **New Episodes** immediately starts playback and queues all subsequent episodes below it in feed order.
+- **Episode Action Bottom Sheet (`⋮` Menu)**: Expanded the overflow modal sheet with episode artwork, title, and `Show Name • Publisher/Author` header plus full actions for **Share**, **Add/Remove from Your Episodes**, **Add to playlist**, **Download**, **Mark as finished/unplayed**, **Add to Queue**, **Go to Queue**, **Go to podcast**, and **Go to episode**.
+
 ## 1.4.4
 
 - **Live Radio Navigation & Search**: Added a dedicated **Live Radio** tab to the bottom navigation bar and a **Radio** source pill (`Both` | `Spotify` | `YouTube` | `Radio`) in main Search to filter and play live radio stations directly.

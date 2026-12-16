@@ -103,11 +103,13 @@ class ShowViewModel constructor(
     }
 
     /** True when [episode] is finished: the last tap wins over what the row said. */
-    fun isFinished(episode: SongsModel): Boolean = finished[episode.url] ?: episode.played
+    fun isFinished(episode: SongsModel): Boolean =
+        finished[episode.url] ?: PodcastPrefs.isFinished(episode)
 
     /** "Marquer comme terminé" / "Marquer comme non commencé". */
     fun setFinished(episode: SongsModel, played: Boolean) {
         finished[episode.url] = played
+        PodcastPrefs.setEpisodeFinished(episode.url, played)
         viewModelScope.launch(Dispatchers.IO) {
             runCatching { api.setEpisodePlayed("spotify:${episode.url}", played) }
                 .onFailure {

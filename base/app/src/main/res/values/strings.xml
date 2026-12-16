@@ -113,4 +113,15 @@
     <string name="search_youtube_artist_badge" tools:ignore="MissingTranslation">YouTube Artist</string>
     <string name="search_audiobook_badge" tools:ignore="MissingTranslation">Audiobook</string>
     <string name="search_local_audiobook_badge" tools:ignore="MissingTranslation">Local Audiobook</string>
+    <string name="new_episodes_continue_listening" tools:ignore="MissingTranslation">Continue listening</string>
+    <string name="episode_date_today" tools:ignore="MissingTranslation">Today</string>
+    <string name="episode_date_yesterday" tools:ignore="MissingTranslation">Yesterday</string>
+    <string name="episode_duration_hours_minutes" tools:ignore="MissingTranslation">%1$dh %2$dmin</string>
+    <string name="episode_duration_minutes_compact" tools:ignore="MissingTranslation">%1$dmin</string>
+    <string name="episode_time_left_hours_minutes" tools:ignore="MissingTranslation">%1$dh %2$dmin left</string>
+    <string name="episode_time_left_minutes" tools:ignore="MissingTranslation">%1$dmin left</string>
+    <string name="episode_go_to_queue" tools:ignore="MissingTranslation">Go to Queue</string>
+    <string name="episode_go_to_podcast" tools:ignore="MissingTranslation">Go to podcast</string>
+    <string name="episode_go_to_episode" tools:ignore="MissingTranslation">Go to episode</string>
+    <string name="episode_added_to_queue" tools:ignore="MissingTranslation">Added to queue</string>
 </resources>
