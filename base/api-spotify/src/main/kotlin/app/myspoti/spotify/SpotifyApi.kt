@@ -54,7 +54,7 @@ class SpotifyApi(
 
     override val ready: StateFlow<Boolean> = bridge.ready
     override val player = SpotifyPlayer(bridge, scope)
-    override val search = SpotifySearch(gql)
+    override val search = SpotifySearch(gql, this.http)
     override val catalog = SpotifyCatalog(gql, this.http)
     override val library = SpotifyLibrary(bridge, gql)
     override val playlists = SpotifyPlaylists(gql, bridge, this.http)

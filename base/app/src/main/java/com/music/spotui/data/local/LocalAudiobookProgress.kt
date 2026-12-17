@@ -65,6 +65,11 @@ object LocalAudiobookProgress {
         }
     }
 
+    fun spotifyBookId(showIdOrUri: String): String {
+        val raw = showIdOrUri.trim().substringAfterLast(':')
+        return if (raw.isBlank()) "" else "spotify:audiobook:$raw"
+    }
+
     fun get(bookId: String): LocalBookProgress? = progress[bookId]
 
     fun save(
@@ -93,29 +98,51 @@ object LocalAudiobookProgress {
     fun markFinished(book: LocalAudiobook, finished: Boolean = true) {
         if (book.chapters.isEmpty()) return
         val last = book.chapters.last()
+        markFinishedChapters(
+            bookId = book.id,
+            firstUri = book.chapters.first().uri.toString(),
+            firstTitle = book.chapters.first().title,
+            firstDurationMs = book.chapters.first().durationMs,
+            lastUri = last.uri.toString(),
+            lastTitle = last.title,
+            lastDurationMs = last.durationMs,
+            finished = finished,
+        )
+    }
+
+    fun markFinishedChapters(
+        bookId: String,
+        firstUri: String,
+        firstTitle: String,
+        firstDurationMs: Long,
+        lastUri: String,
+        lastTitle: String,
+        lastDurationMs: Long,
+        finished: Boolean = true,
+    ) {
+        if (bookId.isBlank()) return
         val entry = if (finished) {
             LocalBookProgress(
-                bookId = book.id,
-                chapterUri = last.uri.toString(),
-                chapterTitle = last.title,
-                positionMs = last.durationMs.coerceAtLeast(0L),
-                durationMs = last.durationMs.coerceAtLeast(0L),
+                bookId = bookId,
+                chapterUri = lastUri,
+                chapterTitle = lastTitle,
+                positionMs = lastDurationMs.coerceAtLeast(0L),
+                durationMs = lastDurationMs.coerceAtLeast(0L),
                 updatedAt = System.currentTimeMillis(),
                 finished = true,
             )
         } else {
-            val first = book.chapters.first()
             LocalBookProgress(
-                bookId = book.id,
-                chapterUri = first.uri.toString(),
-                chapterTitle = first.title,
+                bookId = bookId,
+                chapterUri = firstUri,
+                chapterTitle = firstTitle,
                 positionMs = 0L,
-                durationMs = first.durationMs.coerceAtLeast(0L),
+                durationMs = firstDurationMs.coerceAtLeast(0L),
                 updatedAt = System.currentTimeMillis(),
                 finished = false,
             )
         }
-        update { progress[book.id] = entry }
+        update { progress[bookId] = entry }
     }
 
     fun reset(bookId: String) {
@@ -149,6 +176,15 @@ object LocalAudiobookProgress {
         return entry
     }
 
+    fun updateBookmarkNote(bookId: String, bookmarkId: String, note: String) {
+        if (bookId.isBlank() || bookmarkId.isBlank()) return
+        update {
+            val existing = bookmarks[bookId].orEmpty()
+            val next = existing.map { if (it.id == bookmarkId) it.copy(note = note.trim()) else it }
+            if (next.isNotEmpty()) bookmarks[bookId] = next
+        }
+    }
+
     fun removeBookmark(bookId: String, bookmarkId: String) {
         update {
             val next = bookmarks[bookId].orEmpty().filterNot { it.id == bookmarkId }
@@ -165,7 +201,7 @@ object LocalAudiobookProgress {
             saved = saved,
         )
 
-    /** Resolves `(chapterIndex, positionMs)` across any chapter list (local files, LibriVox, Archive, YouTube). */
+    /** Resolves `(chapterIndex, positionMs)` across any chapter list (local files, LibriVox, Archive, YouTube, Spotify). */
     fun resolveResumeChapters(
         chapterUris: List<String>,
         chapterTitles: List<String> = emptyList(),
@@ -188,26 +224,75 @@ object LocalAudiobookProgress {
     }
 
     /** Remaining listening time in ms for [book]. */
-    fun remainingMs(book: LocalAudiobook, saved: LocalBookProgress? = progress[book.id]): Long {
-        if (book.chapters.isEmpty()) return 0L
-        if (saved == null) return book.totalDurationMs
+    fun remainingMs(book: LocalAudiobook, saved: LocalBookProgress? = progress[book.id]): Long =
+        remainingChaptersMs(
+            chapterUris = book.chapters.map { it.uri.toString() },
+            chapterTitles = book.chapters.map { it.title },
+            chapterDurations = book.chapters.map { it.durationMs },
+            totalDurationMs = book.totalDurationMs,
+            saved = saved,
+        )
+
+    /** Remaining listening time in ms across an arbitrary ordered chapter list. */
+    fun remainingChaptersMs(
+        chapterUris: List<String>,
+        chapterTitles: List<String> = emptyList(),
+        chapterDurations: List<Long>,
+        totalDurationMs: Long = chapterDurations.sumOf { it.coerceAtLeast(0L) },
+        saved: LocalBookProgress?,
+    ): Long {
+        if (chapterUris.isEmpty()) return 0L
+        if (saved == null) return totalDurationMs
         if (saved.finished) return 0L
-        val idx = book.chapters.indexOfFirst { it.uri.toString() == saved.chapterUri }
-        if (idx < 0) return book.totalDurationMs
-        val curDur = book.chapters[idx].durationMs.coerceAtLeast(saved.durationMs).coerceAtLeast(0L)
-        val curLeft = (curDur - saved.positionMs.coerceAtLeast(0L)).coerceAtLeast(0L)
-        val tail = book.chapters.drop(idx + 1).sumOf { it.durationMs.coerceAtLeast(0L) }
+        val idx = resolveResumeChapters(chapterUris, chapterTitles, chapterDurations, saved).first
+        var rawIdx = chapterUris.indexOfFirst { it == saved.chapterUri }
+        if (rawIdx < 0 && saved.chapterTitle.isNotBlank()) {
+            rawIdx = chapterTitles.indexOfFirst { it.equals(saved.chapterTitle, ignoreCase = true) }
+        }
+        if (rawIdx < 0 && chapterUris.size == 1) rawIdx = 0
+        if (rawIdx < 0) return totalDurationMs
+        val pos = if (idx != rawIdx) 0L else saved.positionMs.coerceAtLeast(0L)
+        val curDur = (chapterDurations.getOrNull(idx) ?: 0L).coerceAtLeast(if (idx == rawIdx) saved.durationMs else 0L).coerceAtLeast(0L)
+        val curLeft = (curDur - pos).coerceAtLeast(0L)
+        val tail = chapterDurations.drop(idx + 1).sumOf { it.coerceAtLeast(0L) }
         return curLeft + tail
     }
 
     /** Fraction `[0f..1f]` listened across the entire [book]. */
-    fun progressFraction(book: LocalAudiobook, saved: LocalBookProgress? = progress[book.id]): Float {
-        if (saved == null) return 0f
-        if (saved.finished) return 1f
-        val total = book.totalDurationMs
-        if (total <= 0L) return 0f
-        val listened = (total - remainingMs(book, saved)).coerceAtLeast(0L)
-        return (listened.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+    fun progressFraction(book: LocalAudiobook, saved: LocalBookProgress? = progress[book.id]): Float =
+        overallProgressFraction(
+            totalDurationMs = book.totalDurationMs,
+            remainingMs = remainingMs(book, saved),
+            finished = saved?.finished == true,
+        )
+
+    fun overallProgressFraction(
+        totalDurationMs: Long,
+        remainingMs: Long,
+        finished: Boolean,
+    ): Float {
+        if (finished) return 1f
+        if (totalDurationMs <= 0L) return 0f
+        val listened = (totalDurationMs - remainingMs).coerceAtLeast(0L)
+        return (listened.toFloat() / totalDurationMs.toFloat()).coerceIn(0f, 1f)
+    }
+
+    /** Progress fraction `[0f..1f]` for a single chapter row. */
+    fun chapterProgressFraction(
+        chapterUri: String,
+        chapterDurationMs: Long,
+        saved: LocalBookProgress?,
+        chapterDone: Boolean,
+        fallbackPosMs: Long = 0L,
+    ): Float {
+        if (chapterDone) return 1f
+        if (chapterDurationMs <= 0L) return 0f
+        val pos = when {
+            saved != null && !saved.finished && saved.chapterUri == chapterUri -> saved.positionMs
+            else -> fallbackPosMs
+        }.coerceAtLeast(0L)
+        if (pos <= 0L) return 0f
+        return (pos.toFloat() / chapterDurationMs.toFloat()).coerceIn(0f, 1f)
     }
 
     private fun update(change: () -> Unit) {

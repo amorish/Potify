@@ -124,4 +124,20 @@
     <string name="episode_go_to_podcast" tools:ignore="MissingTranslation">Go to podcast</string>
     <string name="episode_go_to_episode" tools:ignore="MissingTranslation">Go to episode</string>
     <string name="episode_added_to_queue" tools:ignore="MissingTranslation">Added to queue</string>
+    <string name="player_forward_30" tools:ignore="MissingTranslation">Forward 30 seconds</string>
+    <string name="sleep_timer_end_of_chapter" tools:ignore="MissingTranslation">End of chapter</string>
+    <string name="sleep_timer_active_remaining" tools:ignore="MissingTranslation">%1$s remaining</string>
+    <string name="sleep_timer_active_chapter" tools:ignore="MissingTranslation">Stops at end of chapter</string>
+    <string name="audiobook_bookmark_note_hint" tools:ignore="MissingTranslation">Add an optional note…</string>
+    <string name="audiobook_save_bookmark" tools:ignore="MissingTranslation">Save</string>
+    <string name="audiobook_cancel" tools:ignore="MissingTranslation">Cancel</string>
+    <string name="audiobook_library_saved" tools:ignore="MissingTranslation">In Library</string>
+    <string name="audiobook_total_duration" tools:ignore="MissingTranslation">%1$s total</string>
+    <string name="search_source_audiobooks" tools:ignore="MissingTranslation">Audiobooks</string>
+    <string name="search_hint_audiobooks" tools:ignore="MissingTranslation">Search audiobooks</string>
+    <string name="search_audiobooks_subtitle" tools:ignore="MissingTranslation">Search local audiobooks, Spotify catalog, and public-domain books</string>
+    <string name="search_audiobooks_empty" tools:ignore="MissingTranslation">No audiobooks found for \'%1$s\'</string>
+    <string name="search_audiobook_badge_local" tools:ignore="MissingTranslation">Local</string>
+    <string name="search_audiobook_badge_spotify" tools:ignore="MissingTranslation">Spotify</string>
+    <string name="search_audiobooks_load_more" tools:ignore="MissingTranslation">Load more audiobooks</string>
 </resources>

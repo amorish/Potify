@@ -9,6 +9,7 @@ import androidx.compose.ui.test.performScrollTo
 import app.myspoti.api.account.AccountProviders
 import app.myspoti.engine.R
 import com.music.spotui.di.Graph
+import com.music.spotui.ui.components.YouTubeAccountRow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -103,5 +104,71 @@ class OnboardingTest {
         rule.waitForIdle()
         assertEquals(1, done)
         assertEquals(0, back)
+    }
+
+    @Test fun `welcome screen offers YouTube sign-in alongside Spotify login`() {
+        var spotifyClicks = 0
+        var youtubeSignInClicks = 0
+        rule.setContent {
+            WelcomeScreen(
+                onLogin = { spotifyClicks++ },
+                initialYouTubeSignedIn = false,
+                onLaunchYouTubeSignIn = { youtubeSignInClicks++ },
+            )
+        }
+        rule.waitForIdle()
+        rule.onNodeWithText(app.getString(R.string.welcome_login)).assertExists().performClick()
+        rule.onNodeWithText(app.getString(R.string.welcome_youtube_login)).assertExists().performClick()
+        rule.onNodeWithText(app.getString(R.string.setup_continue)).assertDoesNotExist()
+        rule.waitForIdle()
+        assertEquals(1, spotifyClicks)
+        assertEquals(1, youtubeSignInClicks)
+    }
+
+    @Test fun `welcome screen shows Continue once YouTube is signed in`() {
+        var spotifyClicks = 0
+        var continueClicks = 0
+        rule.setContent {
+            WelcomeScreen(
+                onLogin = { spotifyClicks++ },
+                onYouTubeContinue = { continueClicks++ },
+                initialYouTubeSignedIn = true,
+                onLaunchYouTubeSignIn = {},
+            )
+        }
+        rule.waitForIdle()
+        rule.onNodeWithText(app.getString(R.string.welcome_youtube_connected)).assertExists()
+        rule.onNodeWithText(app.getString(R.string.setup_continue)).assertExists().performClick()
+        rule.onNodeWithText(app.getString(R.string.welcome_login)).assertExists().performClick()
+        rule.waitForIdle()
+        assertEquals(1, continueClicks)
+        assertEquals(1, spotifyClicks)
+    }
+
+    @Test fun `accounts list YouTube row toggles between sign-in and disconnect`() {
+        var signInClicks = 0
+        var disconnectClicks = 0
+        rule.setContent {
+            androidx.compose.foundation.layout.Column {
+                YouTubeAccountRow(
+                    signedIn = false,
+                    onSignIn = { signInClicks++ },
+                    onDisconnect = { disconnectClicks++ },
+                )
+                YouTubeAccountRow(
+                    signedIn = true,
+                    onSignIn = { signInClicks++ },
+                    onDisconnect = { disconnectClicks++ },
+                )
+            }
+        }
+        rule.waitForIdle()
+        rule.onNodeWithText(app.getString(R.string.accounts_ytm_not_signed_in)).assertExists()
+        rule.onNodeWithText(app.getString(R.string.accounts_ytm_sign_in)).assertExists().performClick()
+        rule.onNodeWithText(app.getString(R.string.accounts_ytm_connected)).assertExists()
+        rule.onNodeWithText(app.getString(R.string.accounts_ytm_disconnect)).assertExists().performClick()
+        rule.waitForIdle()
+        assertEquals(1, signInClicks)
+        assertEquals(1, disconnectClicks)
     }
 }

@@ -30,6 +30,8 @@ import androidx.compose.material.icons.automirrored.outlined.QueueMusic
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.ArrowCircleDown
+import androidx.compose.material.icons.outlined.BookmarkAdd
+import androidx.compose.material.icons.outlined.Bookmarks
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Done
 import androidx.compose.material.icons.outlined.Download
@@ -117,6 +119,8 @@ fun EpisodeOptionsSheet(
     onGoToPodcast: (() -> Unit)? = null,
     /** The episode page: shown only where there is a page to open. */
     onOpen: (() -> Unit)? = null,
+    onAddBookmark: (() -> Unit)? = null,
+    onViewBookmarks: (() -> Unit)? = null,
     onDismiss: () -> Unit,
 ) {
     @Suppress("UNUSED_PARAMETER") val unused = onPlay
@@ -220,6 +224,18 @@ fun EpisodeOptionsSheet(
                 SheetAction(Icons.Outlined.Podcasts, stringResource(R.string.episode_go_to_podcast)) {
                     onDismiss()
                     onGoToPodcast()
+                }
+            }
+            if (onAddBookmark != null) {
+                SheetAction(Icons.Outlined.BookmarkAdd, stringResource(R.string.open_audiobook_add_bookmark)) {
+                    onDismiss()
+                    onAddBookmark()
+                }
+            }
+            if (onViewBookmarks != null) {
+                SheetAction(Icons.Outlined.Bookmarks, stringResource(R.string.open_audiobook_chapters_and_bookmarks)) {
+                    onDismiss()
+                    onViewBookmarks()
                 }
             }
             if (onOpen != null) {

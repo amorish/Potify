@@ -634,20 +634,6 @@ fun SettingsScreen(navController: NavController) {
                         onClick = { if (!syncBusy) com.music.spotui.data.sync.LikedMusicSync.scheduleSync(force = true) },
                     )
                 }
-                if (ytmSignedIn) {
-                    SettingsCardDivider()
-                    SettingsNavRow(
-                        title = stringResource(R.string.settings_liked_sync_ytm_sign_out),
-                        detail = stringResource(R.string.settings_liked_sync_ytm_connected),
-                        onClick = {
-                            syncScope.launch {
-                                com.music.spotui.data.sync.LikedMusicSync.disable(ctx)
-                                com.music.spotui.data.sync.YtMusicSyncClient.signOut(ctx)
-                                ytmSignedIn = false
-                            }
-                        },
-                    )
-                }
             }
             // Podcasts: SponsorBlock (SponsorBlockSettings.kt).
             SponsorBlockSettings()
@@ -1008,23 +994,26 @@ fun SettingsScreen(navController: NavController) {
                     )
                 }
             }
-            // The Spotify accounts kept on the phone: switch, add, remove; Spotify account page; and signing this one out.
+            // Accounts kept on the phone: Spotify (switch, add, remove, account page, log out) and YouTube Music.
+            val spotifySignedIn = ctx.getSharedPreferences("myspoti_prefs", android.content.Context.MODE_PRIVATE).getBoolean("LoggedIn", false)
             Section(R.string.accounts_title)
             SettingsCard {
                 com.music.spotui.ui.components.AccountsList(horizontalPadding = 16.dp)
-                SettingsCardDivider()
-                SettingsNavRow(
-                    title = stringResource(R.string.account_page_title),
-                    detail = stringResource(R.string.account_page_detail),
-                    onClick = { AccountBrowser.open(ctx, AccountBrowser.ACCOUNT_URL) },
-                )
-                SettingsCardDivider()
-                SettingsNavRow(
-                    title = stringResource(R.string.connect_device_menu_logout),
-                    detail = null,
-                    destructive = true,
-                    onClick = { com.music.spotui.di.SessionActions.logout(com.music.spotui.di.Graph.app) },
-                )
+                if (spotifySignedIn) {
+                    SettingsCardDivider()
+                    SettingsNavRow(
+                        title = stringResource(R.string.account_page_title),
+                        detail = stringResource(R.string.account_page_detail),
+                        onClick = { AccountBrowser.open(ctx, AccountBrowser.ACCOUNT_URL) },
+                    )
+                    SettingsCardDivider()
+                    SettingsNavRow(
+                        title = stringResource(R.string.connect_device_menu_logout),
+                        detail = null,
+                        destructive = true,
+                        onClick = { com.music.spotui.di.SessionActions.logout(com.music.spotui.di.Graph.app) },
+                    )
+                }
             }
             // The setup and the session passed to or from another of the user's devices (a QR code, the same Wi-Fi).
             Section(R.string.pass_section)

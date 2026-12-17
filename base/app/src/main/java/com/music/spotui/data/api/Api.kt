@@ -57,6 +57,13 @@ data class CategoryBrowsePage(
     val fallbackEntries: List<LibraryEntry>,
 )
 
+data class AudiobookSearchPage(
+    val items: List<PodcastModel>,
+    val offset: Int,
+    val total: Int,
+    val nextOffset: Int?,
+)
+
 /**
  * The UI's data source, over [MyspotiApi]. Keeps the `Flow<Response<...>>` contract the
  * ViewModels use; every call maps the API's models to the UI's ones.
@@ -436,7 +443,7 @@ class Api constructor(
                 if (offset == 0) return Result.failure(it)
                 null
             } ?: break
-            out += page.items.filter { it.kind == MediaKind.SHOW }
+            out += page.items.filter { it.kind == MediaKind.SHOW || it.kind == MediaKind.AUDIOBOOK }
             folders += page.items.filter { it.kind == MediaKind.FOLDER }.map { it.uri }
             offset = page.nextOffset ?: break
         }
@@ -554,11 +561,77 @@ class Api constructor(
         if (shows.isNotEmpty() || episodes.isNotEmpty() || audiobooks.isNotEmpty()) emit(Response.Success(base.copy(
             shows = shows.map { PodcastModel(it.uri.substringAfterLast(':'), it.title, it.subtitle.orEmpty(), cover(it.images)) },
             episodes = episodes.map(::episodeSong),
-            audiobooks = audiobooks.map {
-                val id = it.uri.takeIf { u -> u.startsWith("spotify:") } ?: "spotify:audiobook:${it.uri.substringAfterLast(':')}"
-                PodcastModel(id, it.title, it.subtitle.orEmpty(), cover(it.images))
-            },
+            audiobooks = audiobooks.map { audiobookModelOf(it, saved = false) },
         )))
+    }
+
+    /** Paginated Spotify audiobook search (`GET /v1/search?type=audiobook` with GQL fallback), tagged with library saved state. */
+    suspend fun searchAudiobooks(query: String, offset: Int = 0, limit: Int = 20): Flow<Response<AudiobookSearchPage>> = flow {
+        emit(Response.Loading())
+        if (query.isBlank()) {
+            emit(Response.Success(AudiobookSearchPage(emptyList(), 0, 0, null)))
+            return@flow
+        }
+        if (!readyToRead()) {
+            emit(Response.Error(notSignedIn()))
+            return@flow
+        }
+        val page = searchRequest { api.search.audiobooks(query, offset = offset, limit = limit) }.getOrElse {
+            Log.e("Api", "searchAudiobooks failed", it)
+            emit(Response.Error(it.message ?: "error"))
+            return@flow
+        }
+        val cachedSavedUris = savedAudiobookUrisFromCache()
+        val uris = page.items.map { it.uri }
+        val containsFlags = if (uris.isNotEmpty()) {
+            runCatching { api.library.contains(uris) }.getOrNull()
+        } else null
+        val models = page.items.mapIndexed { idx, card ->
+            val uri = card.uri.takeIf { it.startsWith("spotify:") }
+                ?: "spotify:audiobook:${card.uri.substringAfterLast(':')}"
+            val rawId = uri.substringAfterLast(':')
+            val isSaved = (containsFlags?.getOrNull(idx) == true) ||
+                uri in cachedSavedUris ||
+                card.uri in cachedSavedUris ||
+                rawId in cachedSavedUris
+            audiobookModelOf(card, saved = isSaved)
+        }
+        emit(Response.Success(AudiobookSearchPage(models, page.offset, page.total, page.nextOffset)))
+    }
+
+    private fun savedAudiobookUrisFromCache(): Set<String> {
+        val out = HashSet<String>()
+        com.music.spotui.data.preferences.getCachedLibraryEntries(context).forEach { entry ->
+            if (entry.uri.startsWith("spotify:audiobook:") || entry.spotifyId.startsWith("spotify:audiobook:")) {
+                if (entry.uri.isNotBlank()) out += entry.uri
+                if (entry.spotifyId.isNotBlank()) {
+                    out += entry.spotifyId
+                    out += entry.spotifyId.substringAfterLast(':')
+                }
+            }
+        }
+        return out
+    }
+
+    private fun audiobookModelOf(card: MediaCard, saved: Boolean): PodcastModel {
+        val id = card.uri.takeIf { it.startsWith("spotify:") }
+            ?: "spotify:audiobook:${card.uri.substringAfterLast(':')}"
+        val authors = card.authors.ifEmpty {
+            card.subtitle.orEmpty().split(",").map { it.trim() }.filter { it.isNotBlank() }
+        }
+        return PodcastModel(
+            id = id,
+            name = card.title,
+            publisher = authors.joinToString(", ").ifBlank { card.subtitle.orEmpty() },
+            coverUri = cover(card.images),
+            description = card.description.orEmpty(),
+            saved = saved,
+            authors = authors,
+            narrators = card.narrators,
+            audiobook = true,
+            chapterCount = card.trackCount ?: 0,
+            durationMs = card.durationMs,
+        )
     }
 
     // ── Podcasts ──

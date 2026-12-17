@@ -45,6 +45,13 @@ data class YouTubeArtistBundle(
     val radioPlaylistId: String? = null,
     val stationTracks: List<YouTubeTrackItem> = emptyList(),
     val videos: List<YouTubeTrackItem> = emptyList(),
+    val radioContinuationToken: String? = null,
+)
+
+data class YouTubeStationPage(
+    val tracks: List<YouTubeTrackItem>,
+    val continuationToken: String? = null,
+    val playlistId: String? = null,
 )
 
 /**
@@ -187,20 +194,25 @@ object YtMusicArtistClient {
                 radioPlaylistId = "RDAMVM$seedVideoId"
             }
 
-            val stationTracks = if (!radioPlaylistId.isNullOrBlank() || !seedVideoId.isNullOrBlank()) {
-                loadStationTracksInternal(radioPlaylistId, seedVideoId)
+            val stationPage = if (!radioPlaylistId.isNullOrBlank() || !seedVideoId.isNullOrBlank()) {
+                fetchStationPageInternal(
+                    videoId = seedVideoId,
+                    playlistId = radioPlaylistId,
+                ).getOrNull()
             } else {
-                emptyList()
+                null
             }
+            val stationTracks = stationPage?.tracks.orEmpty()
 
             val mergedStation = if (stationTracks.isNotEmpty()) stationTracks else parsed?.topSongs.orEmpty()
             YouTubeArtistBundle(
                 browseId = resolved.browseId,
                 name = parsed?.name?.ifBlank { resolved.name } ?: resolved.name,
                 thumbnailUrl = parsed?.thumbnailUrl?.ifBlank { resolved.thumbnailUrl } ?: resolved.thumbnailUrl,
-                radioPlaylistId = radioPlaylistId,
+                radioPlaylistId = stationPage?.playlistId?.takeIf { it.isNotBlank() } ?: radioPlaylistId,
                 stationTracks = mergedStation,
                 videos = videos.values.toList(),
+                radioContinuationToken = stationPage?.continuationToken,
             )
         }.takeIf { it.browseId.isNotBlank() || it.stationTracks.isNotEmpty() || it.videos.isNotEmpty() }
     }
@@ -213,24 +225,83 @@ object YtMusicArtistClient {
         loadStationTracksInternal(playlistId, seedVideoId, excludeVideoIds)
     }
 
+    suspend fun fetchStationPage(
+        videoId: String? = null,
+        playlistId: String? = null,
+        continuation: String? = null,
+        excludeVideoIds: Set<String> = emptySet(),
+    ): Result<YouTubeStationPage> = withContext(Dispatchers.IO) {
+        fetchStationPageInternal(
+            videoId = videoId,
+            playlistId = playlistId,
+            continuation = continuation,
+            excludeVideoIds = excludeVideoIds,
+        )
+    }
+
     private fun loadStationTracksInternal(
         playlistId: String?,
         seedVideoId: String?,
         excludeVideoIds: Set<String> = emptySet(),
-    ): List<YouTubeTrackItem> {
-        val effectivePlaylist = playlistId?.takeIf { it.isNotBlank() }
-            ?: seedVideoId?.takeIf { it.isNotBlank() }?.let { "RDAMVM$it" }
-            ?: return emptyList()
-        val body = baseContext()
-            .put("playlistId", effectivePlaylist)
-            .put("isAudioOnly", true)
-        if (!seedVideoId.isNullOrBlank()) body.put("videoId", seedVideoId)
-        val raw = runCatching { post("next", body) }.getOrElse {
-            Log.w(TAG, "next($effectivePlaylist) failed: ${it.message}")
+    ): List<YouTubeTrackItem> =
+        fetchStationPageInternal(
+            videoId = seedVideoId,
+            playlistId = playlistId,
+            excludeVideoIds = excludeVideoIds,
+        ).getOrElse {
+            Log.w(TAG, "next($playlistId) failed: ${it.message}")
             return emptyList()
+        }.tracks
+
+    private fun fetchStationPageInternal(
+        videoId: String? = null,
+        playlistId: String? = null,
+        continuation: String? = null,
+        excludeVideoIds: Set<String> = emptySet(),
+    ): Result<YouTubeStationPage> {
+        val cleanVideoId = videoId?.takeIf { it.isNotBlank() }
+        val cleanContinuation = continuation?.takeIf { it.isNotBlank() }
+        val effectivePlaylist = playlistId?.takeIf { it.isNotBlank() }
+            ?: cleanVideoId?.let { "RDAMVM$it" }
+        if (cleanContinuation == null && effectivePlaylist == null) {
+            return Result.failure(IllegalArgumentException("Missing videoId, playlistId, or continuation"))
         }
-        return parseNextPanel(raw).filter { it.videoId !in excludeVideoIds }
+        val body = buildNextRequestBody(
+            playlistId = effectivePlaylist,
+            seedVideoId = cleanVideoId,
+            continuation = cleanContinuation,
+        )
+        return runCatching {
+            val raw = post("next", body)
+            val parsed = parseNextPanelPage(raw, fallbackPlaylistId = effectivePlaylist)
+            parsed.copy(tracks = parsed.tracks.filter { it.videoId !in excludeVideoIds })
+        }
     }
+
+    internal fun buildNextRequestBody(
+        playlistId: String? = null,
+        seedVideoId: String? = null,
+        continuation: String? = null,
+    ): JSONObject = baseContext()
+        .put("isAudioOnly", true)
+        .put(
+            "watchEndpointMusicSupportedConfigs",
+            JSONObject().put(
+                "watchEndpointMusicConfig",
+                JSONObject()
+                    .put("hasPersistentPlaylistPanel", true)
+                    .put("musicVideoType", "MUSIC_VIDEO_TYPE_ATV"),
+            ),
+        )
+        .apply {
+            if (!continuation.isNullOrBlank()) {
+                put("continuation", continuation)
+                if (!playlistId.isNullOrBlank()) put("playlistId", playlistId)
+            } else {
+                if (!playlistId.isNullOrBlank()) put("playlistId", playlistId)
+                if (!seedVideoId.isNullOrBlank()) put("videoId", seedVideoId)
+            }
+        }
 
     private fun searchSongSeed(artistName: String): String? {
         if (artistName.isBlank()) return null
@@ -445,8 +516,15 @@ object YtMusicArtistClient {
         return out
     }
 
-    internal fun parseNextPanel(json: String): List<YouTubeTrackItem> {
-        val root = runCatching { JSONObject(json) }.getOrNull() ?: return emptyList()
+    internal fun parseNextPanel(json: String): List<YouTubeTrackItem> =
+        parseNextPanelPage(json).tracks
+
+    internal fun parseNextPanelPage(
+        json: String,
+        fallbackPlaylistId: String? = null,
+    ): YouTubeStationPage {
+        val root = runCatching { JSONObject(json) }.getOrNull()
+            ?: return YouTubeStationPage(emptyList(), null, fallbackPlaylistId)
         val out = ArrayList<YouTubeTrackItem>()
         val seen = HashSet<String>()
         val rows = ArrayList<JSONObject>()
@@ -480,7 +558,56 @@ object YtMusicArtistClient {
                 isVideo = isVid,
             )
         }
-        return out
+        val panels = ArrayList<JSONObject>().apply {
+            collectObjectsNamed(root, "playlistPanelRenderer", this)
+            collectObjectsNamed(root, "playlistPanelContinuation", this)
+        }
+        val resolvedPlaylistId = panels.firstNotNullOfOrNull {
+            it.optString("playlistId").takeIf { id -> id.isNotBlank() }
+        } ?: fallbackPlaylistId
+        val continuation = extractNextContinuationToken(root, panels)
+        return YouTubeStationPage(
+            tracks = out,
+            continuationToken = continuation,
+            playlistId = resolvedPlaylistId,
+        )
+    }
+
+    private fun extractNextContinuationToken(root: JSONObject, panels: List<JSONObject>): String? {
+        fun tokenFromContinuationEntry(entry: JSONObject?): String? {
+            entry ?: return null
+            entry.optJSONObject("nextRadioContinuationData")?.optString("continuation")
+                ?.takeIf { it.isNotBlank() }?.let { return it }
+            entry.optJSONObject("nextContinuationData")?.optString("continuation")
+                ?.takeIf { it.isNotBlank() }?.let { return it }
+            entry.optJSONObject("continuationEndpoint")?.optJSONObject("continuationCommand")
+                ?.optString("token")?.takeIf { it.isNotBlank() }?.let { return it }
+            return null
+        }
+
+        for (panel in panels) {
+            val conts = panel.optJSONArray("continuations")
+            if (conts != null) {
+                for (i in 0 until conts.length()) {
+                    tokenFromContinuationEntry(conts.optJSONObject(i))?.let { return it }
+                }
+            }
+            val contents = panel.optJSONArray("contents")
+            if (contents != null) {
+                for (i in 0 until contents.length()) {
+                    contents.optJSONObject(i)?.optJSONObject("continuationItemRenderer")?.let { item ->
+                        tokenFromContinuationEntry(item)?.let { return it }
+                    }
+                }
+            }
+        }
+        val radioData = ArrayList<JSONObject>()
+        collectObjectsNamed(root, "nextRadioContinuationData", radioData)
+        radioData.firstNotNullOfOrNull { it.optString("continuation").takeIf(String::isNotBlank) }?.let { return it }
+
+        val nextData = ArrayList<JSONObject>()
+        collectObjectsNamed(root, "nextContinuationData", nextData)
+        return nextData.firstNotNullOfOrNull { it.optString("continuation").takeIf(String::isNotBlank) }
     }
 
     private fun parseResponsiveTrackItem(

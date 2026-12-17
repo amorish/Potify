@@ -572,39 +572,94 @@ fun JamSheet(onDismiss: () -> Unit) {
 @Composable
 fun SleepTimerSheet(onDismiss: () -> Unit) {
     val active = SongPlayer.sleepEndsAt.value != null
+    val isSpeech = SongPlayer.isSpeech
+    val isAudiobook = SongPlayer.isAudiobook
+    var remainingMs by remember(active) { mutableStateOf(SongPlayer.sleepRemainingMs()) }
+    androidx.compose.runtime.LaunchedEffect(SongPlayer.sleepEndsAt.value) {
+        while (SongPlayer.sleepEndsAt.value != null) {
+            remainingMs = SongPlayer.sleepRemainingMs()
+            kotlinx.coroutines.delay(500)
+        }
+        remainingMs = null
+    }
     com.music.spotui.ui.components.LookSheet(onDismissRequest = onDismiss, containerColor = SheetColor) {
-        Column(modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 16.dp)) {
+        SleepTimerSheetContent(
+            active = active,
+            isSpeech = isSpeech,
+            isAudiobook = isAudiobook,
+            waitingEndOfChapter = SongPlayer.sleepTimerIsEndOfChapter,
+            remainingMs = remainingMs,
+            onPickMinutes = { minutes ->
+                SongPlayer.setSleepTimer(minutes)
+                onDismiss()
+            },
+        )
+    }
+}
+
+@Composable
+internal fun SleepTimerSheetContent(
+    active: Boolean,
+    isSpeech: Boolean,
+    isAudiobook: Boolean,
+    waitingEndOfChapter: Boolean,
+    remainingMs: Long?,
+    onPickMinutes: (Int?) -> Unit,
+) {
+    Column(modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 16.dp)) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
+        ) {
             Text(
                 stringResource(R.string.context_menu_sleep_timer),
                 color = AppText, fontSize = 20.sp, fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
             )
-            val endOfTrack = stringResource(R.string.context_menu_sleep_timer_end_of_track)
-            val options = buildList {
-                for (m in listOf(5, 10, 15, 30, 45)) add(stringResource(R.string.sleep_minutes, m) to m)
-                add(stringResource(R.string.mute_chat_duration_one_hour) to 60)
-                add(endOfTrack to 0)
-            }
-            options.forEach { (label, minutes) ->
-                Text(
-                    label,
-                    color = AppText, fontSize = 16.sp,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { SongPlayer.setSleepTimer(minutes); onDismiss() }
-                        .padding(horizontal = 20.dp, vertical = 14.dp),
-                )
-            }
             if (active) {
-                Text(
-                    stringResource(R.string.context_menu_sleep_timer_turn_off),
-                    color = Green, fontSize = 16.sp, fontWeight = FontWeight.Bold,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { SongPlayer.setSleepTimer(null); onDismiss() }
-                        .padding(horizontal = 20.dp, vertical = 14.dp),
-                )
+                val statusText = when {
+                    waitingEndOfChapter -> stringResource(R.string.sleep_timer_active_chapter)
+                    remainingMs != null -> stringResource(R.string.sleep_timer_active_remaining, episodeClock(remainingMs))
+                    else -> ""
+                }
+                if (statusText.isNotBlank()) {
+                    Text(
+                        text = statusText,
+                        color = Green,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
             }
+        }
+        val endLabel = stringResource(
+            if (isSpeech) R.string.sleep_timer_end_of_chapter else R.string.context_menu_sleep_timer_end_of_track,
+        )
+        val minutePresets = if (isAudiobook) listOf(15, 30, 45) else listOf(5, 10, 15, 30, 45)
+        val options = buildList {
+            for (m in minutePresets) add(stringResource(R.string.sleep_minutes, m) to m)
+            add(stringResource(R.string.mute_chat_duration_one_hour) to 60)
+            add(endLabel to 0)
+        }
+        options.forEach { (label, minutes) ->
+            Text(
+                label,
+                color = AppText, fontSize = 16.sp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onPickMinutes(minutes) }
+                    .padding(horizontal = 20.dp, vertical = 14.dp),
+            )
+        }
+        if (active) {
+            Text(
+                stringResource(R.string.context_menu_sleep_timer_turn_off),
+                color = Green, fontSize = 16.sp, fontWeight = FontWeight.Bold,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onPickMinutes(null) }
+                    .padding(horizontal = 20.dp, vertical = 14.dp),
+            )
         }
     }
 }

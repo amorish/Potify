@@ -146,4 +146,47 @@ class LocalAudiobookProgressTest {
         )
         assertEquals(1 to 33_000L, offlineResume)
     }
+
+    @Test
+    fun spotifyBookIdChapterProgressAndBookmarkNoteUpdateWork() {
+        val spotifyId = LocalAudiobookProgress.spotifyBookId("spotify:audiobook:abc123")
+        assertEquals("spotify:audiobook:abc123", spotifyId)
+        assertEquals("spotify:audiobook:abc123", LocalAudiobookProgress.spotifyBookId("abc123"))
+
+        val uris = listOf("episode:c1", "episode:c2", "episode:c3")
+        val titles = listOf("Part 1", "Part 2", "Part 3")
+        val durs = listOf(100_000L, 200_000L, 100_000L)
+
+        LocalAudiobookProgress.save(
+            bookId = spotifyId,
+            chapterUri = "episode:c2",
+            chapterTitle = "Part 2",
+            positionMs = 50_000L,
+            durationMs = 200_000L,
+        )
+        val saved = LocalAudiobookProgress.get(spotifyId)
+        // Remaining: (200k - 50k) + 100k = 250k out of 400k
+        val remaining = LocalAudiobookProgress.remainingChaptersMs(uris, titles, durs, saved = saved)
+        assertEquals(250_000L, remaining)
+        assertEquals(0.375f, LocalAudiobookProgress.overallProgressFraction(durs.sum(), remaining, finished = false), 0.001f)
+        assertEquals(0.25f, LocalAudiobookProgress.chapterProgressFraction("episode:c2", 200_000L, saved, chapterDone = false), 0.001f)
+        assertEquals(1f, LocalAudiobookProgress.chapterProgressFraction("episode:c1", 100_000L, saved, chapterDone = true), 0.001f)
+
+        val bm = LocalAudiobookProgress.addBookmark(spotifyId, "episode:c2", "Part 2", 50_000L, "First")!!
+        LocalAudiobookProgress.updateBookmarkNote(spotifyId, bm.id, "Updated note")
+        assertEquals("Updated note", LocalAudiobookProgress.bookmarksFor(spotifyId).single().note)
+
+        LocalAudiobookProgress.markFinishedChapters(
+            bookId = spotifyId,
+            firstUri = uris.first(),
+            firstTitle = titles.first(),
+            firstDurationMs = durs.first(),
+            lastUri = uris.last(),
+            lastTitle = titles.last(),
+            lastDurationMs = durs.last(),
+            finished = true,
+        )
+        assertTrue(LocalAudiobookProgress.get(spotifyId)?.finished == true)
+        assertEquals(0L, LocalAudiobookProgress.remainingChaptersMs(uris, titles, durs, saved = LocalAudiobookProgress.get(spotifyId)))
+    }
 }

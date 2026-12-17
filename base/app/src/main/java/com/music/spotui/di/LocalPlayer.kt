@@ -144,8 +144,9 @@ object LocalPlayer {
         val pref = com.music.spotui.data.preferences.EqualizerPref
         val spd = rate()
         if (p.playbackParameters.speed != spd) p.playbackParameters = androidx.media3.common.PlaybackParameters(spd)
-        if (p.skipSilenceEnabled != pref.skipSilence) p.skipSilenceEnabled = pref.skipSilence
-        offload(p)
+        val wantSkipSilence = pref.skipSilence && !holdSkipSilenceNearEnd
+        if (p.skipSilenceEnabled != wantSkipSilence) p.skipSilenceEnabled = wantSkipSilence
+        offload(p, wantSkipSilence)
     }
 
     /**
@@ -156,11 +157,11 @@ object LocalPlayer {
      * back to decoding here (PCM). Formats the DSP cannot play stay PCM by themselves.
      */
     @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
-    private fun offload(p: ExoPlayer) {
+    private fun offload(p: ExoPlayer, skipSilence: Boolean = com.music.spotui.data.preferences.EqualizerPref.skipSilence && !holdSkipSilenceNearEnd) {
         val pref = com.music.spotui.data.preferences.EqualizerPref
         val on = LocalOffload.allowed(
             eqFlat = Equalizer.current?.flat ?: true, spatialWidth = Spatial.current, autoMix = com.music.spotui.automix.AutoMix.on,
-            crossfadeSeconds = CrossfadePref.seconds, speed = rate(), skipSilence = pref.skipSilence,
+            crossfadeSeconds = CrossfadePref.seconds, speed = rate(), skipSilence = skipSilence,
         )
         val mode = if (on) androidx.media3.common.TrackSelectionParameters.AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_ENABLED
             else androidx.media3.common.TrackSelectionParameters.AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_DISABLED
@@ -192,8 +193,39 @@ object LocalPlayer {
     }
 
     @Volatile private var episodeSpeed: Float? = null
+    @Volatile private var pauseAtChapterEnd = false
+    @Volatile private var holdSkipSilenceNearEnd = false
 
     val activeBookChapters = androidx.compose.runtime.mutableStateOf<List<com.music.spotui.data.audiobooks.OpenAudiobookChapter>>(emptyList())
+
+    fun setPauseAtChapterEnd(enabled: Boolean) {
+        pauseAtChapterEnd = enabled
+        if (!enabled) holdSkipSilenceNearEnd = false
+        handler.post {
+            exo?.let {
+                applyRepeat(it)
+                tune(it)
+            }
+        }
+    }
+
+    fun updateChapterEndGuard(remainingMs: Long) {
+        val shouldHold = pauseAtChapterEnd && remainingMs in 0L..END_OF_CHAPTER_SKIP_SILENCE_GUARD_MS
+        if (shouldHold == holdSkipSilenceNearEnd) return
+        holdSkipSilenceNearEnd = shouldHold
+        handler.post { exo?.let(::tune) }
+    }
+
+    fun currentChapterEndMs(posMs: Long): Long? {
+        val chapters = activeBookChapters.value
+        if (tracks.size <= 1 && chapters.size > 1) {
+            val nextStart = chapters.firstOrNull { it.startOffsetMs > posMs }?.startOffsetMs
+            if (nextStart != null) return nextStart
+        }
+        return duration().takeIf { it > 0L }
+    }
+
+    fun isSingleStreamMultiChapter(): Boolean = tracks.size <= 1 && activeBookChapters.value.size > 1
 
     fun setEpisodeSpeed(value: Float?) {
         episodeSpeed = value?.coerceIn(0.5f, 3.5f)
@@ -256,6 +288,15 @@ object LocalPlayer {
             // A station's server that closes the stream: a drop like any other, never "the end".
             val station = current()?.takeIf { it.isRadio }
             if (state == Player.STATE_ENDED && station != null) { reconnectRadio(p, station); return }
+            if (state == Player.STATE_ENDED && pauseAtChapterEnd && SongPlayer.consumeEndOfChapterSleep()) {
+                holdSkipSilenceNearEnd = false
+                pauseAtChapterEnd = false
+                applyRepeat(p)
+                tune(p)
+                p.pause()
+                saveAudiobookProgress(force = true, finished = !p.hasNextMediaItem())
+                return
+            }
             if (state == Player.STATE_ENDED && !playAgain(p)) {
                 if (!p.hasNextMediaItem()) saveAudiobookProgress(force = true, finished = true)
                 atEnd(p)
@@ -263,6 +304,21 @@ object LocalPlayer {
         }
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
             log("playWhenReady $playWhenReady (${PLAY_WHEN_READY_REASONS.getOrElse(reason - 1) { "reason $reason" }})")
+            if (!playWhenReady && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM &&
+                pauseAtChapterEnd && SongPlayer.consumeEndOfChapterSleep()) {
+                holdSkipSilenceNearEnd = false
+                pauseAtChapterEnd = false
+                applyRepeat(p)
+                tune(p)
+                if (p.hasNextMediaItem()) {
+                    p.seekToNextMediaItem()
+                    p.seekTo(p.currentMediaItemIndex, 0L)
+                }
+                p.pause()
+                saveAudiobookProgress(force = true)
+                publish()
+                return
+            }
             // A song on repeat paused at its end (see LocalRepeat): it starts again at 0:00.
             if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM && playAgain(p)) return
             // A pause (or a lost focus) during a fade stops the fading-out song too.
@@ -313,6 +369,17 @@ object LocalPlayer {
             applyRepeat(p)
             // The song kept from fading out is left behind: the next one fades as usual.
             if (p.currentMediaItemIndex != noFadeFor) noFadeFor = -1
+            holdSkipSilenceNearEnd = false
+            tune(p)
+            if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO && pauseAtChapterEnd && SongPlayer.consumeEndOfChapterSleep()) {
+                pauseAtChapterEnd = false
+                applyRepeat(p)
+                p.pause()
+                p.seekTo(0L)
+                saveAudiobookProgress(force = true)
+                publish()
+                return
+            }
             // A song to play again that the player went past by itself: put back, never followed.
             if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO && wentPastRepeat(p, p.previousMediaItemIndex)) return
             if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO || reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT) startsAtZero(p)
@@ -2214,7 +2281,7 @@ object LocalPlayer {
         // A station never loops: its stream ending is a drop, reconnected with its tries (see reconnectRadio).
         val mode = if (current()?.isRadio == true) LocalRepeat.OFF else repeat
         p.repeatMode = LocalRepeat.playerMode(mode, p.mediaItemCount)
-        p.pauseAtEndOfMediaItems = LocalRepeat.loopsSong(mode, p.mediaItemCount)
+        p.pauseAtEndOfMediaItems = pauseAtChapterEnd || LocalRepeat.loopsSong(mode, p.mediaItemCount)
     }
 
     /**
@@ -2486,6 +2553,7 @@ object LocalPlayer {
     // ── Local Audiobook Resume Tracking ──
 
     private const val AUDIOBOOK_SAVE_MS = 5_000L
+    private const val END_OF_CHAPTER_SKIP_SILENCE_GUARD_MS = 4_500L
     private var lastAudiobookSaveAtMs = 0L
     private var audiobookSeekSettled = true
 

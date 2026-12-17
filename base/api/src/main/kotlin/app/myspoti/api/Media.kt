@@ -48,6 +48,8 @@ data class MediaCard(
     val durationMs: Long = 0L,
     val releaseDate: String? = null,
     val previewUrl: String? = null,
+    val authors: List<String> = emptyList(),
+    val narrators: List<String> = emptyList(),
 )
 
 /**

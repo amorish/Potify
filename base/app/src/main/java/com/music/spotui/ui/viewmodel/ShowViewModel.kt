@@ -127,4 +127,118 @@ class ShowViewModel constructor(
             else "spotify:show:$showId"
         SongPlayer.setSaved(uri, on)
     }
+
+    /** Resolved audiobook progress (`bookId`, `resumeIdx`, `resumePosMs`, `remainingMs`, `totalMs`, `fraction`, `finished`). */
+    fun audiobookResumeState(page: ShowPage): AudiobookResumeState {
+        val bookId = com.music.spotui.data.local.LocalAudiobookProgress.spotifyBookId(
+            page.contextUri.ifBlank { page.show.id },
+        )
+        val items = page.items
+        val durations = items.map { it.durationMs.toLong().coerceAtLeast(0L) }
+        val totalMs = durations.sum()
+        val uris = items.map { PodcastPrefs.normalizedEpisodeUrl(it.url) }
+        val titles = items.map { it.title }
+        val allFinished = items.isNotEmpty() && items.all { isFinished(it) }
+        val stored = com.music.spotui.data.local.LocalAudiobookProgress.get(bookId)
+        val effectiveSaved = when {
+            stored != null -> stored
+            allFinished && items.isNotEmpty() -> {
+                val last = items.last()
+                com.music.spotui.data.local.LocalBookProgress(
+                    bookId = bookId,
+                    chapterUri = PodcastPrefs.normalizedEpisodeUrl(last.url),
+                    chapterTitle = last.title,
+                    positionMs = last.durationMs.toLong().coerceAtLeast(0L),
+                    durationMs = last.durationMs.toLong().coerceAtLeast(0L),
+                    updatedAt = 0L,
+                    finished = true,
+                )
+            }
+            else -> {
+                val activeChapter = items.firstOrNull { !isFinished(it) && PodcastPrefs.effectivePositionMs(it) > 0L }
+                    ?: items.firstOrNull { !isFinished(it) && items.any { ch -> isFinished(ch) } }
+                activeChapter?.let { ch ->
+                    com.music.spotui.data.local.LocalBookProgress(
+                        bookId = bookId,
+                        chapterUri = PodcastPrefs.normalizedEpisodeUrl(ch.url),
+                        chapterTitle = ch.title,
+                        positionMs = PodcastPrefs.effectivePositionMs(ch),
+                        durationMs = ch.durationMs.toLong().coerceAtLeast(0L),
+                        updatedAt = 0L,
+                        finished = false,
+                    )
+                }
+            }
+        }
+        val (resumeIdx, resumePos) = com.music.spotui.data.local.LocalAudiobookProgress.resolveResumeChapters(
+            chapterUris = uris,
+            chapterTitles = titles,
+            chapterDurations = durations,
+            saved = effectiveSaved,
+        )
+        val isDone = effectiveSaved?.finished == true || allFinished
+        val remainingMs = com.music.spotui.data.local.LocalAudiobookProgress.remainingChaptersMs(
+            chapterUris = uris,
+            chapterTitles = titles,
+            chapterDurations = durations,
+            totalDurationMs = totalMs,
+            saved = effectiveSaved,
+        )
+        val fraction = com.music.spotui.data.local.LocalAudiobookProgress.overallProgressFraction(
+            totalDurationMs = totalMs,
+            remainingMs = remainingMs,
+            finished = isDone,
+        )
+        val hasStarted = !isDone && effectiveSaved != null && (resumeIdx > 0 || resumePos > 0L)
+        return AudiobookResumeState(
+            bookId = bookId,
+            saved = effectiveSaved,
+            resumeIndex = resumeIdx,
+            resumePositionMs = resumePos,
+            totalDurationMs = totalMs,
+            remainingDurationMs = remainingMs,
+            progressFraction = fraction,
+            hasStarted = hasStarted,
+            finished = isDone,
+        )
+    }
+
+    fun markBookFinished(page: ShowPage, finishedBook: Boolean) {
+        val items = page.items
+        if (items.isEmpty()) return
+        val bookId = com.music.spotui.data.local.LocalAudiobookProgress.spotifyBookId(
+            page.contextUri.ifBlank { page.show.id },
+        )
+        val first = items.first()
+        val last = items.last()
+        com.music.spotui.data.local.LocalAudiobookProgress.markFinishedChapters(
+            bookId = bookId,
+            firstUri = PodcastPrefs.normalizedEpisodeUrl(first.url),
+            firstTitle = first.title,
+            firstDurationMs = first.durationMs.toLong(),
+            lastUri = PodcastPrefs.normalizedEpisodeUrl(last.url),
+            lastTitle = last.title,
+            lastDurationMs = last.durationMs.toLong(),
+            finished = finishedBook,
+        )
+    }
+
+    fun resetBookProgress(page: ShowPage) {
+        val bookId = com.music.spotui.data.local.LocalAudiobookProgress.spotifyBookId(
+            page.contextUri.ifBlank { page.show.id },
+        )
+        com.music.spotui.data.local.LocalAudiobookProgress.reset(bookId)
+    }
 }
+
+data class AudiobookResumeState(
+    val bookId: String,
+    val saved: com.music.spotui.data.local.LocalBookProgress?,
+    val resumeIndex: Int,
+    val resumePositionMs: Long,
+    val totalDurationMs: Long,
+    val remainingDurationMs: Long,
+    val progressFraction: Float,
+    val hasStarted: Boolean,
+    val finished: Boolean,
+)

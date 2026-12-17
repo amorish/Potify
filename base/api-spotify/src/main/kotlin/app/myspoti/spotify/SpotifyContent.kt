@@ -43,7 +43,10 @@ internal fun JsonElement.entity(path: String, op: String): JsonElement {
     return e
 }
 
-class SpotifySearch(private val gql: Gql) : Search {
+class SpotifySearch(
+    private val gql: Gql,
+    private val http: app.myspoti.spotify.gql.SpotifyHttp? = null,
+) : Search {
     private fun tabVars(query: String, offset: Int, limit: Int) = vars(
         "searchTerm" to query, "offset" to offset, "limit" to limit, "numberOfTopResults" to limit,
         "includeAudiobooks" to true, "includeAuthors" to true, "includePreReleases" to false,
@@ -70,8 +73,28 @@ class SpotifySearch(private val gql: Gql) : Search {
             "searchTerm" to query, "offset" to offset, "limit" to limit, "includeEpisodeContentRatingsV2" to true,
         )).at("data.searchV2.episodes"), offset) { episode(it.at("data")) }
 
-    override suspend fun audiobooks(query: String, offset: Int, limit: Int): Page<MediaCard> =
-        page(gql.query("searchAudiobooks", tabVars(query, offset, limit)).at("data.searchV2.audiobooks"), offset, ::card)
+    override suspend fun audiobooks(query: String, offset: Int, limit: Int): Page<MediaCard> {
+        val clean = query.trim()
+        if (clean.isBlank()) return Page(emptyList(), offset, 0, null)
+        val safeOffset = offset.coerceAtLeast(0)
+        val safeLimit = limit.coerceIn(1, 50)
+        val client = http
+        if (client != null) {
+            val webPage = try {
+                val q = java.net.URLEncoder.encode(clean, "UTF-8")
+                val url = "https://api.spotify.com/v1/search?q=$q&type=audiobook&market=from_token&offset=$safeOffset&limit=$safeLimit"
+                parseWebApiAudiobooksPage(client.getJson(url), safeOffset, safeLimit)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
+            if (webPage != null && (webPage.items.isNotEmpty() || safeOffset > 0)) {
+                return webPage
+            }
+        }
+        return page(gql.query("searchAudiobooks", tabVars(clean, safeOffset, limit)).at("data.searchV2.audiobooks"), safeOffset, ::card)
+    }
 
     override suspend fun users(query: String, offset: Int, limit: Int): Page<MediaCard> =
         page(gql.query("searchUsers", tabVars(query, offset, limit)).at("data.searchV2.users"), offset, ::card)
@@ -202,4 +225,35 @@ internal fun base62ToHex(id: String): String {
     val radix = java.math.BigInteger.valueOf(62)
     for (c in id) n = n.multiply(radix).add(java.math.BigInteger.valueOf(BASE62.indexOf(c).toLong()))
     return n.toString(16).padStart(32, '0')
+}
+
+/** Parses `GET /v1/search?type=audiobook` into a paginated [Page] of [MediaCard]s. */
+internal fun parseWebApiAudiobooksPage(rootJson: JsonElement?, fallbackOffset: Int, fallbackLimit: Int): Page<MediaCard>? {
+    val box = rootJson.at("audiobooks") ?: return null
+    val rawItems = box.list("items")
+    val items = rawItems.mapNotNull { item ->
+        val rawId = item.str("id")?.takeIf { it.isNotBlank() }
+        val uri = item.str("uri")?.takeIf { it.isNotBlank() } ?: rawId?.let { "spotify:audiobook:$it" } ?: return@mapNotNull null
+        val title = item.str("name")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+        val authors = item.list("authors").mapNotNull { it.str("name")?.trim()?.takeIf { n -> n.isNotEmpty() } }
+        val narrators = item.list("narrators").mapNotNull { it.str("name")?.trim()?.takeIf { n -> n.isNotEmpty() } }
+        val subtitle = authors.joinToString(", ").ifBlank { item.str("publisher") }
+        val desc = item.str("description")?.trim()?.ifBlank { null }
+        MediaCard(
+            uri = uri,
+            kind = app.myspoti.api.MediaKind.AUDIOBOOK,
+            title = title,
+            subtitle = subtitle,
+            images = images(item.list("images")),
+            description = desc,
+            trackCount = item.int("total_chapters"),
+            authors = authors,
+            narrators = narrators,
+        )
+    }
+    val offset = box.int("offset") ?: fallbackOffset
+    val total = box.int("total") ?: (offset + items.size)
+    val hasNext = box.str("next") != null || (rawItems.isNotEmpty() && offset + rawItems.size < total)
+    val nextOffset = if (hasNext && rawItems.isNotEmpty()) offset + rawItems.size else null
+    return Page(items = items, offset = offset, total = total, nextOffset = nextOffset)
 }

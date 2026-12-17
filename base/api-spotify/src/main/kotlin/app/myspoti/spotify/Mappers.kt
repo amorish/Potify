@@ -237,14 +237,18 @@ internal fun card(wrapper: JsonElement?): app.myspoti.api.MediaCard? {
         ?.ifBlank { null }
     val count = d.int("content.totalCount")
         ?: d.int("tracks.totalCount")
+        ?: d.int("chaptersV2.totalCount")
+        ?: d.int("chapters.totalCount")
         ?: d.int("totalLength")
         ?: d.int("count")
+    val authors = if (type == "Audiobook") d.list("authorsV2").mapNotNull { it.str("name") }.filter { it.isNotBlank() } else emptyList()
+    val narrators = if (type == "Audiobook") d.list("narratorsV2").mapNotNull { it.str("name") }.filter { it.isNotBlank() } else emptyList()
     val subtitle = when (type) {
         "Playlist" -> d.str("ownerV2.data.name") ?: desc
         "Album" -> artistRefs(d.obj("artists")).joinToString(", ") { it.name }.ifBlank { null }
         "Track" -> artistRefs(d.obj("artists")).joinToString(", ") { it.name }.ifBlank { null }
         "Podcast" -> d.str("publisher.name")
-        "Audiobook" -> d.list("authorsV2").mapNotNull { it.str("name") }.joinToString(", ").ifBlank { null }
+        "Audiobook" -> authors.joinToString(", ").ifBlank { null }
         "Episode", "Chapter" -> d.str("podcastV2.data.name")
             ?: d.str("audiobookV2.data.name")
             ?: d.list("authorsV2").mapNotNull { it.str("name") }.joinToString(", ").ifBlank { null }
@@ -285,6 +289,8 @@ internal fun card(wrapper: JsonElement?): app.myspoti.api.MediaCard? {
         durationMs = durationMs,
         releaseDate = releaseDate,
         previewUrl = previewUrl,
+        authors = authors,
+        narrators = narrators,
     )
 }
 

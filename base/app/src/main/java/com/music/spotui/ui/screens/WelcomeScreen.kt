@@ -45,6 +45,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -55,6 +56,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -104,7 +106,12 @@ private val WelcomeBg = Color(0xFF080A08)
  * highlights, and smooth spring entrance into onboarding ([onLogin]).
  */
 @Composable
-fun WelcomeScreen(onLogin: () -> Unit) {
+fun WelcomeScreen(
+    onLogin: () -> Unit,
+    onYouTubeContinue: () -> Unit = {},
+    initialYouTubeSignedIn: Boolean? = null,
+    onLaunchYouTubeSignIn: (() -> Unit)? = null,
+) {
     val reduce = com.music.spotui.ui.look.rememberReduceMotion()
     val logoAnim = remember { Animatable(if (reduce) 1f else 0f) }
     val copyAnim = remember { Animatable(if (reduce) 1f else 0f) }
@@ -131,54 +138,82 @@ fun WelcomeScreen(onLogin: () -> Unit) {
         }
     }
 
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val tv = remember { com.music.spotui.ui.tv.Tv.isTv(ctx) }
+    var ytSignedIn by remember(initialYouTubeSignedIn) { mutableStateOf(initialYouTubeSignedIn ?: false) }
+    if (initialYouTubeSignedIn == null) {
+        LaunchedEffect(Unit) {
+            ytSignedIn = runCatching { com.music.spotui.data.sync.YtMusicSyncClient.isSignedIn(ctx) }.getOrDefault(false)
+        }
+    }
+    val ytmLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult(),
+    ) { res ->
+        scope.launch {
+            val signed = runCatching { com.music.spotui.data.sync.YtMusicSyncClient.isSignedIn(ctx) }.getOrDefault(false)
+            ytSignedIn = signed || (res.resultCode == android.app.Activity.RESULT_OK &&
+                runCatching { com.music.spotui.data.sync.YtMusicSyncClient.isSignedIn(ctx) }.getOrDefault(false))
+        }
+    }
+
     Box(Modifier.fillMaxSize().background(WelcomeBg)) {
         WelcomeMosaicBackdrop(Modifier.fillMaxSize())
-        Box(Modifier.fillMaxSize().systemBarsPadding().padding(horizontal = 24.dp, vertical = 24.dp)) {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center,
-                modifier = Modifier.fillMaxWidth().align(Alignment.Center).padding(bottom = 128.dp),
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier
+                .fillMaxSize()
+                .systemBarsPadding()
+                .padding(horizontal = 24.dp, vertical = 20.dp),
+        ) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
             ) {
-                WelcomeRippleEmblem(
-                    entrance = logoAnim.value,
-                    reduceMotion = reduce,
-                    modifier = Modifier.size(168.dp),
-                )
-                Spacer(Modifier.height(6.dp))
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier.graphicsLayer {
-                        val v = copyAnim.value
-                        alpha = v
-                        translationY = (1f - v) * 14.dp.toPx()
-                    },
+                    verticalArrangement = Arrangement.Center,
+                    modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Text(
-                        stringResource(R.string.brand_name),
-                        color = AppText,
-                        fontFamily = AppSans,
-                        fontWeight = FontWeight.ExtraBold,
-                        fontSize = 38.sp,
-                        letterSpacing = (-0.8).sp,
+                    WelcomeRippleEmblem(
+                        entrance = logoAnim.value,
+                        reduceMotion = reduce,
+                        modifier = Modifier.size(160.dp),
                     )
-                    Spacer(Modifier.height(18.dp))
-                    Features()
+                    Spacer(Modifier.height(6.dp))
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.graphicsLayer {
+                            val v = copyAnim.value
+                            alpha = v
+                            translationY = (1f - v) * 14.dp.toPx()
+                        },
+                    ) {
+                        Text(
+                            stringResource(R.string.brand_name),
+                            color = AppText,
+                            fontFamily = AppSans,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 38.sp,
+                            letterSpacing = (-0.8).sp,
+                        )
+                        Spacer(Modifier.height(14.dp))
+                        Features()
+                    }
                 }
             }
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .align(Alignment.BottomCenter)
                     .graphicsLayer {
                         val v = ctaAnim.value
                         alpha = v
                         translationY = (1f - v) * 18.dp.toPx()
                     },
             ) {
-                val ctx = LocalContext.current
-                val tv = remember { com.music.spotui.ui.tv.Tv.isTv(ctx) }
-                val choosesAccount = Onboarding.welcomeChoosesAccount(tv)
                 val focus = remember { androidx.compose.ui.focus.FocusRequester() }
                 var focused by remember { mutableStateOf(false) }
                 if (tv) LaunchedEffect(Unit) { delay(300); runCatching { focus.requestFocus() } }
@@ -194,12 +229,83 @@ fun WelcomeScreen(onLogin: () -> Unit) {
                         .background(AppAccent),
                 ) {
                     Text(
-                        stringResource(if (choosesAccount) R.string.welcome_start else R.string.welcome_login),
+                        stringResource(R.string.welcome_login),
                         color = Color.Black,
                         fontFamily = AppSans,
                         fontWeight = FontWeight.Bold,
                         fontSize = 17.sp,
                     )
+                }
+                if (!tv) {
+                    var ytFocused by remember { mutableStateOf(false) }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center,
+                        modifier = Modifier
+                            .padding(top = 12.dp)
+                            .fillMaxWidth()
+                            .height(52.dp)
+                            .onFocusChanged { ytFocused = it.isFocused }
+                            .pressable(0.96f, onClick = {
+                                if (onLaunchYouTubeSignIn != null) onLaunchYouTubeSignIn()
+                                else ytmLauncher.launch(com.music.spotui.data.sync.YtMusicSignInActivity.intent(ctx))
+                            })
+                            .clip(RoundedCornerShape(50))
+                            .background(tone(0xFF131513))
+                            .border(
+                                width = if (ytFocused) 2.dp else 1.dp,
+                                color = when {
+                                    ytFocused -> Color.White
+                                    ytSignedIn -> AppAccent
+                                    else -> tone(0xFF2F342F)
+                                },
+                                shape = RoundedCornerShape(50),
+                            )
+                            .padding(horizontal = 20.dp),
+                    ) {
+                        Image(
+                            painter = painterResource(R.drawable.ic_yt_music_logo),
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            stringResource(if (ytSignedIn) R.string.welcome_youtube_connected else R.string.welcome_youtube_login),
+                            color = AppText,
+                            fontFamily = AppSans,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 15.sp,
+                        )
+                        if (ytSignedIn) {
+                            Spacer(Modifier.width(8.dp))
+                            Icon(
+                                Icons.Filled.Check,
+                                contentDescription = null,
+                                tint = AppAccent,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                    if (ytSignedIn) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .padding(top = 12.dp)
+                                .fillMaxWidth()
+                                .height(52.dp)
+                                .pressable(0.96f, onClick = onYouTubeContinue)
+                                .clip(RoundedCornerShape(50))
+                                .background(Color.White),
+                        ) {
+                            Text(
+                                stringResource(R.string.setup_continue),
+                                color = Color.Black,
+                                fontFamily = AppSans,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 16.sp,
+                            )
+                        }
+                    }
                 }
                 var passing by remember { mutableStateOf(false) }
                 var passFocused by remember { mutableStateOf(false) }
@@ -232,17 +338,15 @@ fun WelcomeScreen(onLogin: () -> Unit) {
                     )
                 }
                 if (passing) com.music.spotui.pass.PassReceiveDialog(onDismiss = { passing = false })
-                if (!choosesAccount) {
-                    Text(
-                        stringResource(R.string.welcome_privacy),
-                        color = AppMuted,
-                        fontFamily = AppSans,
-                        fontSize = 13.sp,
-                        lineHeight = 18.sp,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.padding(top = 14.dp),
-                    )
-                }
+                Text(
+                    stringResource(R.string.welcome_privacy),
+                    color = AppMuted,
+                    fontFamily = AppSans,
+                    fontSize = 13.sp,
+                    lineHeight = 18.sp,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(top = 14.dp),
+                )
             }
         }
     }

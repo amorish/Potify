@@ -1,5 +1,9 @@
 package com.music.spotui.ui.components
 
+import android.app.Activity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -12,20 +16,24 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -37,12 +45,16 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.myspoti.engine.R
 import app.myspoti.host.android.MyspotiRuntime
 import app.myspoti.host.android.SavedAccount
+import com.music.spotui.data.sync.LikedMusicSync
+import com.music.spotui.data.sync.YtMusicSignInActivity
+import com.music.spotui.data.sync.YtMusicSyncClient
 import com.music.spotui.di.Graph
 import com.music.spotui.di.SessionActions
 import com.music.spotui.ui.theme.AppAccent
 import com.music.spotui.ui.theme.AppMuted
 import com.music.spotui.ui.theme.AppText
 import com.music.spotui.ui.theme.tone
+import kotlinx.coroutines.launch
 
 private class AccountsLook(val text: Color, val muted: Color, val accent: Color, val destructive: Color, val dialog: Color)
 
@@ -126,6 +138,11 @@ fun AccountsList(onLeave: () -> Unit = {}, horizontalPadding: Dp = 20.dp) {
                 Text(stringResource(if (host.multiProfile) R.string.accounts_add_detail else R.string.accounts_add_single_detail), color = look.muted, fontSize = 12.5.sp)
             }
         }
+        HorizontalDivider(
+            color = tone(0xFF333333),
+            modifier = Modifier.padding(horizontal = horizontalPadding, vertical = 4.dp),
+        )
+        YouTubeAccountSection(horizontalPadding = horizontalPadding)
         Text(
             stringResource(if (host.multiProfile) R.string.accounts_footer else R.string.accounts_single_footer),
             color = look.muted, fontSize = 12.5.sp, lineHeight = 18.sp,
@@ -174,6 +191,86 @@ fun AccountsList(onLeave: () -> Unit = {}, horizontalPadding: Dp = 20.dp) {
         },
         dismissButton = { TextButton(onClick = { addSingle = false }) { Text(stringResource(R.string.add_to_playlist_button_cancel), color = look.text) } },
     )
+}
+
+/**
+ * YouTube Music account connection section shared between Settings -> Accounts and the Profile
+ * Accounts sheet: displays connection status, sign-in button, and disconnect control.
+ */
+@Composable
+fun YouTubeAccountSection(horizontalPadding: Dp = 20.dp) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var ytmSignedIn by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        ytmSignedIn = runCatching { YtMusicSyncClient.isSignedIn(ctx) }.getOrDefault(false)
+    }
+    val ytmLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { res ->
+        scope.launch {
+            val signed = runCatching { YtMusicSyncClient.isSignedIn(ctx) }.getOrDefault(false)
+            ytmSignedIn = signed || (res.resultCode == Activity.RESULT_OK &&
+                runCatching { YtMusicSyncClient.isSignedIn(ctx) }.getOrDefault(false))
+        }
+    }
+    YouTubeAccountRow(
+        signedIn = ytmSignedIn,
+        horizontalPadding = horizontalPadding,
+        onSignIn = { ytmLauncher.launch(YtMusicSignInActivity.intent(ctx)) },
+        onDisconnect = {
+            scope.launch {
+                LikedMusicSync.disable(ctx)
+                runCatching { YtMusicSyncClient.signOut(ctx) }
+                ytmSignedIn = false
+            }
+        },
+    )
+}
+
+@Composable
+internal fun YouTubeAccountRow(
+    signedIn: Boolean,
+    horizontalPadding: Dp = 20.dp,
+    onSignIn: () -> Unit,
+    onDisconnect: () -> Unit,
+) {
+    val look = accountsLook()
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(enabled = !signedIn, role = Role.Button, onClick = onSignIn)
+            .padding(start = horizontalPadding, end = (horizontalPadding - 8.dp).coerceAtLeast(4.dp), top = 10.dp, bottom = 10.dp),
+    ) {
+        Image(
+            painter = painterResource(R.drawable.ic_yt_music_logo),
+            contentDescription = null,
+            modifier = Modifier.size(44.dp).padding(8.dp),
+        )
+        Column(Modifier.weight(1f).padding(start = 14.dp)) {
+            Text(
+                text = stringResource(R.string.accounts_ytm_title),
+                color = look.text,
+                fontSize = 16.sp,
+                fontWeight = if (signedIn) FontWeight.Bold else FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = stringResource(if (signedIn) R.string.accounts_ytm_connected else R.string.accounts_ytm_not_signed_in),
+                color = if (signedIn) look.accent else look.muted,
+                fontSize = 12.5.sp,
+            )
+        }
+        TextButton(onClick = if (signedIn) onDisconnect else onSignIn) {
+            Text(
+                text = stringResource(if (signedIn) R.string.accounts_ytm_disconnect else R.string.accounts_ytm_sign_in),
+                color = if (signedIn) look.destructive else look.accent,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
+    }
 }
 
 /** The detail of the "Switch account" row behind the avatar: the other accounts kept, by name. */

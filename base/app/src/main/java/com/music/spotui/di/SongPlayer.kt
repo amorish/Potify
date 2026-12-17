@@ -589,7 +589,7 @@ object SongPlayer {
             if (uri.isBlank() || uri != now) return
             val pos = getCurrentPosition()
             p.edit().putLong("position", pos).apply()
-            if (uri.startsWith("spotify:episode:")) {
+            if (uri.startsWith("spotify:episode:") || uri.startsWith("spotify:chapter:")) {
                 val st = boundState
                 com.music.spotui.data.preferences.PodcastPrefs.recordEpisodePlayback(
                     uri = uri,
@@ -599,6 +599,15 @@ object SongPlayer {
                     durationMs = durationMs,
                     positionMs = pos,
                 )
+                if (uri.startsWith("spotify:chapter:")) {
+                    recordSpotifyAudiobookProgress(
+                        uri = uri,
+                        contextUri = _nowPlaying.value.contextUri,
+                        title = st?.title?.value.orEmpty(),
+                        positionMs = pos,
+                        durationMs = durationMs,
+                    )
+                }
             }
         }
     }
@@ -1010,6 +1019,15 @@ object SongPlayer {
                 durationMs = durationMs,
                 positionMs = positionMs,
             )
+            if (uri.startsWith("spotify:chapter:")) {
+                recordSpotifyAudiobookProgress(
+                    uri = uri,
+                    contextUri = s.contextUri.orEmpty(),
+                    title = song.title,
+                    positionMs = positionMs,
+                    durationMs = durationMs,
+                )
+            }
         }
         saveLastTrack(song, uri, liked, s.contextUri.orEmpty(), s.contextName.orEmpty(), queue = spotifyQueueOf(id))
         trackListen(uri, song, com.music.spotui.data.local.ListenHistory.Source.SPOTIFY, playing)
@@ -3014,6 +3032,55 @@ object SongPlayer {
         (LocalPlayer.active.value && !routing && LocalPlayer.current()?.speech == true) ||
         (restoredLocal && restoredSpeech)
 
+    /** True when playing an audiobook (local, public-domain/open, or Spotify audiobook chapter). */
+    val isAudiobook: Boolean get() {
+        val np = _nowPlaying.value
+        if (np.contextUri.startsWith(com.music.spotui.data.local.LocalAudiobookProgress.CONTEXT_PREFIX)) return true
+        if (np.uri.startsWith("spotify:chapter:") || np.contextUri.startsWith("spotify:audiobook:")) return true
+        if (LocalPlayer.active.value && !routing && LocalPlayer.current()?.isAudiobook == true) return true
+        val norm = com.music.spotui.data.preferences.PodcastPrefs.normalizedEpisodeUrl(np.uri)
+        return contextRegistry[norm]?.startsWith("spotify:audiobook:") == true
+    }
+
+    /** Returns the [com.music.spotui.data.local.LocalAudiobookProgress] bookId for the currently playing audiobook, or null. */
+    fun audiobookBookIdForNowPlaying(): String? {
+        val np = _nowPlaying.value
+        if (np.contextUri.startsWith(com.music.spotui.data.local.LocalAudiobookProgress.CONTEXT_PREFIX)) {
+            return np.contextUri.removePrefix(com.music.spotui.data.local.LocalAudiobookProgress.CONTEXT_PREFIX).takeIf { it.isNotBlank() }
+        }
+        val norm = com.music.spotui.data.preferences.PodcastPrefs.normalizedEpisodeUrl(np.uri)
+        val bookCtx = np.contextUri.takeIf { it.startsWith("spotify:audiobook:") }
+            ?: contextRegistry[norm]?.takeIf { it.startsWith("spotify:audiobook:") || it.startsWith("spotify:show:") }
+        if (bookCtx != null && (np.uri.startsWith("spotify:chapter:") || np.contextUri.startsWith("spotify:audiobook:"))) {
+            return com.music.spotui.data.local.LocalAudiobookProgress.spotifyBookId(bookCtx)
+        }
+        return null
+    }
+
+    private fun recordSpotifyAudiobookProgress(
+        uri: String,
+        contextUri: String,
+        title: String,
+        positionMs: Long,
+        durationMs: Long,
+    ) {
+        if (!uri.startsWith("spotify:chapter:") || title.isBlank()) return
+        val normChapter = com.music.spotui.data.preferences.PodcastPrefs.normalizedEpisodeUrl(uri)
+        val resolvedContext = contextUri.takeIf { it.startsWith("spotify:audiobook:") }
+            ?: _nowPlaying.value.contextUri.takeIf { it.startsWith("spotify:audiobook:") }
+            ?: contextRegistry[normChapter]
+            ?: return
+        val bookId = com.music.spotui.data.local.LocalAudiobookProgress.spotifyBookId(resolvedContext)
+        if (bookId.isBlank()) return
+        com.music.spotui.data.local.LocalAudiobookProgress.save(
+            bookId = bookId,
+            chapterUri = normChapter,
+            chapterTitle = title,
+            positionMs = positionMs,
+            durationMs = durationMs,
+        )
+    }
+
     fun lyricsTrack(s: SongsModel) = com.music.spotui.data.api.LyricsApi.Track(
         trackId = s.spotifyTrackId, title = s.title, artist = s.singer, album = s.album,
         durationMs = s.durationMs.toLong().takeIf { it > 0 } ?: durationMs, coverUrl = s.coverUri,
@@ -3640,17 +3707,18 @@ object SongPlayer {
     private var sleepFade: kotlinx.coroutines.Job? = null
     private var sleepTrackId: String? = null
 
-    /** [minutes] null = off, 0 = at the end of the current track. */
+    /** [minutes] null = off, 0 = at the end of the current track/chapter. */
     fun setSleepTimer(minutes: Int?) {
         main.removeCallbacks(sleepRunnable)
         main.removeCallbacks(sleepFadeRunnable)
         main.removeCallbacks(endOfTrackWatch)
         sleepFade?.cancel(); sleepFade = null   // a fade under way ends with the volume back, the song going on
         sleepTrackId = null
+        LocalPlayer.setPauseAtChapterEnd(minutes == 0 && LocalPlayer.active.value && !com.music.spotui.cast.CastPlayback.active)
         when {
             minutes == null -> _sleepEndsAt.value = null
             minutes == 0 -> {
-                // Any source (song, episode, local file, repeat one): the uri and the clock.
+                // Any source (song, episode, chapter, local file, repeat one): the uri and the clock.
                 sleepTrackId = _nowPlaying.value.uri.ifBlank { currentTrackId }
                 _sleepEndsAt.value = -1L
                 main.removeCallbacks(endOfTrackWatch); main.post(endOfTrackWatch)
@@ -3661,6 +3729,25 @@ object SongPlayer {
                 main.postDelayed(sleepFadeRunnable, (minutes * 60_000L - SLEEP_FADE_MS).coerceAtLeast(0L))
             }
         }
+    }
+
+    val sleepTimerIsEndOfChapter: Boolean get() = _sleepEndsAt.value == -1L
+
+    /** Remaining ms on timed sleep timer, or null if off / end-of-chapter mode. */
+    fun sleepRemainingMs(): Long? {
+        val endsAt = _sleepEndsAt.value ?: return null
+        if (endsAt <= 0L) return null
+        return (endsAt - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
+    }
+
+    /** Consumes an active end-of-chapter sleep timer once Media3 reports natural chapter end. */
+    internal fun consumeEndOfChapterSleep(): Boolean {
+        if (sleepTrackId == null || _sleepEndsAt.value != -1L) return false
+        sleepTrackId = null
+        _sleepEndsAt.value = null
+        main.removeCallbacks(endOfTrackWatch)
+        pauseSilently()
+        return true
     }
 
     /**
@@ -3778,13 +3865,32 @@ object SongPlayer {
         _abLoop.value = AbLoopState()
     }
 
-    /** "End of track": pauses just before the item ends, or as soon as another one plays. */
+    /** "End of track / End of chapter": uses Media3 natural completion on LocalPlayer (protecting skip-silence tails). */
     private val endOfTrackWatch = object : Runnable {
         override fun run() {
             val t = sleepTrackId ?: return
             val uri = _nowPlaying.value.uri.ifBlank { currentTrackId }
-            val duration = getDuration()
             val moved = uri.isNotBlank() && uri != t
+            if (LocalPlayer.active.value && !com.music.spotui.cast.CastPlayback.active) {
+                val pos = getCurrentPosition()
+                val chapterEnd = LocalPlayer.currentChapterEndMs(pos)
+                val remaining = chapterEnd?.let { it - pos }
+                if (remaining != null) {
+                    LocalPlayer.updateChapterEndGuard(remaining)
+                }
+                val singleFileChapterBoundary = LocalPlayer.isSingleStreamMultiChapter() &&
+                    isPlaying() && remaining != null && remaining <= 150L
+                if (moved || singleFileChapterBoundary) {
+                    sleepTrackId = null
+                    _sleepEndsAt.value = null
+                    LocalPlayer.setPauseAtChapterEnd(false)
+                    pauseSilently()
+                    return
+                }
+                main.postDelayed(this, 250)
+                return
+            }
+            val duration = getDuration()
             val atEnd = duration > 0 && isPlaying() && getCurrentPosition() >= duration - END_OF_TRACK_MARGIN_MS
             if (moved || atEnd) {
                 sleepTrackId = null

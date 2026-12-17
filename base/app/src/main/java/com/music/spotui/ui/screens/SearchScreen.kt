@@ -15,16 +15,16 @@ import androidx.compose.ui.res.stringResource
 
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -36,6 +36,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -43,8 +44,10 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.Radio
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
@@ -181,17 +184,24 @@ fun SumUpSearchScreen(
     val openAudiobooks by searchViewModel.openAudiobooks.collectAsState()
     val openAudiobooksLoading by searchViewModel.openAudiobooksLoading.collectAsState()
     val localAudiobooks by searchViewModel.localAudiobooks.collectAsState()
+    val audiobookCatalog by searchViewModel.audiobookCatalog.collectAsState()
+    val audiobookCatalogLoading by searchViewModel.audiobookCatalogLoading.collectAsState()
+    val audiobookCatalogError by searchViewModel.audiobookCatalogError.collectAsState()
+    val audiobookNextOffset by searchViewModel.audiobookNextOffset.collectAsState()
+    val audiobookLoadingMore by searchViewModel.audiobookLoadingMore.collectAsState()
+    val savedSpotifyBooks = remember(audiobookCatalog) { audiobookCatalog.filter { it.saved } }
+    val catalogSpotifyBooks = remember(audiobookCatalog) { audiobookCatalog.filterNot { it.saved } }
     val mixed = remember(results, ytResults, source, filter) { mergeSearchRows(results, ytResults, source, filter) }
     // Profiles are searched only when their chip is on (Spotify keeps them out of Top).
     val profiles by androidx.compose.runtime.produceState(emptyList<app.myspoti.api.MediaCard>(), text, filter, source) {
         value = emptyList()
-        if (source == SearchSource.YouTube || source == SearchSource.Radio || filter != SearchFilter.Profiles || text.isBlank()) return@produceState
+        if (source == SearchSource.YouTube || source == SearchSource.Radio || source == SearchSource.Audiobooks || filter != SearchFilter.Profiles || text.isBlank()) return@produceState
         kotlinx.coroutines.delay(250)
         value = runCatching { app.myspoti.host.android.MyspotiRuntime.api.search.users(text.trim(), limit = 30).items }.getOrDefault(emptyList())
     }
     val suggestions by androidx.compose.runtime.produceState(emptyList<String>(), text, source) {
         value = emptyList()
-        if (source == SearchSource.YouTube || source == SearchSource.Radio || text.isBlank()) return@produceState
+        if (source == SearchSource.YouTube || source == SearchSource.Radio || source == SearchSource.Audiobooks || text.isBlank()) return@produceState
         kotlinx.coroutines.delay(300)
         value = runCatching { app.myspoti.host.android.MyspotiRuntime.api.search.suggestions(text.trim(), 6) }.getOrDefault(emptyList())
             .filter { !it.equals(text.trim(), ignoreCase = true) }
@@ -223,6 +233,7 @@ fun SumUpSearchScreen(
                     SearchSource.Spotify -> R.string.search_header_field_hint
                     SearchSource.YouTube -> R.string.search_hint_youtube
                     SearchSource.Radio -> R.string.search_hint_radio
+                    SearchSource.Audiobooks -> R.string.search_hint_audiobooks
                 }
                 SearchStickyBar(
                     text = text,
@@ -300,7 +311,7 @@ fun SumUpSearchScreen(
                     val song = item.toSong()
                     if (song != null) com.music.spotui.ui.components.SwipeToQueue(song, content = row) else row()
                 }
-            } else if (source == SearchSource.YouTube || source == SearchSource.Radio) {
+            } else if (source == SearchSource.YouTube || source == SearchSource.Radio || source == SearchSource.Audiobooks) {
                 item {
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
@@ -309,7 +320,13 @@ fun SumUpSearchScreen(
                             .padding(horizontal = 24.dp, vertical = 48.dp),
                     ) {
                         Text(
-                            text = stringResource(if (source == SearchSource.Radio) R.string.search_hint_radio else R.string.search_hint_youtube),
+                            text = stringResource(
+                                when (source) {
+                                    SearchSource.Radio -> R.string.search_hint_radio
+                                    SearchSource.Audiobooks -> R.string.search_hint_audiobooks
+                                    else -> R.string.search_hint_youtube
+                                },
+                            ),
                             color = AppText,
                             fontSize = 18.sp,
                             fontWeight = FontWeight.Bold,
@@ -317,10 +334,10 @@ fun SumUpSearchScreen(
                         )
                         Spacer(Modifier.height(6.dp))
                         Text(
-                            text = if (source == SearchSource.Radio) {
-                                stringResource(R.string.live_radio_subtitle)
-                            } else {
-                                stringResource(R.string.youtube_videos_section_title) + " • " + stringResource(R.string.youtube_station_button)
+                            text = when (source) {
+                                SearchSource.Radio -> stringResource(R.string.live_radio_subtitle)
+                                SearchSource.Audiobooks -> stringResource(R.string.search_audiobooks_subtitle)
+                                else -> stringResource(R.string.youtube_videos_section_title) + " • " + stringResource(R.string.youtube_station_button)
                             },
                             color = AppMuted,
                             fontSize = 13.sp,
@@ -338,6 +355,90 @@ fun SumUpSearchScreen(
                         else navController.navigate(categoryRoute(genre, title))
                     }
                 }
+            }
+        } else if (source == SearchSource.Audiobooks) {
+            val anyAudiobooks = localAudiobooks.isNotEmpty() || audiobookCatalog.isNotEmpty() || openAudiobooks.isNotEmpty()
+            if (!anyAudiobooks) {
+                item {
+                    SearchAudiobookStatus(
+                        query = text,
+                        loading = audiobookCatalogLoading || openAudiobooksLoading,
+                        failed = audiobookCatalogError,
+                        onRetry = { searchViewModel.retry() },
+                    )
+                }
+            }
+            // 1. Local audiobooks first
+            items(localAudiobooks.size, key = { i -> "ab-local:${localAudiobooks[i].id}:$i" }) { i ->
+                val book = localAudiobooks[i]
+                SearchDedicatedLocalAudiobookRow(book) {
+                    dismissKeyboard()
+                    navController.navigate(localAudiobookRoute(book.id))
+                }
+            }
+            // 2. Saved Spotify audiobooks already in the user's library
+            items(savedSpotifyBooks.size, key = { i -> "ab-saved:${savedSpotifyBooks[i].id}:$i" }) { i ->
+                val book = savedSpotifyBooks[i]
+                SearchDedicatedSpotifyAudiobookRow(book, savedInLibrary = true) {
+                    dismissKeyboard()
+                    navController.navigate(showRoute(book.id, book.name))
+                }
+            }
+            // 3. Other Spotify catalog audiobooks
+            items(catalogSpotifyBooks.size, key = { i -> "ab-spotify:${catalogSpotifyBooks[i].id}:$i" }) { i ->
+                val book = catalogSpotifyBooks[i]
+                SearchDedicatedSpotifyAudiobookRow(book, savedInLibrary = false) {
+                    dismissKeyboard()
+                    navController.navigate(showRoute(book.id, book.name))
+                }
+            }
+            if (audiobookNextOffset != null && text.isNotBlank()) {
+                item(key = "ab-load-more") {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                    ) {
+                        OutlinedButton(
+                            onClick = { searchViewModel.loadMoreAudiobooks() },
+                            enabled = !audiobookLoadingMore,
+                            border = BorderStroke(1.dp, tone(0xFF3A3A3A)),
+                            shape = RoundedCornerShape(20.dp),
+                        ) {
+                            if (audiobookLoadingMore) {
+                                CircularProgressIndicator(
+                                    color = AppAccent,
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Spacer(Modifier.width(8.dp))
+                            }
+                            Text(
+                                text = stringResource(R.string.search_audiobooks_load_more),
+                                color = AppText,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                    }
+                }
+            }
+            // 4. Open / public-domain audiobooks
+            items(openAudiobooks.size, key = { i -> "ab-open:${openAudiobooks[i].id}:$i" }) { i ->
+                val book = openAudiobooks[i]
+                OpenAudiobookSearchRow(
+                    book = book,
+                    onOpen = {
+                        dismissKeyboard()
+                        com.music.spotui.data.audiobooks.OpenAudiobookClient.remember(book)
+                        navController.navigate(com.music.spotui.ui.navigation.openAudiobookRoute(book.id))
+                    },
+                    onQuickPlay = {
+                        dismissKeyboard()
+                        com.music.spotui.data.audiobooks.OpenAudiobookPlayback.playBook(context, book)
+                    },
+                )
             }
         } else if (source == SearchSource.Radio) {
             if (radioResults.isEmpty()) item {
@@ -620,6 +721,40 @@ enum class SearchSource(@androidx.annotation.StringRes val label: Int) {
     Spotify(R.string.search_source_spotify),
     YouTube(R.string.search_source_youtube),
     Radio(R.string.search_source_radio),
+    Audiobooks(R.string.search_source_audiobooks),
+}
+
+@Composable
+private fun SearchAudiobookStatus(query: String, loading: Boolean, failed: Boolean, onRetry: () -> Unit) {
+    val mode = when {
+        loading -> 0
+        failed -> 1
+        else -> 2
+    }
+    Crossfade(
+        targetState = mode,
+        animationSpec = tween(220),
+        label = "search_audiobook_status",
+    ) { state ->
+        when (state) {
+            0 -> com.music.spotui.ui.components.SkeletonList(
+                count = 7,
+                modifier = Modifier.padding(top = 12.dp),
+            )
+            1 -> Column(Modifier.fillMaxWidth().padding(24.dp, 40.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                com.music.spotui.ui.components.ErrorRetry(stringResource(R.string.search_failed), Modifier.padding(0.dp), onRetry)
+            }
+            else -> Column(Modifier.fillMaxWidth().padding(24.dp, 40.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(
+                    stringResource(R.string.search_audiobooks_empty, query.trim()),
+                    color = AppText,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center,
+                )
+            }
+        }
+    }
 }
 
 /** The search filter chips (official labels). Podcasts shows shows + episodes. */
@@ -675,7 +810,7 @@ internal fun mergeSearchRows(
     filter: SearchFilter,
 ): List<SearchRow> {
     if (source == SearchSource.Spotify) return filterSearchResults(results, filter)
-    if (source == SearchSource.Radio) return emptyList()
+    if (source == SearchSource.Radio || source == SearchSource.Audiobooks) return emptyList()
     if (source == SearchSource.YouTube) {
         return when (filter) {
             SearchFilter.Top -> mixYouTubeResults(ytResults)
@@ -752,15 +887,14 @@ private fun filterSearchResults(results: SearchResults, filter: SearchFilter): L
 
 @Composable
 private fun SearchSourceBar(selected: SearchSource, onSelect: (SearchSource) -> Unit) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 2.dp),
+    LazyRow(
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 2.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth(),
     ) {
-        SearchSource.entries.forEach { src ->
+        items(SearchSource.entries.size) { idx ->
+            val src = SearchSource.entries[idx]
             val on = src == selected
             Box(
                 contentAlignment = Alignment.Center,
@@ -790,8 +924,8 @@ private fun SearchFilterChips(selected: SearchFilter, source: SearchSource, onSe
         modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
     ) {
         val filters = when (source) {
-            SearchSource.Radio -> emptyList()
-            SearchSource.YouTube -> listOf(SearchFilter.Top, SearchFilter.Songs, SearchFilter.Artists, SearchFilter.Videos, SearchFilter.Audiobooks)
+            SearchSource.Radio, SearchSource.Audiobooks -> emptyList()
+            SearchSource.YouTube -> listOf(SearchFilter.Top, SearchFilter.Songs, SearchFilter.Artists, SearchFilter.Videos)
             SearchSource.Spotify -> SearchFilter.entries.filter {
                 it != SearchFilter.Videos && (it != SearchFilter.Podcasts || com.music.spotui.data.api.Features.PODCASTS)
             }
@@ -1087,6 +1221,154 @@ internal fun SearchLocalAudiobookRow(book: com.music.spotui.data.local.LocalAudi
                 maxLines = 1,
                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
             )
+        }
+    }
+}
+
+@Composable
+private fun AudiobookSourceBadge(label: String, emphasized: Boolean = false) {
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .clip(RoundedCornerShape(6.dp))
+            .background(if (emphasized) AppAccent.copy(alpha = 0.2f) else tone(0xFF282828))
+            .padding(horizontal = 7.dp, vertical = 2.dp),
+    ) {
+        Text(
+            text = label,
+            color = if (emphasized) AppAccent else AppMuted,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+        )
+    }
+}
+
+@OptIn(ExperimentalGlideComposeApi::class)
+@Composable
+internal fun SearchDedicatedLocalAudiobookRow(
+    book: com.music.spotui.data.local.LocalAudiobook,
+    onClick: () -> Unit,
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .pressable(0.96f) { onClick() }
+            .fillMaxWidth()
+            .padding(16.dp, 8.dp),
+    ) {
+        GlideImage(
+            modifier = Modifier
+                .padding(end = 10.dp)
+                .size(52.dp)
+                .clip(RoundedCornerShape(6.dp)),
+            model = book.artUri,
+            contentScale = ContentScale.Crop,
+            failure = placeholder(R.drawable.local_files_cover),
+            loading = placeholder(R.drawable.placeholder),
+            contentDescription = book.title,
+        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = book.title,
+                color = AppText,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            )
+            val details = buildList {
+                if (book.author.isNotBlank()) add(book.author)
+                if (book.chapters.isNotEmpty()) {
+                    add(androidx.compose.ui.res.pluralStringResource(R.plurals.local_audiobook_chapters_count, book.chapters.size, book.chapters.size))
+                }
+                if (book.totalDurationMs > 0L) add(formatReadableDuration(book.totalDurationMs))
+            }.joinToString(" • ")
+            if (details.isNotBlank()) {
+                Text(
+                    text = details,
+                    color = AppMuted,
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 2.dp),
+                )
+            }
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.padding(top = 4.dp),
+            ) {
+                AudiobookSourceBadge(stringResource(R.string.search_audiobook_badge_local), emphasized = true)
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalGlideComposeApi::class)
+@Composable
+internal fun SearchDedicatedSpotifyAudiobookRow(
+    book: com.music.spotui.data.entity.PodcastModel,
+    savedInLibrary: Boolean,
+    onClick: () -> Unit,
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .pressable(0.96f) { onClick() }
+            .fillMaxWidth()
+            .padding(16.dp, 8.dp),
+    ) {
+        GlideImage(
+            modifier = Modifier
+                .padding(end = 10.dp)
+                .size(52.dp)
+                .clip(RoundedCornerShape(6.dp)),
+            model = book.coverUri,
+            contentScale = ContentScale.Crop,
+            failure = placeholder(R.drawable.placeholder),
+            loading = placeholder(R.drawable.placeholder),
+            contentDescription = book.name,
+        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = book.name,
+                color = AppText,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            )
+            val authorText = book.authors.joinToString(", ").ifBlank { book.publisher }
+            val narratorText = book.narrators.joinToString(", ")
+            val details = buildList {
+                if (authorText.isNotBlank()) add(authorText)
+                if (narratorText.isNotBlank()) add(stringResource(R.string.show_narrators, narratorText))
+                if (book.chapterCount > 0) {
+                    add(androidx.compose.ui.res.pluralStringResource(R.plurals.local_audiobook_chapters_count, book.chapterCount, book.chapterCount))
+                }
+                if (book.durationMs > 0L) add(formatReadableDuration(book.durationMs))
+            }.joinToString(" • ")
+            if (details.isNotBlank()) {
+                Text(
+                    text = details,
+                    color = AppMuted,
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 2.dp),
+                )
+            }
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.padding(top = 4.dp),
+            ) {
+                if (savedInLibrary) {
+                    AudiobookSourceBadge(stringResource(R.string.audiobook_library_saved), emphasized = true)
+                }
+                AudiobookSourceBadge(stringResource(R.string.search_audiobook_badge_spotify), emphasized = false)
+            }
         }
     }
 }

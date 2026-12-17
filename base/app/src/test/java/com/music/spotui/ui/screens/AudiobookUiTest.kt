@@ -37,6 +37,8 @@ class AudiobookUiTest {
 
     @Before
     fun setup() {
+        com.music.spotui.di.Graph::class.java.getDeclaredField("app").apply { isAccessible = true }
+            .set(null, org.robolectric.RuntimeEnvironment.getApplication())
         LocalAudiobookProgress.resetForTest()
     }
 
@@ -115,5 +117,103 @@ class AudiobookUiTest {
         rule.onNodeWithText(rule.activity.getString(R.string.local_audiobook_resume)).assertIsDisplayed()
         rule.onNodeWithText(rule.activity.getString(R.string.open_audiobook_download)).assertIsDisplayed()
         rule.onNodeWithText(rule.activity.getString(R.string.open_audiobook_bookmarks)).assertIsDisplayed()
+    }
+
+    @Test
+    fun audiobookHeaderShowsRemainingTimeAndResumeButtonAndChapterRowJumps() {
+        var resumed = 0
+        var chapterTapped = 0
+        val resumeState = com.music.spotui.ui.viewmodel.AudiobookResumeState(
+            bookId = "spotify:audiobook:dune",
+            resumeIndex = 1,
+            resumePositionMs = 300_000L,
+            hasStarted = true,
+            finished = false,
+            totalDurationMs = 7_200_000L,
+            remainingDurationMs = 5_400_000L,
+            progressFraction = 0.25f,
+            saved = null,
+        )
+        val chapter = com.music.spotui.data.entity.SongsModel(
+            id = 1,
+            title = "Chapter 2: Arrakis",
+            album = "Dune",
+            singer = "Frank Herbert",
+            coverUri = "",
+            url = "chapter:ch2",
+            durationMs = 1_800_000,
+        )
+
+        rule.setContent {
+            SpotuiTheme {
+                androidx.compose.foundation.layout.Column {
+                    Header(
+                        navController = rememberNavController(),
+                        show = com.music.spotui.data.entity.PodcastModel(
+                            id = "dune",
+                            name = "Dune",
+                            publisher = "Frank Herbert",
+                            coverUri = "",
+                            authors = listOf("Frank Herbert"),
+                            narrators = listOf("Simon Vance"),
+                            audiobook = true,
+                        ),
+                        fallbackName = "Dune",
+                        cover = "",
+                        audiobook = true,
+                        following = false,
+                        onFollow = {},
+                        chapterCount = 10,
+                        resumeState = resumeState,
+                        resumeChapterLabel = "Chapter 2: Arrakis",
+                        isPlayingThisBook = false,
+                        onResumeOrPlay = { resumed++ },
+                    )
+                    AudiobookChapterRow(
+                        index = 1,
+                        chapter = chapter,
+                        current = false,
+                        isResumeTarget = true,
+                        finished = false,
+                        progressFraction = 0.3f,
+                        resumeOffsetMs = 300_000L,
+                        onPlay = { chapterTapped++ },
+                        onMenu = {},
+                    )
+                }
+            }
+        }
+        rule.waitForIdle()
+
+        rule.onNodeWithText("Dune").assertIsDisplayed()
+        rule.onNodeWithText("Frank Herbert").assertIsDisplayed()
+        rule.onNodeWithText(rule.activity.getString(R.string.local_audiobook_resume)).assertIsDisplayed().performClick()
+        assertEquals(1, resumed)
+
+        rule.onNodeWithText("Chapter 2: Arrakis").assertIsDisplayed().performClick()
+        assertEquals(1, chapterTapped)
+    }
+
+    @Test
+    fun sleepTimerSheetDisplaysAudiobookPresetsAndEndOfChapterOption() {
+        var pickedMinutes: Int? = -99
+        rule.setContent {
+            SpotuiTheme {
+                com.music.spotui.ui.components.SleepTimerSheetContent(
+                    active = true,
+                    isSpeech = true,
+                    isAudiobook = true,
+                    waitingEndOfChapter = false,
+                    remainingMs = 420_000L,
+                    onPickMinutes = { pickedMinutes = it },
+                )
+            }
+        }
+        rule.waitForIdle()
+
+        rule.onNodeWithText(rule.activity.getString(R.string.mute_chat_duration_one_hour)).assertIsDisplayed()
+        rule.onNodeWithText(rule.activity.getString(R.string.context_menu_sleep_timer_turn_off)).assertIsDisplayed()
+        rule.onNodeWithText(rule.activity.getString(R.string.sleep_timer_end_of_chapter)).assertIsDisplayed().performClick()
+        assertEquals(0, pickedMinutes)
     }
 }

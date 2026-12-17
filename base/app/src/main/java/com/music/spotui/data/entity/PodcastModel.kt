@@ -22,6 +22,9 @@ data class PodcastModel(
     val narrators: List<String> = emptyList(),
     /** The page is a book: its items are chapters, not episodes. */
     val audiobook: Boolean = false,
+    /** Audiobooks: chapter count & total duration when known from search/detail metadata. */
+    val chapterCount: Int = 0,
+    val durationMs: Long = 0L,
 ) {
     constructor() : this("", "", "", "")
 

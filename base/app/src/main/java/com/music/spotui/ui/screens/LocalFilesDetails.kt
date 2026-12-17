@@ -666,10 +666,12 @@ fun LocalAudiobookScreen(navController: NavController, bookId: String) {
     Box(Modifier.fillMaxSize().background(PageFill)) {
         if (book != null) {
             val saved = LocalAudiobookProgress.progress[book.id]
+            val bookmarks = LocalAudiobookProgress.bookmarks[book.id].orEmpty()
             val (resumeIdx, resumePos) = LocalAudiobookProgress.resolveResume(book, saved)
             val fraction = LocalAudiobookProgress.progressFraction(book, saved)
             val remaining = LocalAudiobookProgress.remainingMs(book, saved)
             val hasStarted = saved != null && !saved.finished && (resumeIdx > 0 || resumePos > 0L)
+            var tab by remember { mutableStateOf(0) }
 
             LazyColumn(
                 contentPadding = PaddingValues(bottom = bottomBarsSpace()),
@@ -767,68 +769,146 @@ fun LocalAudiobookScreen(navController: NavController, bookId: String) {
                         }
                     }
                 }
-                item(key = "ch-hdr") {
-                    Text(
-                        stringResource(R.string.local_audiobook_chapters_header),
-                        color = AppText, fontSize = 16.sp, fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                    )
-                }
-                itemsIndexed(book.chapters, key = { _, ch -> "ch:${ch.id}" }) { index, ch ->
-                    val current = playingThisBook && np.uri == "local:${ch.id}"
-                    val isResumeTarget = !playingThisBook && hasStarted && index == resumeIdx
-                    val isChapterDone = saved?.finished == true || (hasStarted && index < resumeIdx)
+                item(key = "tabs") {
                     Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.fillMaxWidth().pressable(0.97f) {
-                            LocalPlayer.play(book.chapters, index, context = book.title, contextUri = ctxUri, startMs = 0L)
-                        }.padding(horizontal = 16.dp, vertical = 12.dp),
                     ) {
-                        Text(
-                            (index + 1).toString(),
-                            color = if (current || isResumeTarget) AppAccent else AppMuted,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Medium,
-                            modifier = Modifier.width(30.dp),
-                        )
-                        Column(Modifier.weight(1f)) {
+                        TabLabel(
+                            text = stringResource(R.string.show_tab_chapters),
+                            selected = tab == 0,
+                            modifier = Modifier.weight(1f),
+                        ) { tab = 0 }
+                        val bmLabel = if (bookmarks.isNotEmpty()) {
+                            "${stringResource(R.string.open_audiobook_bookmarks)} (${bookmarks.size})"
+                        } else {
+                            stringResource(R.string.open_audiobook_bookmarks)
+                        }
+                        TabLabel(
+                            text = bmLabel,
+                            selected = tab == 1,
+                            modifier = Modifier.weight(1f),
+                        ) { tab = 1 }
+                    }
+                }
+                if (tab == 1) {
+                    if (bookmarks.isEmpty()) {
+                        item(key = "bm-empty") {
                             Text(
-                                ch.title.ifBlank { stringResource(R.string.local_audiobook_chapter_index, index + 1) },
-                                color = if (current || isResumeTarget) AppAccent else AppText,
-                                fontSize = 15.sp,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
+                                stringResource(R.string.open_audiobook_bookmarks_empty),
+                                color = AppMuted,
+                                fontSize = 13.sp,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
                             )
-                            if (isResumeTarget && resumePos > 0L) {
+                        }
+                    } else {
+                        items(bookmarks, key = { "bm:${it.id}" }) { bm ->
+                            AudiobookBookmarkRow(
+                                bookmark = bm,
+                                onJump = {
+                                    val targetIdx = book.chapters.indexOfFirst { ch ->
+                                        "local:${ch.id}" == bm.chapterUri ||
+                                            ch.uri.toString() == bm.chapterUri ||
+                                            ch.title.equals(bm.chapterTitle, ignoreCase = true)
+                                    }.coerceAtLeast(0)
+                                    LocalPlayer.play(
+                                        book.chapters,
+                                        targetIdx,
+                                        context = book.title,
+                                        contextUri = ctxUri,
+                                        startMs = bm.positionMs,
+                                    )
+                                },
+                                onDelete = { LocalAudiobookProgress.removeBookmark(book.id, bm.id) },
+                            )
+                        }
+                    }
+                } else {
+                    itemsIndexed(book.chapters, key = { _, ch -> "ch:${ch.id}" }) { index, ch ->
+                        val current = playingThisBook && np.uri == "local:${ch.id}"
+                        val isResumeTarget = !playingThisBook && hasStarted && index == resumeIdx
+                        val isChapterDone = saved?.finished == true || (hasStarted && index < resumeIdx)
+                        val chFraction = LocalAudiobookProgress.chapterProgressFraction(
+                            chapterUri = ch.uri.toString(),
+                            chapterDurationMs = ch.durationMs,
+                            saved = saved,
+                            chapterDone = isChapterDone,
+                        ).let { frac ->
+                            if (frac > 0f) frac
+                            else LocalAudiobookProgress.chapterProgressFraction(
+                                chapterUri = "local:${ch.id}",
+                                chapterDurationMs = ch.durationMs,
+                                saved = saved,
+                                chapterDone = isChapterDone,
+                            )
+                        }
+                        val active = current || isResumeTarget
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth().pressable(0.97f) {
+                                LocalPlayer.play(book.chapters, index, context = book.title, contextUri = ctxUri, startMs = 0L)
+                            }.padding(horizontal = 16.dp, vertical = 12.dp),
+                        ) {
+                            Text(
+                                (index + 1).toString(),
+                                color = if (active) AppAccent else AppMuted,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Medium,
+                                modifier = Modifier.width(30.dp),
+                            )
+                            Column(Modifier.weight(1f)) {
                                 Text(
-                                    formatClockTime(resumePos) + " / " + formatClockTime(ch.durationMs),
-                                    color = AppAccent,
-                                    fontSize = 12.sp,
-                                    modifier = Modifier.padding(top = 2.dp),
+                                    ch.title.ifBlank { stringResource(R.string.local_audiobook_chapter_index, index + 1) },
+                                    color = if (active) AppAccent else AppText,
+                                    fontSize = 15.sp,
+                                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
-                            } else if (ch.durationMs > 0L) {
-                                Text(
-                                    formatClockTime(ch.durationMs),
-                                    color = AppMuted,
-                                    fontSize = 12.sp,
-                                    modifier = Modifier.padding(top = 2.dp),
+                                if (isResumeTarget && resumePos > 0L) {
+                                    Text(
+                                        formatClockTime(resumePos) + " / " + formatClockTime(ch.durationMs),
+                                        color = AppAccent,
+                                        fontSize = 12.sp,
+                                        modifier = Modifier.padding(top = 2.dp),
+                                    )
+                                } else if (ch.durationMs > 0L) {
+                                    Text(
+                                        formatClockTime(ch.durationMs),
+                                        color = AppMuted,
+                                        fontSize = 12.sp,
+                                        modifier = Modifier.padding(top = 2.dp),
+                                    )
+                                }
+                                if (!isChapterDone && chFraction in 0.01f..0.99f) {
+                                    Box(
+                                        Modifier
+                                            .padding(top = 6.dp)
+                                            .fillMaxWidth()
+                                            .height(3.dp)
+                                            .clip(RoundedCornerShape(2.dp))
+                                            .background(Color(0x33FFFFFF)),
+                                    ) {
+                                        Box(Modifier.fillMaxWidth(chFraction).fillMaxHeight().background(AppAccent))
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            if (isChapterDone) {
+                                Icon(
+                                    Icons.Filled.CheckCircle,
+                                    contentDescription = stringResource(R.string.local_audiobook_finished),
+                                    tint = AppAccent,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            } else if (isResumeTarget) {
+                                Icon(
+                                    Icons.Outlined.CheckCircle,
+                                    contentDescription = null,
+                                    tint = AppAccent.copy(alpha = 0.7f),
+                                    modifier = Modifier.size(18.dp),
                                 )
                             }
-                        }
-                        if (isChapterDone) {
-                            Icon(
-                                Icons.Filled.CheckCircle,
-                                contentDescription = stringResource(R.string.local_audiobook_finished),
-                                tint = AppAccent,
-                                modifier = Modifier.size(18.dp),
-                            )
-                        } else if (isResumeTarget) {
-                            Icon(
-                                Icons.Outlined.CheckCircle,
-                                contentDescription = null,
-                                tint = AppAccent.copy(alpha = 0.7f),
-                                modifier = Modifier.size(18.dp),
-                            )
                         }
                     }
                 }

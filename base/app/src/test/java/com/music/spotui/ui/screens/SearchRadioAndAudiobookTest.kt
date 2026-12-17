@@ -5,12 +5,16 @@ import android.app.Application
 import android.content.Context
 import android.net.Uri
 import androidx.activity.ComponentActivity
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
@@ -66,6 +70,7 @@ class SearchRadioAndAudiobookTest {
         app.getSharedPreferences("myspoti_prefs", Context.MODE_PRIVATE).edit().clear().commit()
         RadioFavoritesStore.init(app)
         MyspotiRuntime.useApi(stub(MyspotiApi::class.java))
+        SearchViewModel.clearCachesForTest()
     }
 
     @Suppress("UNCHECKED_CAST")
@@ -270,6 +275,7 @@ class SearchRadioAndAudiobookTest {
         val vm = SearchViewModel(AppRepository(Api(app)), CurrentSongState())
         val localBook = testLocalBook()
         vm.localAudiobooksProvider = { listOf(localBook) }
+        vm.openAudiobooksProvider = { emptyList() }
 
         val results = SearchResults(
             audiobooks = listOf(PodcastModel("spotify:audiobook:ab123", "Dune", "Frank Herbert", "")),
@@ -309,7 +315,7 @@ class SearchRadioAndAudiobookTest {
         rule.waitForIdle()
 
         val audiobooksHeading = rule.activity.getString(R.string.search_filter_audiobooks)
-        rule.onAllNodesWithText(audiobooksHeading).assertCountEquals(2)
+        rule.onAllNodesWithText(audiobooksHeading).assertCountEquals(3)
         rule.onNodeWithText("Dune").assertIsDisplayed()
         rule.onNodeWithText("Audiobook • Frank Herbert").assertIsDisplayed()
         rule.onNodeWithText("Project Hail Mary").assertIsDisplayed()
@@ -327,6 +333,7 @@ class SearchRadioAndAudiobookTest {
         val vm = SearchViewModel(AppRepository(Api(app)), CurrentSongState())
         val localBook = testLocalBook()
         vm.localAudiobooksProvider = { listOf(localBook) }
+        vm.openAudiobooksProvider = { emptyList() }
 
         val results = SearchResults(
             audiobooks = listOf(PodcastModel("spotify:audiobook:ab123", "Dune", "Frank Herbert", "")),
@@ -362,7 +369,7 @@ class SearchRadioAndAudiobookTest {
         rule.waitForIdle()
 
         val audiobooksHeading = rule.activity.getString(R.string.search_filter_audiobooks)
-        rule.onAllNodesWithText(audiobooksHeading)[0].performClick()
+        rule.onAllNodesWithText(audiobooksHeading)[1].performClick()
         rule.waitForIdle()
 
         rule.onNodeWithText("Project Hail Mary").assertIsDisplayed().performClick()
@@ -370,13 +377,175 @@ class SearchRadioAndAudiobookTest {
         assertEquals("book:local-1", navigatedToLocalBook)
     }
 
-    @Test fun filterLocalAudiobooksMatchesTitleAndAuthorTokensCaseInsensitively() {
+    @Test fun filterLocalAudiobooksMatchesTitleAuthorAndFolderNameTokensCaseInsensitively() {
         val books = listOf(
             testLocalBook(),
-            testLocalBook().copy(id = "book:local-2", title = "Foundation", author = "Isaac Asimov"),
+            testLocalBook().copy(
+                id = "book:local-2",
+                title = "Foundation",
+                author = "Isaac Asimov",
+                chapters = listOf(
+                    LocalTrack(
+                        id = 202L,
+                        uri = Uri.parse("content://media/external/audio/media/202"),
+                        title = "Part 1",
+                        artist = "Isaac Asimov",
+                        album = "Foundation",
+                        durationMs = 90_000L,
+                        artUri = Uri.EMPTY,
+                        folder = "Audiobooks/SciFi Classics/",
+                        isAudiobook = true,
+                    ),
+                ),
+            ),
         )
         assertEquals(1, SearchViewModel.filterLocalAudiobooks(books, "andy hail").size)
         assertEquals("Foundation", SearchViewModel.filterLocalAudiobooks(books, "asimov").single().title)
+        assertEquals("Foundation", SearchViewModel.filterLocalAudiobooks(books, "scifi classics").single().title)
         assertTrue(SearchViewModel.filterLocalAudiobooks(books, "tolkien").isEmpty())
+    }
+
+    @Test fun audiobooksPillSkipsYouTubeAndRadioOrdersLocalSavedCatalogOpenAndPaginates() {
+        val vm = SearchViewModel(AppRepository(Api(app)), CurrentSongState())
+        var ytCalls = 0
+        var radioCalls = 0
+        val offsetsRequested = mutableListOf<Int>()
+
+        vm.ytSearchProvider = { ytCalls++; YouTubeSearchResults() }
+        vm.radioSearchProvider = { radioCalls++; emptyList() }
+        vm.localAudiobooksProvider = { listOf(testLocalBook()) }
+        vm.openAudiobooksProvider = {
+            listOf(
+                com.music.spotui.data.audiobooks.OpenAudiobook(
+                    id = "lv:100",
+                    source = com.music.spotui.data.audiobooks.OpenAudiobookSource.LIBRIVOX,
+                    sourceId = "100",
+                    title = "Project Gutenberg Audio",
+                    author = "Classic Author",
+                    description = "",
+                    coverUrl = "",
+                    totalDurationMs = 120_000L,
+                    chapterCount = 2,
+                ),
+            )
+        }
+        vm.spotifyAudiobookSearchProvider = { _, offset, _ ->
+            offsetsRequested += offset
+            kotlinx.coroutines.flow.flow {
+                if (offset == 0) {
+                    emit(
+                        Response.Success(
+                            com.music.spotui.data.api.AudiobookSearchPage(
+                                items = listOf(
+                                    PodcastModel("spotify:audiobook:cat1", "Dune Catalog", "Frank Herbert", "", saved = false, authors = listOf("Frank Herbert"), audiobook = true),
+                                    PodcastModel("spotify:audiobook:sav1", "Dune Saved", "Frank Herbert", "", saved = true, authors = listOf("Frank Herbert"), audiobook = true),
+                                ),
+                                offset = 0,
+                                total = 3,
+                                nextOffset = 2,
+                            ),
+                        ),
+                    )
+                } else {
+                    emit(
+                        Response.Success(
+                            com.music.spotui.data.api.AudiobookSearchPage(
+                                items = listOf(
+                                    PodcastModel("spotify:audiobook:cat2", "Dune Page 2", "Frank Herbert", "", saved = false, authors = listOf("Frank Herbert"), audiobook = true),
+                                ),
+                                offset = 2,
+                                total = 3,
+                                nextOffset = null,
+                            ),
+                        ),
+                    )
+                }
+            }
+        }
+
+        rule.setContent {
+            SpotuiTheme {
+                ProvideWindowSize {
+                    SumUpSearchScreen(
+                        navController = rememberNavController(),
+                        results = SearchResults(),
+                        searchViewModel = vm,
+                    )
+                }
+            }
+        }
+
+        val audiobooksPillText = rule.activity.getString(R.string.search_source_audiobooks)
+        vm.query = "project"
+        rule.onAllNodesWithText(audiobooksPillText)[0].performClick()
+
+        val deadline = System.currentTimeMillis() + 2_000L
+        while ((vm.audiobookCatalog.value.isEmpty() || vm.openAudiobooks.value.isEmpty()) && System.currentTimeMillis() < deadline) {
+            Thread.sleep(25)
+        }
+        rule.waitForIdle()
+
+        assertEquals(0, ytCalls)
+        assertEquals(0, radioCalls)
+        assertEquals(listOf(0), offsetsRequested)
+        // Saved Spotify audiobook is sorted ahead of unsaved Spotify catalog audiobook
+        assertEquals(listOf("spotify:audiobook:sav1", "spotify:audiobook:cat1"), vm.audiobookCatalog.value.map { it.id })
+
+        val verticalList = SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange)
+        rule.onNodeWithText("Project Hail Mary").assertIsDisplayed()
+        rule.onNodeWithText(rule.activity.getString(R.string.search_audiobook_badge_local)).assertIsDisplayed()
+        rule.onNodeWithText("Dune Saved").assertIsDisplayed()
+        rule.onNodeWithText(rule.activity.getString(R.string.audiobook_library_saved)).assertIsDisplayed()
+        rule.onNodeWithText("Dune Catalog").assertIsDisplayed()
+        rule.onNode(verticalList).performScrollToNode(hasText("Project Gutenberg Audio"))
+        rule.onNodeWithText("Project Gutenberg Audio").assertIsDisplayed()
+
+        // Pagination via "Load more audiobooks" button
+        val loadMoreText = rule.activity.getString(R.string.search_audiobooks_load_more)
+        rule.onNode(verticalList).performScrollToNode(hasText(loadMoreText))
+        rule.onNodeWithText(loadMoreText).assertIsDisplayed().performClick()
+        val deadline2 = System.currentTimeMillis() + 2_000L
+        while (vm.audiobookCatalog.value.size < 3 && System.currentTimeMillis() < deadline2) {
+            Thread.sleep(25)
+        }
+        rule.waitForIdle()
+
+        assertEquals(listOf(0, 2), offsetsRequested)
+        rule.onNode(verticalList).performScrollToNode(hasText("Dune Page 2"))
+        rule.onNodeWithText("Dune Page 2").assertIsDisplayed()
+    }
+
+    @Test fun audiobooksEmptyStateShowsDedicatedNoAudiobooksMessage() {
+        val vm = SearchViewModel(AppRepository(Api(app)), CurrentSongState())
+        vm.localAudiobooksProvider = { emptyList() }
+        vm.openAudiobooksProvider = { emptyList() }
+        vm.spotifyAudiobookSearchProvider = { _, _, _ ->
+            kotlinx.coroutines.flow.flow {
+                emit(Response.Success(com.music.spotui.data.api.AudiobookSearchPage(emptyList(), 0, 0, null)))
+            }
+        }
+        vm.query = "nonexistentbook"
+        vm.selectSource(SearchSource.Audiobooks)
+
+        val deadline = System.currentTimeMillis() + 2_000L
+        while (vm.audiobookCatalogLoading.value && System.currentTimeMillis() < deadline) {
+            Thread.sleep(25)
+        }
+
+        rule.setContent {
+            SpotuiTheme {
+                ProvideWindowSize {
+                    SumUpSearchScreen(
+                        navController = rememberNavController(),
+                        results = SearchResults(),
+                        searchViewModel = vm,
+                    )
+                }
+            }
+        }
+        rule.waitForIdle()
+
+        val emptyText = rule.activity.getString(R.string.search_audiobooks_empty, "nonexistentbook")
+        rule.onNodeWithText(emptyText).assertIsDisplayed()
     }
 }
