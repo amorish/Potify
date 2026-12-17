@@ -2113,6 +2113,49 @@ object LocalPlayer {
         publish()
     }
 
+    /** Attaches a fetched YouTube station mix after the currently playing YouTube track without interrupting it. */
+    fun attachYouTubeStation(
+        contextName: String,
+        contextUri: String,
+        upcoming: List<LocalTrack>,
+    ): Boolean {
+        val p = exo ?: return false
+        if (!active.value || CastPlayback.active || tracks.isEmpty()) return false
+        val curIdx = p.currentMediaItemIndex.coerceIn(0, tracks.lastIndex)
+        val cur = tracks.getOrNull(curIdx) ?: return false
+        val curVid = com.music.spotui.video.YouTubeStreamPlayback.videoIdOf(cur.uri) ?: return false
+        val seen = HashSet<String>().apply { add(curVid) }
+        val filtered = upcoming.filter { track ->
+            val vid = com.music.spotui.video.YouTubeStreamPlayback.videoIdOf(track.uri)
+            !vid.isNullOrBlank() && seen.add(vid)
+        }
+        if (filtered.isEmpty()) return false
+
+        endFade()
+        forgetRadio()
+        continues = true
+        listName = contextName
+        listUri = contextUri
+        if (p.mediaItemCount > curIdx + 1) {
+            p.removeMediaItems(curIdx + 1, p.mediaItemCount)
+        }
+        while (tracks.size > curIdx + 1) {
+            tracks.removeAt(tracks.lastIndex)
+        }
+        queued.clear()
+        playingQueued = null
+        radioSongs.clear()
+        unshuffled = null
+
+        tracks.addAll(filtered)
+        p.addMediaItems(filtered.map(::item))
+        log("attached YouTube station '$contextName' with ${filtered.size} upcoming tracks")
+        prefetchNext(p)
+        continueIfLast(p)
+        publish()
+        return true
+    }
+
     /** The Spotify id of a song an extension streams or of a downloaded one, "" for a file of the device. */
     private fun spotifyId(t: LocalTrack?): String = t?.let(::spotifyIdOf).orEmpty()
 
@@ -2120,23 +2163,38 @@ object LocalPlayer {
      * The last song of a queue the extensions play started: its song radio (what Spotify's autoplay
      * goes on with) is asked now, in the background, and added after it, each song asked to the
      * extensions when it plays as any other, so the queue goes on as Spotify's would.
+     *
+     * For active YouTube stations, continuation triggers when fewer than 3 tracks remain in the queue.
      */
     private fun continueIfLast(p: ExoPlayer) {
-        if (p.mediaItemCount == 0 || p.currentMediaItemIndex != p.mediaItemCount - 1) return
+        if (p.mediaItemCount == 0) return
         val cur = current()
         val id = spotifyId(cur)
         val ytId = if (id.isBlank()) com.music.spotui.video.YouTubeStreamPlayback.videoIdOf(cur?.uri) else null
         if (ytId != null) {
-            val ytKey = "yt:$ytId"
-            val ytAllowed = continues && repeat != LocalRepeat.ALL &&
-                com.music.spotui.data.preferences.AutoplayPref.on &&
-                com.music.spotui.video.YouTubeStreamPlayback.currentStation()?.contextUri == listUri
-            if (!ytAllowed) { forgetRadio(); return }
+            val station = com.music.spotui.video.YouTubeStreamPlayback.currentStation()
+            val remaining = (p.mediaItemCount - 1) - p.currentMediaItemIndex
+            val ytAllowed = continues &&
+                repeat != LocalRepeat.ALL &&
+                station != null &&
+                station.contextUri == listUri &&
+                (station.isTrackRadio || com.music.spotui.data.preferences.AutoplayPref.on)
+            val shouldFetch = com.music.spotui.video.YouTubeStreamPlayback.shouldFetchStationContinuation(
+                remainingAfterCurrent = remaining,
+                continuationExhausted = station?.continuationExhausted == true,
+                isStationActive = ytAllowed,
+            )
+            if (!shouldFetch) {
+                if (!ytAllowed) forgetRadio()
+                return
+            }
+            val ytKey = "yt:$listUri:${p.mediaItemCount}:$ytId"
             if (ytKey == radioOf) return
             forgetRadio(); radioOf = ytKey
+            val snapshot = tracks.toList()
             radio = prefetch.launch {
                 val added = kotlinx.coroutines.withTimeoutOrNull(12_000L) {
-                    runCatching { com.music.spotui.video.YouTubeStreamPlayback.continuationTracks(cur!!, tracks) }.getOrNull()
+                    runCatching { com.music.spotui.video.YouTubeStreamPlayback.continuationTracks(cur!!, snapshot) }.getOrNull()
                 }.orEmpty()
                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
                     ytRadioCame(p, ytKey, added)
@@ -2144,6 +2202,7 @@ object LocalPlayer {
             }
             return
         }
+        if (p.currentMediaItemIndex != p.mediaItemCount - 1) return
         if (!radioAllowed(id)) { forgetRadio(); return }
         if (id == radioOf) return
         forgetRadio(); radioOf = id
@@ -2157,15 +2216,32 @@ object LocalPlayer {
 
     private fun ytRadioCame(p: ExoPlayer, key: String, added: List<LocalTrack>) {
         if (!active.value || radioOf != key) return
-        if (p !== exo || repeat == LocalRepeat.ALL || !continues || p.hasNextMediaItem()) { forgetRadio(); return }
-        if (added.isEmpty()) { radioEmpty = true; return }
+        val station = com.music.spotui.video.YouTubeStreamPlayback.currentStation()
+        if (p !== exo || repeat == LocalRepeat.ALL || !continues || station?.contextUri != listUri) {
+            forgetRadio()
+            return
+        }
+        val existingIds = tracks.mapNotNullTo(HashSet()) { com.music.spotui.video.YouTubeStreamPlayback.videoIdOf(it.uri) }
+        var prevId = tracks.lastOrNull()?.let { com.music.spotui.video.YouTubeStreamPlayback.videoIdOf(it.uri) }
+        val uniqueAdded = added.filter { track ->
+            val vid = com.music.spotui.video.YouTubeStreamPlayback.videoIdOf(track.uri)
+            !vid.isNullOrBlank() && vid != prevId && existingIds.add(vid).also { if (it) prevId = vid }
+        }
+        if (uniqueAdded.isEmpty()) {
+            radioEmpty = true
+            moveOnWhenReady = false
+            return
+        }
         val from = tracks.size
-        radioName = listName
-        radioSongs += added
-        tracks.addAll(added)
-        p.addMediaItems(added.map(::item))
-        log("YouTube station continued with ${added.size} tracks")
-        if (moveOnWhenReady) { moveOnWhenReady = false; skipTo(from) } else prefetchNext(p)
+        tracks.addAll(uniqueAdded)
+        p.addMediaItems(uniqueAdded.map(::item))
+        log("YouTube station continued with ${uniqueAdded.size} tracks")
+        if (moveOnWhenReady) {
+            moveOnWhenReady = false
+            skipTo(from)
+        } else {
+            prefetchNext(p)
+        }
         publish()
     }
 
@@ -2203,7 +2279,7 @@ object LocalPlayer {
         if (MixedPlaylistQueue.onLocalEnded()) return true
         continueIfLast(p)
         val curYt = com.music.spotui.video.YouTubeStreamPlayback.videoIdOf(current()?.uri)
-        if (curYt != null && radioOf == "yt:$curYt") {
+        if (curYt != null && radioOf?.startsWith("yt:") == true && radioOf?.endsWith(":$curYt") == true) {
             if (!radioEmpty) moveOnWhenReady = true
             return !radioEmpty
         }

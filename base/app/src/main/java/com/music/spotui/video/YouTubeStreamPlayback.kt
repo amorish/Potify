@@ -3,6 +3,7 @@
  */
 package com.music.spotui.video
 
+import android.content.Context
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
@@ -15,9 +16,11 @@ import androidx.media3.datasource.HttpDataSource
 import com.music.spotui.data.DataSaver
 import com.music.spotui.data.entity.SongsModel
 import com.music.spotui.data.local.LocalTrack
+import com.music.spotui.data.preferences.getRecentItems
 import com.music.spotui.di.Graph
 import com.music.spotui.di.LocalPlayer
 import com.music.spotui.di.SongPlayer
+import com.music.spotui.ui.repository.AppRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -38,6 +41,9 @@ object YouTubeStreamPlayback {
     const val URL_STREAM_PREFIX = "ytstream:"
     const val URL_VIDEO_PREFIX = "ytvideo:"
     const val STATION_CONTEXT_PREFIX = "ytstation:"
+    const val TRACK_STATION_CONTEXT_PREFIX = "ytstation:track:"
+    const val STATION_CONTINUATION_THRESHOLD = 3
+    private const val MAX_RECENT_SEEDS = 15
 
     data class ResolvedAudio(
         val videoId: String,
@@ -51,11 +57,17 @@ object YouTubeStreamPlayback {
         val contextUri: String,
         val playlistId: String?,
         val artistName: String,
+        val seedTitle: String = "",
+        val seedVideoId: String = "",
+        val continuationToken: String? = null,
+        val isTrackRadio: Boolean = false,
+        val continuationExhausted: Boolean = false,
     )
 
     private const val AUDIO_CACHE_TTL_MS = 2 * 3_600_000L
     private val resolvedCache = ConcurrentHashMap<String, ResolvedAudio>()
     @Volatile private var activeStation: StationSession? = null
+    private val recentSeeds = ArrayList<YouTubeTrackItem>()
     private val main = Handler(Looper.getMainLooper())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -80,6 +92,21 @@ object YouTubeStreamPlayback {
 
     fun isVideoItem(uri: Uri?): Boolean =
         uri?.scheme == SCHEME && uri.getQueryParameter("video") == "1"
+
+    fun videoIdFromSong(song: SongsModel, fallbackNowPlayingVideoId: String = ""): String? {
+        parseUrl(song.url)?.first?.let { return it }
+        if (song.url.startsWith("local:$SCHEME://")) {
+            videoIdOf(Uri.parse(song.url.removePrefix("local:")))?.let { return it }
+        }
+        val raw = song.url.removePrefix("catalog:")
+        if (raw.startsWith("ytmusic:track:")) {
+            raw.removePrefix("ytmusic:track:").substringBefore('|').takeIf { it.isNotBlank() }?.let { return it }
+        }
+        if (song.spotifyTrackId.isBlank() && fallbackNowPlayingVideoId.isNotBlank()) {
+            return fallbackNowPlayingVideoId
+        }
+        return null
+    }
 
     fun stableLocalId(videoId: String): Long =
         -2_000_000_000L - (videoId.hashCode().toLong() and 0x0FFF_FFFFL)
@@ -107,12 +134,90 @@ object YouTubeStreamPlayback {
     fun stationContextUri(browseId: String, playlistId: String?): String =
         "$STATION_CONTEXT_PREFIX${browseId.ifBlank { playlistId.orEmpty() }}"
 
+    fun trackStationContextUri(videoId: String): String =
+        "$TRACK_STATION_CONTEXT_PREFIX$videoId"
+
+    fun isTrackStationUri(uri: String): Boolean =
+        uri.startsWith(TRACK_STATION_CONTEXT_PREFIX)
+
     fun currentStation(): StationSession? = activeStation
+
+    internal fun setActiveStationForTest(session: StationSession?) {
+        activeStation = session
+    }
 
     fun clearStationIfDifferent(contextUri: String) {
         val current = activeStation ?: return
         if (current.contextUri != contextUri) activeStation = null
     }
+
+    fun recordStationSeed(item: YouTubeTrackItem) {
+        if (item.videoId.isBlank() || item.title.isBlank()) return
+        synchronized(recentSeeds) {
+            recentSeeds.removeAll { it.videoId == item.videoId }
+            recentSeeds.add(0, item)
+            if (recentSeeds.size > MAX_RECENT_SEEDS) {
+                recentSeeds.subList(MAX_RECENT_SEEDS, recentSeeds.size).clear()
+            }
+        }
+    }
+
+    fun recentStationSeeds(context: Context, limit: Int = 10): List<YouTubeTrackItem> {
+        val out = ArrayList<YouTubeTrackItem>()
+        val seen = HashSet<String>()
+        synchronized(recentSeeds) {
+            for (item in recentSeeds) {
+                if (seen.add(item.videoId)) out += item
+                if (out.size >= limit) return out
+            }
+        }
+        val recents = runCatching { getRecentItems(context) }.getOrDefault(emptyList())
+        for (recent in recents) {
+            if (recent.type != "song") continue
+            val vid = when {
+                isYouTubeUrl(recent.songUrl) -> parseUrl(recent.songUrl)?.first
+                recent.songUrl.removePrefix("catalog:").startsWith("ytmusic:track:") ->
+                    recent.songUrl.removePrefix("catalog:").removePrefix("ytmusic:track:").substringBefore('|')
+                else -> null
+            }?.takeIf { it.isNotBlank() } ?: continue
+            if (!seen.add(vid)) continue
+            out += YouTubeTrackItem(
+                videoId = vid,
+                title = recent.name,
+                artist = recent.singer,
+                album = recent.songAlbum,
+                durationMs = recent.durationMs.toLong(),
+                thumbnailUrl = recent.image.ifBlank { "https://i.ytimg.com/vi/$vid/hqdefault.jpg" },
+                isVideo = recent.songUrl.startsWith(URL_VIDEO_PREFIX),
+            )
+            if (out.size >= limit) break
+        }
+        return out
+    }
+
+    internal fun deduplicateStationTracks(
+        candidates: List<YouTubeTrackItem>,
+        existingVideoIds: Set<String>,
+        lastVideoId: String? = null,
+    ): List<YouTubeTrackItem> {
+        val seen = existingVideoIds.toHashSet()
+        var prev = lastVideoId
+        val out = ArrayList<YouTubeTrackItem>(candidates.size)
+        for (track in candidates) {
+            val vid = track.videoId
+            if (vid.isBlank() || vid == prev || !seen.add(vid)) continue
+            out += track
+            prev = vid
+        }
+        return out
+    }
+
+    internal fun shouldFetchStationContinuation(
+        remainingAfterCurrent: Int,
+        continuationExhausted: Boolean,
+        isStationActive: Boolean,
+        threshold: Int = STATION_CONTINUATION_THRESHOLD,
+    ): Boolean = isStationActive && !continuationExhausted && remainingAfterCurrent < threshold
 
     fun playItems(
         items: List<YouTubeTrackItem>,
@@ -122,6 +227,10 @@ object YouTubeStreamPlayback {
         asVideo: Boolean = false,
         stationPlaylistId: String? = null,
         artistName: String = "",
+        seedTitle: String = "",
+        seedVideoId: String = "",
+        continuationToken: String? = null,
+        isTrackRadio: Boolean = false,
     ) {
         if (items.isEmpty()) return
         if (DataSaver.active) {
@@ -138,10 +247,15 @@ object YouTubeStreamPlayback {
                 contextUri = effectiveContextUri,
                 playlistId = stationPlaylistId,
                 artistName = artistName.ifBlank { contextName },
+                seedTitle = seedTitle,
+                seedVideoId = seedVideoId,
+                continuationToken = continuationToken,
+                isTrackRadio = isTrackRadio || isTrackStationUri(effectiveContextUri),
             )
         } else {
             null
         }
+        items.getOrNull(index.coerceIn(0, items.lastIndex))?.let(::recordStationSeed)
         val tracks = items.map { toLocalTrack(it, asVideo = asVideo) }
         val startIdx = index.coerceIn(0, tracks.lastIndex)
         main.post {
@@ -182,6 +296,142 @@ object YouTubeStreamPlayback {
         )
     }
 
+    /** Starts a continuous YouTube Radio station seeded from [song]. Never clears the current song on failure. */
+    fun startTrackStation(
+        song: SongsModel,
+        fallbackNowPlayingVideoId: String = "",
+        onFailure: (() -> Unit)? = null,
+    ) {
+        val videoId = videoIdFromSong(song, fallbackNowPlayingVideoId)
+        if (videoId.isNullOrBlank()) {
+            main.post {
+                onFailure?.invoke() ?: Toast.makeText(
+                    Graph.app,
+                    Graph.app.getString(app.myspoti.engine.R.string.youtube_track_station_unavailable),
+                    Toast.LENGTH_SHORT,
+                ).show()
+            }
+            return
+        }
+        startTrackStation(
+            videoId = videoId,
+            title = song.title,
+            artist = song.singer,
+            thumbnailUrl = song.coverUri,
+            durationMs = song.durationMs.toLong(),
+            onFailure = onFailure,
+        )
+    }
+
+    /** Starts a continuous YouTube Radio station seeded from [videoId] via InnerTube `/next` (`RDAMVM<videoId>`). */
+    fun startTrackStation(
+        videoId: String,
+        title: String,
+        artist: String = "",
+        thumbnailUrl: String = "",
+        durationMs: Long = 0L,
+        onFailure: (() -> Unit)? = null,
+    ) {
+        if (videoId.isBlank()) {
+            main.post {
+                onFailure?.invoke() ?: Toast.makeText(
+                    Graph.app,
+                    Graph.app.getString(app.myspoti.engine.R.string.youtube_track_station_unavailable),
+                    Toast.LENGTH_SHORT,
+                ).show()
+            }
+            return
+        }
+        if (DataSaver.active) {
+            main.post {
+                Toast.makeText(Graph.app, app.myspoti.engine.R.string.data_saver_blocked, Toast.LENGTH_SHORT).show()
+            }
+            return
+        }
+        val cleanTitle = title.trim().ifBlank { videoId }
+        val seedItem = YouTubeTrackItem(
+            videoId = videoId,
+            title = cleanTitle,
+            artist = artist,
+            durationMs = durationMs,
+            thumbnailUrl = thumbnailUrl.ifBlank { "https://i.ytimg.com/vi/$videoId/hqdefault.jpg" },
+            isVideo = false,
+        )
+        recordStationSeed(seedItem)
+        val playlistId = "RDAMVM$videoId"
+        val contextUri = trackStationContextUri(videoId)
+        val radioTitle = Graph.app.getString(app.myspoti.engine.R.string.song_radio_name, cleanTitle)
+
+        scope.launch {
+            val page = AppRepository().fetchYouTubeStation(
+                videoId = videoId,
+                playlistId = playlistId,
+            ).getOrNull()
+            val fetched = page?.items.orEmpty()
+            val dedupedMix = deduplicateStationTracks(
+                candidates = fetched,
+                existingVideoIds = setOf(videoId),
+                lastVideoId = videoId,
+            )
+            if (fetched.isEmpty() || dedupedMix.isEmpty()) {
+                withContext(Dispatchers.Main) {
+                    onFailure?.invoke() ?: Toast.makeText(
+                        Graph.app,
+                        Graph.app.getString(app.myspoti.engine.R.string.youtube_track_station_unavailable),
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                }
+                return@launch
+            }
+            val resolvedSeed = fetched.firstOrNull { it.videoId == videoId }?.let { panelSeed ->
+                seedItem.copy(
+                    title = panelSeed.title.ifBlank { seedItem.title },
+                    artist = panelSeed.artist.ifBlank { seedItem.artist },
+                    album = panelSeed.album.ifBlank { seedItem.album },
+                    durationMs = panelSeed.durationMs.takeIf { it > 0L } ?: seedItem.durationMs,
+                    thumbnailUrl = panelSeed.thumbnailUrl.ifBlank { seedItem.thumbnailUrl },
+                    isVideo = false,
+                )
+            } ?: seedItem
+            val effectivePlaylistId = page?.playlistId?.takeIf { it.isNotBlank() } ?: playlistId
+            val upcomingLocal = dedupedMix.map { toLocalTrack(it, asVideo = false) }
+            val session = StationSession(
+                contextUri = contextUri,
+                playlistId = effectivePlaylistId,
+                artistName = resolvedSeed.artist,
+                seedTitle = resolvedSeed.title,
+                seedVideoId = videoId,
+                continuationToken = page?.continuationToken,
+                isTrackRadio = true,
+            )
+            withContext(Dispatchers.Main) {
+                val curUri = LocalPlayer.current()?.uri
+                val currentlyPlayingThisTrack = LocalPlayer.active.value &&
+                    videoIdOf(curUri) == videoId &&
+                    !isVideoItem(curUri)
+                if (currentlyPlayingThisTrack) {
+                    activeStation = session
+                    if (LocalPlayer.attachYouTubeStation(radioTitle, contextUri, upcomingLocal)) {
+                        return@withContext
+                    }
+                }
+                playItems(
+                    items = listOf(resolvedSeed) + dedupedMix,
+                    index = 0,
+                    contextName = radioTitle,
+                    contextUri = contextUri,
+                    asVideo = false,
+                    stationPlaylistId = effectivePlaylistId,
+                    artistName = resolvedSeed.artist,
+                    seedTitle = resolvedSeed.title,
+                    seedVideoId = videoId,
+                    continuationToken = page?.continuationToken,
+                    isTrackRadio = true,
+                )
+            }
+        }
+    }
+
     /** Plays a YouTube artist station by resolving their YTM radio playlist + station tracks. */
     fun startArtistStation(
         artistName: String,
@@ -196,7 +446,10 @@ object YouTubeStreamPlayback {
         }
         scope.launch {
             val bundle = runCatching { YtMusicArtistClient.loadArtistBundle(artistName, knownId) }.getOrNull()
-            val tracks = bundle?.stationTracks?.ifEmpty { bundle.videos }.orEmpty()
+            val tracks = deduplicateStationTracks(
+                candidates = bundle?.stationTracks?.ifEmpty { bundle.videos }.orEmpty(),
+                existingVideoIds = emptySet(),
+            )
             if (tracks.isEmpty()) {
                 withContext(Dispatchers.Main) {
                     onEmpty?.invoke() ?: Toast.makeText(
@@ -207,9 +460,10 @@ object YouTubeStreamPlayback {
                 }
                 return@launch
             }
+            val resolvedArtist = bundle?.name?.ifBlank { artistName } ?: artistName
             val title = Graph.app.getString(
                 app.myspoti.engine.R.string.youtube_artist_station_title,
-                bundle?.name?.ifBlank { artistName } ?: artistName,
+                resolvedArtist,
             )
             playItems(
                 items = tracks,
@@ -218,29 +472,65 @@ object YouTubeStreamPlayback {
                 contextUri = stationContextUri(bundle?.browseId.orEmpty(), bundle?.radioPlaylistId),
                 asVideo = false,
                 stationPlaylistId = bundle?.radioPlaylistId,
-                artistName = bundle?.name?.ifBlank { artistName } ?: artistName,
+                artistName = resolvedArtist,
+                continuationToken = bundle?.radioContinuationToken,
+                isTrackRadio = false,
             )
         }
     }
 
-    /** Loads more station tracks when the local YouTube station queue reaches its last item. */
+    /** Loads more station tracks when an active YouTube station queue nears its end (< 3 remaining). */
     suspend fun continuationTracks(current: LocalTrack, existing: List<LocalTrack>): List<LocalTrack> {
         val currentVideoId = videoIdOf(current.uri) ?: return emptyList()
-        val station = activeStation?.takeIf { it.contextUri == LocalPlayer.contextUri }
+        val station = activeStation?.takeIf { it.contextUri == LocalPlayer.contextUri } ?: return emptyList()
+        if (station.continuationExhausted) return emptyList()
+
         val seen = existing.mapNotNull { videoIdOf(it.uri) }.toSet()
-        val playlistId = station?.playlistId ?: "RDAMVM$currentVideoId"
-        val more = YtMusicArtistClient.loadStationTracks(
-            playlistId = playlistId,
-            seedVideoId = currentVideoId,
-            excludeVideoIds = seen,
-        ).ifEmpty {
-            YtMusicArtistClient.loadStationTracks(
-                playlistId = "RDAMVM$currentVideoId",
-                seedVideoId = currentVideoId,
+        val lastVideoId = existing.lastOrNull()?.let { videoIdOf(it.uri) } ?: currentVideoId
+        val seedVideoId = existing.lastOrNull()?.let { videoIdOf(it.uri) } ?: currentVideoId
+        val repo = AppRepository()
+
+        var pageResult = if (!station.continuationToken.isNullOrBlank()) {
+            repo.fetchYouTubeStation(
+                playlistId = station.playlistId,
+                continuation = station.continuationToken,
+                excludeVideoIds = seen,
+            )
+        } else {
+            repo.fetchYouTubeStation(
+                videoId = seedVideoId,
+                playlistId = station.playlistId ?: "RDAMVM$seedVideoId",
                 excludeVideoIds = seen,
             )
         }
-        return more.map { toLocalTrack(it, asVideo = false) }
+
+        var page = pageResult.getOrNull()
+        var deduped = deduplicateStationTracks(page?.items.orEmpty(), seen, lastVideoId)
+
+        // Expired/stale continuation token or empty station playlist: recover gracefully once via RDAMVM.
+        if (deduped.isEmpty()) {
+            val fallbackPlaylist = "RDAMVM$seedVideoId"
+            if (!station.continuationToken.isNullOrBlank() || station.playlistId != fallbackPlaylist) {
+                pageResult = repo.fetchYouTubeStation(
+                    videoId = seedVideoId,
+                    playlistId = fallbackPlaylist,
+                    excludeVideoIds = seen,
+                )
+                page = pageResult.getOrNull()
+                deduped = deduplicateStationTracks(page?.items.orEmpty(), seen, lastVideoId)
+            }
+        }
+
+        val currentSession = activeStation
+        if (currentSession != null && currentSession.contextUri == station.contextUri) {
+            activeStation = currentSession.copy(
+                continuationToken = page?.continuationToken,
+                playlistId = page?.playlistId?.takeIf { it.isNotBlank() } ?: currentSession.playlistId,
+                continuationExhausted = deduped.isEmpty() && page?.continuationToken.isNullOrBlank(),
+            )
+        }
+
+        return deduped.map { toLocalTrack(it, asVideo = false) }
     }
 
     fun invalidate(videoId: String) {
