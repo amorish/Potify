@@ -533,12 +533,33 @@ fun SettingsScreen(navController: NavController) {
                     onChecked = { com.music.spotui.data.preferences.LocalFilesPref.set(ctx, it) },
                 )
                 SettingsCardDivider()
-                // Live Radio: adds the pinned Library row under Local Files (see com.music.spotui.radio).
+                // Synced Show / Hide Live Radio bottom tab toggle (also in Library ⋮ menu).
+                OptionRow(
+                    label = stringResource(R.string.aa_live_radio_tab_title),
+                    detail = stringResource(R.string.aa_live_radio_tab_detail),
+                    checked = com.music.spotui.data.preferences.AudioauraFilterPrefs.showLiveRadioTab,
+                    onChecked = { com.music.spotui.data.preferences.AudioauraFilterPrefs.setShowLiveRadioTab(ctx, it) },
+                )
+                SettingsCardDivider()
                 OptionRow(
                     label = stringResource(R.string.live_radio_settings_title),
                     detail = stringResource(R.string.live_radio_settings_detail),
                     checked = com.music.spotui.radio.RadioFeaturePref.on,
                     onChecked = { com.music.spotui.radio.RadioFeaturePref.set(ctx, it) },
+                )
+                SettingsCardDivider()
+                OptionRow(
+                    label = stringResource(R.string.aa_radio_cover_autogen_title),
+                    detail = stringResource(R.string.aa_radio_cover_autogen_detail),
+                    checked = com.music.spotui.radio.RadioCoverPrefs.autoGenerate,
+                    onChecked = { com.music.spotui.radio.RadioCoverPrefs.setAutoGenerate(ctx, it) },
+                )
+                SettingsCardDivider()
+                OptionRow(
+                    label = stringResource(R.string.aa_radio_cover_smart_title),
+                    detail = stringResource(R.string.aa_radio_cover_smart_detail),
+                    checked = com.music.spotui.radio.RadioCoverPrefs.smartLogoLookup,
+                    onChecked = { com.music.spotui.radio.RadioCoverPrefs.setSmartLogoLookup(ctx, it) },
                 )
                 SettingsCardDivider()
                 OptionRow(

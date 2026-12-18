@@ -454,7 +454,9 @@ private fun HomeHeaderRow(navController: NavController, facet: String, facets: L
                 fallbackColor = Color(0xFFE8622C),
             )
         }
-        // Scrolls sideways if the pills don't fit, like Spotify's.
+        // Scrolls sideways if the pills don't fit — single row: [sliders] + optional [×] + Music, Podcasts, Audiobooks, Radio.
+        var showSourceSheet by remember { mutableStateOf(false) }
+        if (showSourceSheet) com.music.spotui.ui.components.SourceFilterBottomSheet { showSourceSheet = false }
         Row(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -463,8 +465,28 @@ private fun HomeHeaderRow(navController: NavController, facet: String, facets: L
                 .horizontalScroll(androidx.compose.foundation.rememberScrollState())
                 .padding(start = 6.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
         ) {
-            // Spotify's home chips. Once one is picked, as in Spotify: a close chip, the picked one,
-            // and joined to it the chips it opens (Following: only what the user follows).
+            com.music.spotui.ui.components.SourceFilterButton(onClick = { showSourceSheet = true })
+            val radioTabOn = com.music.spotui.data.preferences.AudioauraFilterPrefs.showLiveRadioTab &&
+                com.music.spotui.data.preferences.AudioauraFilterPrefs.showRadio
+            val hasFilter = facet.isNotEmpty() || com.music.spotui.data.preferences.AudioauraFilterPrefs.homeFilter != com.music.spotui.data.preferences.AudioauraFilterPrefs.HomeFilter.NONE
+            if (hasFilter) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .background(tone(0xFF2A2A2A))
+                        .clickable {
+                            onFacet("")
+                            com.music.spotui.data.preferences.AudioauraFilterPrefs.setHomeFilter(
+                                context,
+                                com.music.spotui.data.preferences.AudioauraFilterPrefs.HomeFilter.NONE,
+                            )
+                        },
+                ) {
+                    Icon(Icons.Default.Close, contentDescription = stringResource(R.string.aa_filter_clear), tint = AppText, modifier = Modifier.size(16.dp))
+                }
+            }
             val labels = mapOf(
                 "music-chip" to stringResource(R.string.recents_content_filter_music),
                 "podcasts-chip" to stringResource(R.string.ad_category_title_podcasts),
@@ -475,44 +497,29 @@ private fun HomeHeaderRow(navController: NavController, facet: String, facets: L
                 if (com.music.spotui.data.api.Features.PODCASTS) add("podcasts-chip")
                 if (!com.music.spotui.data.preferences.HideAudiobooksPref.on) add("audiobooks-chip")
             }
-            if (facet.isEmpty()) {
-                HomePill(stringResource(R.string.filter_chip_all_label), selected = true) {}
-                availableParents.forEach { chipId ->
-                    HomePill(labels.getValue(chipId)) { onFacet(chipId) }
+            val activeParent = com.music.spotui.data.entity.HomeSubChips.parentOf(facet) ?: facet
+            val radioActive = com.music.spotui.data.preferences.AudioauraFilterPrefs.homeFilter ==
+                com.music.spotui.data.preferences.AudioauraFilterPrefs.HomeFilter.RADIO
+            availableParents.forEach { chipId ->
+                val selected = !radioActive && chipId == activeParent
+                HomePill(labels.getValue(chipId), selected = selected) {
+                    com.music.spotui.data.preferences.AudioauraFilterPrefs.setHomeFilter(
+                        context,
+                        com.music.spotui.data.preferences.AudioauraFilterPrefs.HomeFilter.NONE,
+                    )
+                    // Tapping the active pill deselects back to showing everything (no permanent All pill).
+                    onFacet(if (activeParent == chipId) "" else chipId)
                 }
-            } else {
-                val activeParent = com.music.spotui.data.entity.HomeSubChips.parentOf(facet) ?: facet
-                availableParents.forEach { chipId ->
-                    val subs = if (chipId == activeParent) com.music.spotui.data.entity.HomeSubChips.byParent[chipId].orEmpty() else emptyList()
-                    if (chipId == activeParent && subs.isNotEmpty()) {
-                        // Unified capsule wrapping the active parent pill and its Following/sub-chip inline.
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(50))
-                                .background(tone(0xFF2A2A2A)),
-                        ) {
-                            HomePill(
-                                label = labels.getValue(chipId),
-                                selected = facet == chipId,
-                                containerColor = if (facet == chipId) com.music.spotui.ui.theme.AppAccent else Color.Transparent,
-                            ) { onFacet(chipId) }
-                            subs.forEach { (id, label) ->
-                                val shown = remember(id) { androidx.compose.animation.core.MutableTransitionState(false).apply { targetState = true } }
-                                androidx.compose.animation.AnimatedVisibility(
-                                    visibleState = shown,
-                                    enter = androidx.compose.animation.expandHorizontally(expandFrom = Alignment.Start) + androidx.compose.animation.fadeIn(),
-                                ) {
-                                    HomePill(
-                                        label = label,
-                                        selected = facet == id,
-                                        containerColor = if (facet == id) com.music.spotui.ui.theme.AppAccent else Color.Transparent,
-                                    ) { onFacet(id) }
-                                }
-                            }
-                        }
-                    } else {
-                        HomePill(labels.getValue(chipId), selected = chipId == activeParent) { onFacet(chipId) }
+            }
+            if (radioTabOn) {
+                HomePill(stringResource(R.string.aa_filter_radio), selected = radioActive) {
+                    onFacet("")
+                    val next = com.music.spotui.data.preferences.AudioauraFilterPrefs.toggleHomeFilter(
+                        context,
+                        com.music.spotui.data.preferences.AudioauraFilterPrefs.HomeFilter.RADIO,
+                    )
+                    if (next == com.music.spotui.data.preferences.AudioauraFilterPrefs.HomeFilter.RADIO) {
+                        navController.navigate(com.music.spotui.ui.navigation.Routes.LiveRadio.route)
                     }
                 }
             }
@@ -536,7 +543,7 @@ private fun HomePill(
             .clickable(onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 8.dp),
     ) {
-        Text(text = label, color = if (selected) Color.Black else AppText, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+        Text(text = label, color = if (selected) com.music.spotui.ui.theme.AppOnAccent else AppText, fontSize = 13.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
     }
 }
 

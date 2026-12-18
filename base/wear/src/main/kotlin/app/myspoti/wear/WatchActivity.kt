@@ -11,12 +11,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import com.google.android.horologist.audio.ui.VolumeUiState
 import kotlinx.coroutines.delay
@@ -41,13 +43,14 @@ class WatchActivity : ComponentActivity() {
 @Composable
 internal fun WatchApp() {
     val context = LocalContext.current
+    val resources = LocalResources.current
     val engineNow by WatchEngine.now.collectAsState()
     val localNow by WatchLocal.now.collectAsState()
     val error by WatchEngine.error.collectAsState()
     val extensions by WatchExtensions.installed.collectAsState()
     val ui = rememberCoroutineScope()
     var syncNote by remember { mutableStateOf<String?>(null) }
-    remember { WatchExtensions.init(context.applicationContext) }
+    LaunchedEffect(Unit) { WatchExtensions.init(context.applicationContext) }
     // The extensions' player gives no position on its own: read every second while it has a song.
     val local = localNow
     var localPosition by remember { mutableStateOf<LocalNow?>(null) }
@@ -64,7 +67,7 @@ internal fun WatchApp() {
         val at = SystemClock.elapsedRealtime() - (System.currentTimeMillis() - it.atMs)
         WatchPlaying(it.name, it.artists, it.playing, null, it.imageUrl, it.positionMs, it.durationMs, at, it.buffering)
     }
-    var attempt by remember { mutableStateOf(0) }
+    var attempt by remember { mutableIntStateOf(0) }
     // null: being read; a failure: the phone is not there or not signed in.
     val lists by produceState<Result<List<WatchList>>?>(null, attempt) { value = runCatching { PhoneLink(context.applicationContext).library() } }
 
@@ -80,10 +83,10 @@ internal fun WatchApp() {
         onRetry = { attempt++ },
         extensionsNote = syncNote ?: stringResource(R.string.wear_extensions_count, extensions.size),
         onSyncExtensions = {
-            syncNote = context.getString(R.string.wear_loading)
+            syncNote = resources.getString(R.string.wear_loading)
             ui.launch {
                 syncNote = runCatching { WatchExtensions.sync(context.applicationContext) }
-                    .fold({ n -> context.getString(R.string.wear_extensions_synced, n) }, { e -> context.getString(R.string.wear_failed, e.message ?: "?") })
+                    .fold({ n -> resources.getString(R.string.wear_extensions_synced, n) }, { e -> resources.getString(R.string.wear_failed, e.message ?: "?") })
             }
         },
     )

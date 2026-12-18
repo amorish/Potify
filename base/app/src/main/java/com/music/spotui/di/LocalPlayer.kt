@@ -323,9 +323,9 @@ object LocalPlayer {
             if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM && playAgain(p)) return
             // A pause (or a lost focus) during a fade stops the fading-out song too.
             outgoing?.playWhenReady = playWhenReady
-                if (reason != Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM) {
-                    mixPaused()
-                } else mixPaused()
+            if (reason != Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM) {
+                mixPaused()
+            } else mixPaused()
             if (playWhenReady && CastPlayback.active) { p.pause(); CastPlayback.play() }
         }
         // Moves the player makes by itself (not a seek, not a song's end): logged, so a song
@@ -2455,6 +2455,7 @@ object LocalPlayer {
         }
         if (network) return reconnectRadio(p, t)
         radioRetries = 0
+        com.music.spotui.radio.RadioPlayer.streamStatus.value = com.music.spotui.radio.RadioPlayer.StreamStatus.ERROR
         log("${t.title}: not reconnected, the stream itself failed (${error.errorCodeName})")
         android.widget.Toast.makeText(Graph.app, Graph.app.getString(app.myspoti.engine.R.string.song_unavailable, t.title), android.widget.Toast.LENGTH_LONG).show()
     }
@@ -2462,11 +2463,13 @@ object LocalPlayer {
     private fun reconnectRadio(p: ExoPlayer, t: LocalTrack) {
         if (radioRetries >= RADIO_TRIES) {
             radioRetries = 0
+            com.music.spotui.radio.RadioPlayer.streamStatus.value = com.music.spotui.radio.RadioPlayer.StreamStatus.ERROR
             log("${t.title}: gave up reconnecting after repeated failures")
             android.widget.Toast.makeText(Graph.app, Graph.app.getString(app.myspoti.engine.R.string.song_unavailable, t.title), android.widget.Toast.LENGTH_LONG).show()
             return
         }
         radioRetries++
+        com.music.spotui.radio.RadioPlayer.streamStatus.value = com.music.spotui.radio.RadioPlayer.StreamStatus.RECONNECTING
         val delayMs = (1000L shl (radioRetries - 1)).coerceAtMost(16_000L)
         log("${t.title}: stream dropped, reconnecting in ${delayMs}ms (try $radioRetries/$RADIO_TRIES)")
         handler.postDelayed({

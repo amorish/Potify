@@ -118,6 +118,7 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import kotlinx.coroutines.launch
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -706,27 +707,14 @@ fun LyricsScreen(
                         withFrameMillis { amClock.longValue = (position() + LINE_LEAD_MS).coerceAtLeast(0L) }
                     }
                 }
-                // Only unblur neighboring lines during manual finger drags, never during AutoFollow's
-                // programmatic scroll — otherwise advancing lines briefly flash unblurred.
-                var userDragging by remember(listState) { mutableStateOf(false) }
+                // Pause auto-recentering on manual scroll and surface a compact "Resume sync" pill.
                 var userScrolling by remember(listState) { mutableStateOf(false) }
+                val resumeScope = androidx.compose.runtime.rememberCoroutineScope()
                 LaunchedEffect(listState) {
                     listState.interactionSource.interactions.collect { interaction ->
-                        when (interaction) {
-                            is DragInteraction.Start -> {
-                                userDragging = true
-                                userScrolling = true
-                            }
-                            is DragInteraction.Stop, is DragInteraction.Cancel -> {
-                                userDragging = false
-                            }
+                        if (interaction is DragInteraction.Start) {
+                            userScrolling = true
                         }
-                    }
-                }
-                LaunchedEffect(userDragging) {
-                    if (!userDragging && userScrolling) {
-                        delay(2400L)
-                        userScrolling = false
                     }
                 }
                 // Lines near the current one rise in one after the other, the first just
@@ -734,11 +722,11 @@ fun LyricsScreen(
                 val staggerBase = remember(l) { (active - 4).coerceAtLeast(0) }
                 BoxWithConstraints(Modifier.fillMaxSize()) {
                     val offsetPx = with(LocalDensity.current) { (maxHeight * 0.28f).roundToPx() }
-                    AutoFollow(listState, active, offsetPx, enabled = l.synced && !selecting)
+                    AutoFollow(listState, active, offsetPx, enabled = l.synced && !selecting && !userScrolling)
                     LazyColumn(
                         state = listState,
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(if (amStyle) 14.dp else 24.dp, 8.dp, if (amStyle) 14.dp else 24.dp, 48.dp),
+                        contentPadding = PaddingValues(if (amStyle) 14.dp else 24.dp, 8.dp, if (amStyle) 14.dp else 24.dp, 72.dp),
                         verticalArrangement = Arrangement.spacedBy(if (amStyle) 4.dp else 14.dp),
                     ) {
                         if (notes.isNotEmpty() && !hintSeen) item(key = "genius-hint") {
@@ -803,6 +791,24 @@ fun LyricsScreen(
                                 )
                             }
                         }
+                    }
+                    if (userScrolling && l.synced && active >= 0) {
+                        Text(
+                            text = stringResource(R.string.aa_np_resume_sync),
+                            color = Color(0xFF0A0A0C),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .padding(bottom = 14.dp)
+                                .clip(RoundedCornerShape(50))
+                                .background(Color.White)
+                                .clickable {
+                                    userScrolling = false
+                                    resumeScope.launch { listState.animateScrollToItem(active, -offsetPx) }
+                                }
+                                .padding(horizontal = 14.dp, vertical = 7.dp),
+                        )
                     }
                 }
                 }

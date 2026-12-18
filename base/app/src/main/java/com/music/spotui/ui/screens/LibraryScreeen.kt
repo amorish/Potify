@@ -47,6 +47,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -133,12 +134,20 @@ fun LibraryScreen(navController: NavController) {
     val context = LocalContext.current
     remember { com.music.spotui.data.api.ProfileCache.seed(context); true }
     androidx.compose.runtime.LaunchedEffect(Unit) { com.music.spotui.data.api.ProfileCache.ensure(context) }
-    // Spotify-style layout toggle: rows or a 3-column grid, persisted across runs.
-    var gridView by remember { mutableStateOf(isLibraryGridView(context)) }
+    // View mode cycles Grid / List / Compact, persisted across runs.
+    val viewMode = com.music.spotui.data.preferences.AudioauraFilterPrefs.libraryViewMode
+    val gridView = viewMode == com.music.spotui.data.preferences.AudioauraFilterPrefs.LibraryViewMode.GRID
+    val compactView = viewMode == com.music.spotui.data.preferences.AudioauraFilterPrefs.LibraryViewMode.COMPACT
+    var showOverflow by remember { mutableStateOf(false) }
+    var showSourceSheet by remember { mutableStateOf(false) }
     var searchActive by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     var searchQuery by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
     // The filter chips under the title; the chosen one is kept while the screen is open.
     var chip by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(com.music.spotui.data.local.LibraryChip.ALL) }
+
+    if (showSourceSheet) {
+        com.music.spotui.ui.components.SourceFilterBottomSheet { showSourceSheet = false }
+    }
 
     if (showAccount) {
         AccountSheet(
@@ -212,15 +221,68 @@ fun LibraryScreen(navController: NavController) {
                 imageVector = Icons.Default.Add,
                 contentDescription = stringResource(R.string.create_playlist_content_description),
                 tint = AppText,
-                modifier = Modifier.pressable(0.96f) { creating = true }.size(26.dp),
+                modifier = Modifier.pressable(0.96f) { creating = true }.padding(end = 8.dp).size(26.dp),
             )
+            Box {
+                Icon(
+                    imageVector = Icons.Default.MoreVert,
+                    contentDescription = stringResource(R.string.content_description_context_menu),
+                    tint = AppText,
+                    modifier = Modifier.pressable(0.96f) { showOverflow = true }.size(24.dp),
+                )
+                androidx.compose.material3.DropdownMenu(
+                    expanded = showOverflow,
+                    onDismissRequest = { showOverflow = false },
+                ) {
+                    val radioTabVisible = com.music.spotui.data.preferences.AudioauraFilterPrefs.showLiveRadioTab
+                    androidx.compose.material3.DropdownMenuItem(
+                        text = {
+                            Text(
+                                text = stringResource(R.string.aa_live_radio_tab_title),
+                                color = AppText,
+                            )
+                        },
+                        trailingIcon = {
+                            if (radioTabVisible) {
+                                Icon(Icons.Default.Check, contentDescription = null, tint = AppAccent, modifier = Modifier.size(18.dp))
+                            }
+                        },
+                        onClick = {
+                            showOverflow = false
+                            com.music.spotui.data.preferences.AudioauraFilterPrefs.setShowLiveRadioTab(context, !radioTabVisible)
+                        },
+                    )
+                    androidx.compose.material3.DropdownMenuItem(
+                        text = { Text(stringResource(R.string.aa_filter_sources_title), color = AppText) },
+                        onClick = {
+                            showOverflow = false
+                            showSourceSheet = true
+                        },
+                    )
+                    androidx.compose.material3.DropdownMenuItem(
+                        text = { Text(stringResource(R.string.settings_title), color = AppText) },
+                        onClick = {
+                            showOverflow = false
+                            navController.navigate(Routes.Settings.route)
+                        },
+                    )
+                }
+            }
         }
 
-        LibraryChipRow(chip) { chip = com.music.spotui.data.local.LibraryChips.toggle(chip, it) }
+        LibraryChipRow(
+            chosen = chip,
+            onOpenFilters = { showSourceSheet = true },
+            onClear = {
+                chip = com.music.spotui.data.local.LibraryChip.ALL
+                com.music.spotui.data.preferences.AudioauraFilterPrefs.resetSourceFilters(context)
+            },
+            onTap = { chip = com.music.spotui.data.local.LibraryChips.toggle(chip, it) },
+        )
         LibraryOrder.version
         val activeSort = LibraryOrder.sortFor(chip)
 
-        // Grid/list switch, like the icon at the top-right of Spotify's library.
+        // Sort + view switcher cycling Grid / List / Compact.
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
@@ -238,18 +300,40 @@ fun LibraryScreen(navController: NavController) {
                     modifier = Modifier.padding(start = 6.dp))
             }
             Spacer(modifier = Modifier.weight(1f))
-            Icon(
-                painter = painterResource(if (gridView) R.drawable.ic_view_list else R.drawable.ic_view_grid),
-                contentDescription = if (gridView) stringResource(R.string.list_view) else stringResource(R.string.grid_view),
-                tint = AppText,
-                modifier = Modifier.pressable(0.96f) {
-                        gridView = !gridView
-                        setLibraryGridView(context, gridView)
-                    }
-                    .size(18.dp)
-                    
-            )
+            val viewLabel = when (viewMode) {
+                com.music.spotui.data.preferences.AudioauraFilterPrefs.LibraryViewMode.GRID -> stringResource(R.string.grid_view)
+                com.music.spotui.data.preferences.AudioauraFilterPrefs.LibraryViewMode.LIST -> stringResource(R.string.list_view)
+                com.music.spotui.data.preferences.AudioauraFilterPrefs.LibraryViewMode.COMPACT -> stringResource(R.string.aa_view_compact)
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(com.music.spotui.ui.theme.AppSurfaceElevated)
+                    .pressable(0.96f) { com.music.spotui.data.preferences.AudioauraFilterPrefs.cycleLibraryViewMode(context) }
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+            ) {
+                Icon(
+                    painter = painterResource(if (gridView) R.drawable.ic_view_grid else R.drawable.ic_view_list),
+                    contentDescription = viewLabel,
+                    tint = AppText,
+                    modifier = Modifier.size(16.dp),
+                )
+                Text(
+                    text = when (viewMode) {
+                        com.music.spotui.data.preferences.AudioauraFilterPrefs.LibraryViewMode.GRID -> "Grid"
+                        com.music.spotui.data.preferences.AudioauraFilterPrefs.LibraryViewMode.LIST -> "List"
+                        com.music.spotui.data.preferences.AudioauraFilterPrefs.LibraryViewMode.COMPACT -> "Compact"
+                    },
+                    color = AppMuted,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(start = 5.dp),
+                )
+            }
         }
+
+        com.music.spotui.ui.components.YouTubeSignInPrompt()
 
         AnimatedVisibility(visible = searchActive) {
             Row(
@@ -406,6 +490,17 @@ fun LibraryScreen(navController: NavController) {
                     }
                 val unifiedAudiobooks = spotifyAudiobookEntries + localAudiobookEntries
 
+                val radioFavoriteEntries = com.music.spotui.radio.RadioFavoritesStore.list().map { st ->
+                    com.music.spotui.data.entity.LibraryEntry(
+                        spotifyId = "radio:${st.stationUuid}",
+                        name = st.name,
+                        subtitle = com.music.spotui.radio.ui.stationSubtitle(st),
+                        coverUri = st.favicon,
+                        isPlaylist = false,
+                        uri = "audioaura:radio:${st.stationUuid}",
+                        artists = st.country,
+                    )
+                }
                 // Read through the name, which redraws the screen once the account is known.
                 val myId = com.music.spotui.data.api.ProfileCache.name?.let { com.music.spotui.data.api.ProfileCache.id }
                 val (rawChipEntries, chipArtists) = com.music.spotui.data.local.LibraryChips.apply(
@@ -414,12 +509,32 @@ fun LibraryScreen(navController: NavController) {
                         com.music.spotui.radio.RadioFeaturePref.LIBRARY_ENTRY_ID),
                     myId, showsWithPin, setOf(Api.HomeCache.EPISODES_ID, Api.HomeCache.NEW_EPISODES_ID), podcastsShown,
                     audiobooks = unifiedAudiobooks,
+                    radioEntries = radioFavoriteEntries,
                 )
+                val sourceFilteredEntries = rawChipEntries.filter { entry ->
+                    val isLocal = entry.spotifyId == Api.HomeCache.LOCAL_FILES_ID ||
+                        entry.spotifyId.startsWith(LOCAL_PLAYLIST_PREFIX) ||
+                        entry.spotifyId.startsWith(com.music.spotui.data.local.LibraryChips.LOCAL_AUDIOBOOK_PREFIX)
+                    val isDownloaded = entry.spotifyId == Api.HomeCache.DOWNLOADS_ID ||
+                        com.music.spotui.data.offline.OfflineCollections.collections.containsKey(entry.uri)
+                    val isRadioItem = com.music.spotui.data.local.LibraryChips.isRadio(entry)
+                    val src = when {
+                        isLocal -> com.music.spotui.data.preferences.AudioauraFilterPrefs.MediaSource.LOCAL
+                        isRadioItem -> com.music.spotui.data.preferences.AudioauraFilterPrefs.MediaSource.RADIO
+                        entry.uri.startsWith("audioaura:yt:") || entry.uri.startsWith("youtube:") ->
+                            com.music.spotui.data.preferences.AudioauraFilterPrefs.MediaSource.YOUTUBE
+                        else -> com.music.spotui.data.preferences.AudioauraFilterPrefs.MediaSource.SPOTIFY
+                    }
+                    com.music.spotui.data.preferences.AudioauraFilterPrefs.allows(
+                        source = src,
+                        isOfflineOrDownloaded = isLocal || isDownloaded,
+                    )
+                }
                 val sortedChipEntries = LibraryOrder.arrange(
-                    entries = rawChipEntries,
+                    entries = sourceFilteredEntries,
                     sort = activeSort,
                     saved = LibraryOrder.custom(LibraryOrder.ROOT),
-                    pinned = if (chip == com.music.spotui.data.local.LibraryChip.ALL) rootPinned else 0,
+                    pinned = if (chip == com.music.spotui.data.local.LibraryChip.ALL && !com.music.spotui.data.preferences.AudioauraFilterPrefs.hasActiveSourceFilter) rootPinned else 0,
                     recentsByKey = if (chip == com.music.spotui.data.local.LibraryChip.AUDIOBOOKS) audiobookRecents else emptyMap(),
                 )
                 val filteredEntries = if (searchQuery.isBlank()) sortedChipEntries
@@ -428,15 +543,18 @@ fun LibraryScreen(navController: NavController) {
                         it.subtitle.contains(searchQuery, ignoreCase = true) ||
                         it.artists.contains(searchQuery, ignoreCase = true)
                     }
-                val filteredArtists = LibraryOrder.arrangeArtists(chipArtists, activeSort).let { sorted ->
+                val filteredArtists = if (com.music.spotui.data.preferences.AudioauraFilterPrefs.offlineOnly ||
+                    !com.music.spotui.data.preferences.AudioauraFilterPrefs.showSpotify
+                ) emptyList() else LibraryOrder.arrangeArtists(chipArtists, activeSort).let { sorted ->
                     if (searchQuery.isBlank()) sorted else sorted.filter { it.name.contains(searchQuery, ignoreCase = true) }
                 }
                 // Moving rows only makes sense on the whole list.
-                val movable = searchQuery.isBlank() && chip == com.music.spotui.data.local.LibraryChip.ALL
-                // The Podcasts chip waits for the shows, and says when none is followed or they could not be read (#136).
+                val movable = searchQuery.isBlank() && chip == com.music.spotui.data.local.LibraryChip.ALL && !com.music.spotui.data.preferences.AudioauraFilterPrefs.hasActiveSourceFilter
                 val podcasts = chip == com.music.spotui.data.local.LibraryChip.PODCASTS
                 val audiobooksChip = chip == com.music.spotui.data.local.LibraryChip.AUDIOBOOKS
                 val chipNote = when {
+                    filteredEntries.isEmpty() && filteredArtists.isEmpty() && com.music.spotui.data.preferences.AudioauraFilterPrefs.hasActiveSourceFilter ->
+                        stringResource(R.string.aa_filter_empty)
                     audiobooksChip && filteredEntries.isEmpty() && searchQuery.isBlank() && showsLoad !is Response.Loading ->
                         stringResource(R.string.library_audiobooks_empty)
                     !podcasts -> null
@@ -451,39 +569,66 @@ fun LibraryScreen(navController: NavController) {
                     onChanged = { libraryViewModel.load() }, note = chipNote, onRetry = chipRetry)
                 else SumUpLibraryScreen(PaddingValues(0.dp), filteredEntries, filteredArtists, navController,
                     reorderLevel = if (movable) LibraryOrder.ROOT else null, pinned = rootPinned,
-                    onChanged = { libraryViewModel.load() }, note = chipNote, onRetry = chipRetry)
+                    onChanged = { libraryViewModel.load() }, note = chipNote, onRetry = chipRetry, compact = compactView)
                 if (entries !is Response.Success) Box(modifier = Modifier.padding(20.dp, 100.dp)) { Snackbar(showMessage = stringResource(R.string.library_error)) }
             }
         }
     }
 }
 
-/** Playlists / By me / Artists / Albums / Podcasts / Songs: one chip chosen at a time; the chosen one again clears it. */
+/** Single horizontal scrollable pill row: [sliders] + optional [×] + Playlists, Albums, Podcasts, Audiobooks, Radio. */
 @Composable
-private fun LibraryChipRow(chosen: com.music.spotui.data.local.LibraryChip, onTap: (com.music.spotui.data.local.LibraryChip) -> Unit) {
-    val chips = listOf(
-        com.music.spotui.data.local.LibraryChip.PLAYLISTS to R.string.library_chip_playlists,
-        com.music.spotui.data.local.LibraryChip.BY_ME to R.string.library_chip_by_me,
-        com.music.spotui.data.local.LibraryChip.ARTISTS to R.string.library_chip_artists,
-        com.music.spotui.data.local.LibraryChip.ALBUMS to R.string.library_chip_albums,
-        com.music.spotui.data.local.LibraryChip.PODCASTS to R.string.library_chip_podcasts,
-        com.music.spotui.data.local.LibraryChip.AUDIOBOOKS to R.string.library_chip_audiobooks,
-        com.music.spotui.data.local.LibraryChip.SONGS to R.string.library_chip_songs,
-    ).filter { com.music.spotui.data.local.LibraryChips.supported(it.first, com.music.spotui.data.api.Features.PODCASTS) }
+private fun LibraryChipRow(
+    chosen: com.music.spotui.data.local.LibraryChip,
+    onOpenFilters: () -> Unit,
+    onClear: () -> Unit,
+    onTap: (com.music.spotui.data.local.LibraryChip) -> Unit,
+) {
+    val radioVisible = com.music.spotui.data.preferences.AudioauraFilterPrefs.showLiveRadioTab &&
+        com.music.spotui.data.preferences.AudioauraFilterPrefs.showRadio
+    val chips = buildList {
+        add(com.music.spotui.data.local.LibraryChip.PLAYLISTS to R.string.library_chip_playlists)
+        add(com.music.spotui.data.local.LibraryChip.ALBUMS to R.string.library_chip_albums)
+        if (com.music.spotui.data.api.Features.PODCASTS) add(com.music.spotui.data.local.LibraryChip.PODCASTS to R.string.library_chip_podcasts)
+        add(com.music.spotui.data.local.LibraryChip.AUDIOBOOKS to R.string.library_chip_audiobooks)
+        if (radioVisible) add(com.music.spotui.data.local.LibraryChip.RADIO to R.string.aa_filter_radio)
+    }
+    val hasActive = chosen != com.music.spotui.data.local.LibraryChip.ALL ||
+        com.music.spotui.data.preferences.AudioauraFilterPrefs.hasActiveSourceFilter
     Row(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .fillMaxWidth()
             .horizontalScroll(androidx.compose.foundation.rememberScrollState())
             .padding(16.dp, 0.dp, 16.dp, 6.dp),
     ) {
+        com.music.spotui.ui.components.SourceFilterButton(onClick = onOpenFilters)
+        if (hasActive) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(32.dp)
+                    .clip(CircleShape)
+                    .background(tone(0xFF2A2A2A))
+                    .clickable(onClick = onClear),
+            ) {
+                Icon(
+                    imageVector = androidx.compose.material.icons.Icons.Default.Close,
+                    contentDescription = stringResource(R.string.aa_filter_clear),
+                    tint = AppText,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+        }
         for ((chip, label) in chips) {
             val on = chip == chosen
             Text(
                 stringResource(label),
-                color = if (on) Color.Black else AppText,
+                color = if (on) com.music.spotui.ui.theme.AppOnAccent else AppText,
                 fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
                 modifier = Modifier
                     .clip(RoundedCornerShape(50))
                     .background(if (on) com.music.spotui.ui.theme.AppAccent else tone(0xFF2A2A2A))
@@ -522,6 +667,7 @@ fun SumUpLibraryScreen(
     note: String? = null,
     /** With [note]: it tells a failure, and offers to try again. */
     onRetry: (() -> Unit)? = null,
+    compact: Boolean = false,
 ) {
     var itemMenu by remember { mutableStateOf<LibraryEntry?>(null) }
     itemMenu?.let { LibraryItemSheet(it, onDismiss = { itemMenu = null }, onChanged = onChanged) }
@@ -660,32 +806,35 @@ fun SumUpLibraryScreen(
                     .fillMaxWidth()
                     // The ⋮'s 48 dp touch square reaches 6 dp further than its old 36 dp circle:
                     // the end padding gives them back, the glyph stays 26 dp from the edge.
-                    .padding(start = 20.dp, end = if (hasMenu) 14.dp else 20.dp, top = 6.dp, bottom = 6.dp)
+                    .padding(start = 20.dp, end = if (hasMenu) 14.dp else 20.dp, top = if (compact) 3.dp else 6.dp, bottom = if (compact) 3.dp else 6.dp)
             ) {
                 LibraryEntryCover(entry, Modifier
-                    .size(55.dp)
+                    .size(if (compact) 36.dp else 55.dp)
                     .clip(RoundedCornerShape(if (entry.isPlaylist) 6.dp else 4.dp)),
                 )
                 Column(modifier = Modifier.padding(start = 12.dp).weight(1f)) {
-                    Text(text = entry.name, color = AppText, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(text = entry.name, color = AppText, fontSize = if (compact) 13.5.sp else 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                         if (entry.pinned) Icon(Icons.Default.PushPin, null, tint = com.music.spotui.ui.theme.AppAccent,
-                            modifier = Modifier.padding(end = 4.dp).size(12.dp))
-                        if (com.music.spotui.data.local.LibraryChips.isAudiobook(entry)) {
-                            val isLocalBook = entry.spotifyId.startsWith(com.music.spotui.data.local.LibraryChips.LOCAL_AUDIOBOOK_PREFIX)
-                            Text(
-                                text = stringResource(if (isLocalBook) R.string.search_audiobook_badge_local else R.string.search_audiobook_badge_spotify),
-                                color = if (isLocalBook) com.music.spotui.ui.theme.AppAccent else AppText,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier
-                                    .padding(end = 6.dp)
-                                    .clip(RoundedCornerShape(4.dp))
-                                    .background(tone(0xFF2D2D2D))
-                                    .padding(horizontal = 5.dp, vertical = 1.dp),
-                            )
+                            modifier = Modifier.size(12.dp))
+                        val badgeKind = when {
+                            com.music.spotui.data.local.LibraryChips.isRadio(entry) -> com.music.spotui.ui.components.BadgeKind.LIVE_RADIO
+                            entry.spotifyId == Api.HomeCache.LOCAL_FILES_ID ||
+                                entry.spotifyId.startsWith(LOCAL_PLAYLIST_PREFIX) ||
+                                entry.spotifyId.startsWith(com.music.spotui.data.local.LibraryChips.LOCAL_AUDIOBOOK_PREFIX) ->
+                                com.music.spotui.ui.components.BadgeKind.LOCAL
+                            entry.spotifyId == Api.HomeCache.DOWNLOADS_ID ||
+                                com.music.spotui.data.offline.OfflineCollections.collections.containsKey(entry.uri) ->
+                                com.music.spotui.ui.components.BadgeKind.OFFLINE
+                            entry.uri.startsWith("audioaura:yt:") || entry.uri.startsWith("youtube:") ->
+                                com.music.spotui.ui.components.BadgeKind.YOUTUBE
+                            entry.uri.startsWith("spotify:") -> com.music.spotui.ui.components.BadgeKind.SPOTIFY
+                            else -> null
                         }
-                        Text(text = entry.subtitle, color = AppMuted, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (badgeKind != null && (com.music.spotui.data.local.LibraryChips.isAudiobook(entry) || badgeKind != com.music.spotui.ui.components.BadgeKind.SPOTIFY || !compact)) {
+                            com.music.spotui.ui.components.CompactSourceBadge(badgeKind)
+                        }
+                        Text(text = entry.subtitle, color = AppMuted, fontSize = if (compact) 11.sp else 12.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
                 if (hasMenu) Icon(Icons.Default.MoreVert, stringResource(R.string.content_description_context_menu),
@@ -782,6 +931,11 @@ private fun openLibraryEntry(entry: LibraryEntry, navController: NavController) 
     else if (entry.spotifyId == Api.HomeCache.DOWNLOADS_ID) navController.navigate(Routes.Downloads.route)
     else if (entry.spotifyId == Api.HomeCache.LOCAL_FILES_ID) navController.navigate(Routes.LocalFiles.route)
     else if (entry.spotifyId == com.music.spotui.radio.RadioFeaturePref.LIBRARY_ENTRY_ID) navController.navigate(Routes.LiveRadio.route)
+    else if (entry.spotifyId.startsWith("radio:")) {
+        val uuid = entry.spotifyId.removePrefix("radio:")
+        com.music.spotui.radio.RadioFavoritesStore.favorites[uuid]?.station?.let { com.music.spotui.radio.RadioPlayer.play(it) }
+            ?: navController.navigate(Routes.LiveRadio.route)
+    }
     else if (entry.spotifyId == Api.HomeCache.LIKED_SONGS_ID) navController.navigate(Routes.Liked.route)
     else if (entry.spotifyId == Api.HomeCache.EPISODES_ID) navController.navigate(Routes.Episodes.route)
     else if (entry.spotifyId == Api.HomeCache.NEW_EPISODES_ID) navController.navigate(Routes.NewEpisodes.route)
@@ -1147,6 +1301,7 @@ private fun sortLabel(sort: LibraryOrder.Sort) = when (sort) {
     LibraryOrder.Sort.CUSTOM -> R.string.your_library_sort_order_custom
     LibraryOrder.Sort.RECENTS -> R.string.library_sort_recents
     LibraryOrder.Sort.RECENTLY_ADDED -> R.string.library_sort_recently_added
+    LibraryOrder.Sort.RECENTLY_UPDATED -> R.string.aa_sort_recently_updated
     LibraryOrder.Sort.ALPHABETICAL -> R.string.your_library_sort_order_alphabetical
     LibraryOrder.Sort.CREATOR -> R.string.your_library_sort_order_creator
 }

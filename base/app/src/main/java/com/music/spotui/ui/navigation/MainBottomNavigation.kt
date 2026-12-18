@@ -146,13 +146,21 @@ fun MainBottomNavigation(navController: NavHostController) {
                     val isOffline = com.music.spotui.data.offline.OfflineStore.isOfflineNow
                     // Large windows and a phone on its side: the tabs are in the rail at the side (MainNavigationRail).
                     if (!com.music.spotui.ui.components.windowSize().navigationRail) {
-                    // Official bar proportions: a 58 dp strip (the gesture inset is added by
-                    // navigationBarsPadding above), equal shares edge to edge, so the
-                    // tabs spread over the full width instead of clustering in the middle.
+                    val glass = com.music.spotui.data.preferences.AudioauraThemePref.isLiquidGlassActive
+                    // Official bar proportions: a 58 dp strip (or floating pill in Liquid Glass mode).
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(NavBarHeight),
+                            .then(
+                                if (glass) Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                else Modifier
+                            )
+                            .height(NavBarHeight)
+                            .then(
+                                with(com.music.spotui.ui.components.LiquidGlassNavHolder) {
+                                    Modifier.glassNavPill(glass)
+                                }
+                            ),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         TabItems.forEach { item ->
@@ -199,6 +207,8 @@ private val DefaultTabItems = listOf(Routes.Home, Routes.Search, Routes.Library,
 /** The tabs, in the order an extension's look sets (`ui.order.nav`) or the app's own. */
 internal val TabItems: List<Routes>
     get() {
+        val radioVisible = com.music.spotui.data.preferences.AudioauraFilterPrefs.showLiveRadioTab
+        val base = if (radioVisible) DefaultTabItems else DefaultTabItems.filterNot { it == Routes.LiveRadio }
         val tabs = mapOf(
             "home" to Routes.Home,
             "search" to Routes.Search,
@@ -208,10 +218,11 @@ internal val TabItems: List<Routes>
         )
         val ordered = com.music.spotui.extensions.ExtensionLook.navOrder
             ?.mapNotNull { tabs[it] }
+            ?.filter { radioVisible || it != Routes.LiveRadio }
             ?.distinct()
             .orEmpty()
-        return if (ordered.isEmpty()) DefaultTabItems
-        else ordered + DefaultTabItems.filterNot { it in ordered }
+        return if (ordered.isEmpty()) base
+        else ordered + base.filterNot { it in ordered }
     }
 
 /** The tab shown (also on its sub-pages) and what a tap on a tab does; shared by the bar and the rail. */
@@ -248,7 +259,7 @@ private fun rememberTabNavigation(navController: NavHostController): TabNavigati
     val navStack by navController.currentBackStackEntryAsState()
     val currentRoute = navStack?.destination?.route
     // The tab the user is in, even on one of its sub-pages (album, artist…).
-    val selectedTab = androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(Routes.Home.route) }
+    val selectedTab = androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(Routes.Library.route) }
     if (currentRoute in TabItems.map { it.route }) selectedTab.value = currentRoute!!
     return TabNavigation(navController, selectedTab, currentRoute)
 }

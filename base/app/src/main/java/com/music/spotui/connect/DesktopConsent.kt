@@ -171,7 +171,7 @@ private fun ConsentPage(o: DesktopConsent.Open) {
     }
 }
 
-@SuppressLint("SetJavaScriptEnabled")
+@SuppressLint("SetJavaScriptEnabled", "RestrictedApi")
 private fun consentView(ctx: android.content.Context, o: DesktopConsent.Open, onHost: (String) -> Unit): WebView {
     // The active account's profile, before anything else: its cookies are the Web Player's, so the
     // account is signed in already (the default profile is another account's once there are several).

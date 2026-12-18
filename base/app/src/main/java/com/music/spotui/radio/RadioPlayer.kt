@@ -28,6 +28,16 @@ object RadioPlayer {
 
     enum class Shuffled { STARTED, NOTHING_FOUND, DIRECTORY_UNREACHABLE, SUPERSEDED }
 
+    enum class StreamStatus { IDLE, CONNECTING, BUFFERING, RECONNECTING, ERROR }
+
+    /** Live stream connection status for explicit UI badges and Retry controls. */
+    val streamStatus = androidx.compose.runtime.mutableStateOf(StreamStatus.IDLE)
+
+    fun retryCurrent() {
+        val station = started ?: return
+        play(station)
+    }
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     /** The station [LocalPlayer] is on (playing or paused) — null once anything else plays, or nothing does. */
@@ -62,9 +72,13 @@ object RadioPlayer {
     /** Starts [station]: LocalPlayer.play pauses Spotify / whatever else was playing on its own. */
     fun play(station: RadioStation) {
         // A favorite saved before a stream was checked, say: never handed to a player that would fail on it.
-        if (!RadioBrowserApi.playable(station.streamUrl)) return
+        if (!RadioBrowserApi.playable(station.streamUrl)) {
+            streamStatus.value = StreamStatus.ERROR
+            return
+        }
         started = station
         playRequest++
+        streamStatus.value = StreamStatus.CONNECTING
         RadioStreamInfo.begin(station.streamUrl)
         LocalPlayer.play(
             listOf(track(station)), 0,
@@ -78,7 +92,10 @@ object RadioPlayer {
      * streams are tried at most, so a bad run ends). Call from the main thread; the network runs off it.
      * A station picked by hand while this looked is not replaced by its find ([Shuffled.SUPERSEDED]).
      */
-    suspend fun shuffle(): Shuffled = shuffle({ RadioBrowserApi.randomReachable() }, ::play)
+    suspend fun shuffle(): Shuffled {
+        if (!com.music.spotui.data.preferences.AudioauraFilterPrefs.showLiveRadioTab) return Shuffled.NOTHING_FOUND
+        return shuffle({ RadioBrowserApi.randomReachable() }, ::play)
+    }
 
     internal suspend fun shuffle(find: suspend () -> RadioStation?, start: (RadioStation) -> Unit): Shuffled {
         if (shuffling.value) return Shuffled.SUPERSEDED
@@ -100,6 +117,7 @@ object RadioPlayer {
         playRequest++
         if (LocalPlayer.current()?.isRadio == true) LocalPlayer.stop()
         started = null
+        streamStatus.value = StreamStatus.IDLE
         RadioStreamInfo.end()
     }
 
@@ -117,12 +135,28 @@ object RadioPlayer {
     /** The synthetic song id LocalPlayer/SongPlayer show [station] under, to match against Graph.currentSongState. */
     fun songIdFor(station: RadioStation): Int = ("local:" + stableId(station)).hashCode() and 0x7fffffff
 
+    private fun resolveArtUri(station: RadioStation): android.net.Uri {
+        RadioCoverPrefs.localImageOverride(station.stationUuid)?.let { return android.net.Uri.parse(it) }
+        val needsGen = RadioCoverMetadataParser.shouldUseGeneratedCover(
+            favicon = station.favicon,
+            autoGenerateEnabled = RadioCoverPrefs.autoGenerate,
+        )
+        if (!needsGen && station.favicon.isNotBlank()) return android.net.Uri.parse(station.favicon.trim())
+        if (RadioCoverPrefs.autoGenerate) {
+            return runCatching {
+                android.net.Uri.fromFile(RadioCoverGenerator.getOrRenderFile(Graph.app, station, compact = false))
+            }.getOrElse {
+                android.net.Uri.parse("android.resource://${Graph.app.packageName}/drawable/live_radio_cover")
+            }
+        }
+        return android.net.Uri.parse("android.resource://${Graph.app.packageName}/drawable/live_radio_cover")
+    }
+
     private fun track(station: RadioStation) = LocalTrack(
         id = stableId(station), uri = android.net.Uri.parse(station.streamUrl),
         title = station.name, artist = station.tags.firstOrNull()?.ifBlank { null } ?: station.country,
         album = Graph.app.getString(app.myspoti.engine.R.string.live_radio_title), durationMs = 0L,
-        artUri = station.favicon.takeIf { it.isNotBlank() }?.let(android.net.Uri::parse)
-            ?: android.net.Uri.parse("android.resource://${Graph.app.packageName}/drawable/live_radio_cover"),
+        artUri = resolveArtUri(station),
         isRadio = true, mimeType = androidx.media3.common.MimeTypes.APPLICATION_M3U8.takeIf { station.hls },
     )
 

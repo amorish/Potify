@@ -50,7 +50,7 @@ fun MyNavHost(
 ) {
 
     val context = LocalContext.current
-    val startDestination = Routes.Home.route
+    val startDestination = Routes.Library.route
     val reduceState = androidx.compose.runtime.rememberUpdatedState(com.music.spotui.ui.look.rememberReduceMotion())
 
     com.music.spotui.ui.components.ArtistChooserHost()

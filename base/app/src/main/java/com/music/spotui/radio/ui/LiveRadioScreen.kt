@@ -118,11 +118,85 @@ fun LiveRadioScreen(navController: NavController) {
                     Spacer(Modifier.height(14.dp))
                     FindInListField(state.query, { state.query = it }, stringResource(R.string.live_radio_search_hint), Modifier.fillMaxWidth())
                     Spacer(Modifier.height(10.dp))
-                    ShuffleButton(RadioPlayer.shuffling.value) {
-                        scope.launch { announceShuffle(context, RadioPlayer.shuffle()) }
+                    var showAddStream by remember { mutableStateOf(false) }
+                    if (showAddStream) AddCustomStreamDialog { showAddStream = false }
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Box(Modifier.weight(1f)) {
+                            ShuffleButton(RadioPlayer.shuffling.value) {
+                                scope.launch { announceShuffle(context, RadioPlayer.shuffle()) }
+                            }
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .height(44.dp)
+                                .clip(RoundedCornerShape(50))
+                                .background(com.music.spotui.ui.theme.AppSurfaceElevated)
+                                .pressable(0.96f) { showAddStream = true }
+                                .padding(horizontal = 14.dp),
+                        ) {
+                            Text(
+                                text = "+ " + stringResource(R.string.aa_radio_add_stream),
+                                color = AppText,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                    // Explicit live stream status banner (Connecting / Buffering / Reconnecting / Error + Retry).
+                    val activeStation = RadioPlayer.current()
+                    val status = RadioPlayer.streamStatus.value
+                    val buffering = activeStation != null && (com.music.spotui.di.SongPlayer.isBuffering || status == RadioPlayer.StreamStatus.BUFFERING || status == RadioPlayer.StreamStatus.CONNECTING || status == RadioPlayer.StreamStatus.RECONNECTING)
+                    val failed = activeStation != null && status == RadioPlayer.StreamStatus.ERROR
+                    if (activeStation != null && (buffering || failed)) {
+                        val statusText = when {
+                            failed -> stringResource(R.string.aa_radio_status_error)
+                            status == RadioPlayer.StreamStatus.RECONNECTING -> stringResource(R.string.aa_radio_status_reconnecting)
+                            status == RadioPlayer.StreamStatus.CONNECTING -> stringResource(R.string.aa_radio_status_connecting)
+                            else -> stringResource(R.string.aa_radio_status_buffering)
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier
+                                .padding(top = 10.dp)
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(com.music.spotui.ui.theme.AppSurfaceElevated)
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                        ) {
+                            Text(
+                                text = statusText,
+                                color = if (failed) Color(0xFFF15E6C) else AppAccent,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            if (failed) {
+                                Text(
+                                    text = stringResource(R.string.aa_retry),
+                                    color = AppAccent,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.pressable(0.92f) { RadioPlayer.retryCurrent() },
+                                )
+                            }
+                        }
                     }
                     Spacer(Modifier.height(10.dp))
                 }
+            }
+
+            val customStreams = com.music.spotui.radio.RadioCustomStreams.streams
+            if (customStreams.isNotEmpty() && state.browsing) {
+                item(key = "custom-header") { SectionTitle(stringResource(R.string.aa_radio_custom_section)) }
+                itemsIndexed(customStreams, key = { _, s -> "custom-${s.stationUuid}" }) { _, s ->
+                    StationRow(s, isCustom = true)
+                }
+                item { Spacer(Modifier.height(8.dp)) }
             }
 
             if (favorites.isNotEmpty() && state.browsing) {
@@ -271,45 +345,82 @@ private fun SectionTitle(text: String) {
         modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp))
 }
 
-@OptIn(ExperimentalGlideComposeApi::class)
 @Composable
-private fun StationRow(station: RadioStation, rowModifier: Modifier = Modifier, handle: Modifier? = null) {
-    // The station currently loaded in LocalPlayer (playing or paused on), by its synthetic song
-    // id — the same signal the mini player, full player and notification already show.
+private fun StationRow(
+    station: RadioStation,
+    rowModifier: Modifier = Modifier,
+    handle: Modifier? = null,
+    isCustom: Boolean = false,
+) {
     val currentId by com.music.spotui.di.Graph.currentSongState.songId
     val current = currentId == RadioPlayer.songIdFor(station)
-    // Bars only while it is actually playing (not merely loaded/paused), same as any other row.
     val playing = current && com.music.spotui.di.Graph.currentSongState.playingState.value
     val fav = RadioFavoritesStore.favorites.containsKey(station.stationUuid)
+    var menuOpen by remember { mutableStateOf(false) }
+    var customizeOpen by remember { mutableStateOf(false) }
+
+    if (customizeOpen) {
+        CustomizeRadioCoverSheet(station = station, onDismiss = { customizeOpen = false })
+    }
+
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = rowModifier.fillMaxWidth().pressable(0.97f) { RadioPlayer.play(station) }
             .padding(horizontal = 16.dp, vertical = 8.dp),
     ) {
         Box(Modifier.size(48.dp)) {
-            GlideImage(
-                model = station.favicon, contentDescription = null, contentScale = ContentScale.Crop,
-                loading = placeholder(R.drawable.live_radio_cover), failure = placeholder(R.drawable.live_radio_cover),
-                modifier = Modifier.matchParentSize().clip(RoundedCornerShape(4.dp)),
+            RadioStationCover(
+                station = station,
+                compact = true,
+                modifier = Modifier.matchParentSize().clip(RoundedCornerShape(6.dp)),
             )
-            // The same three dancing bars a playing song shows over its cover elsewhere in the app.
             if (playing) com.music.spotui.ui.components.PlayingBars(Modifier.align(Alignment.Center))
         }
         Column(Modifier.padding(start = 12.dp).weight(1f)) {
             Text(station.name, color = if (current) AppAccent else AppText, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            val subtitle = stationSubtitle(station)
-            if (subtitle.isNotBlank()) Text(subtitle, color = AppMuted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (station.hls) com.music.spotui.ui.components.CompactSourceBadge(com.music.spotui.ui.components.BadgeKind.LIVE_RADIO)
+                val subtitle = stationSubtitle(station)
+                if (subtitle.isNotBlank()) Text(subtitle, color = AppMuted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
         }
-        if (handle != null) Icon(
-            Icons.Default.DragHandle,
-            contentDescription = stringResource(R.string.edit_playlist_items_move_chip),
-            tint = AppText.copy(alpha = 0.7f),
-            modifier = handle.size(28.dp),
-        ) else Icon(
-            painterResource(if (fav) R.drawable.ic_favorite_filled else R.drawable.ic_favorite),
-            contentDescription = stringResource(if (fav) R.string.live_radio_unfavorite else R.string.live_radio_favorite),
-            tint = if (fav) AppAccent else AppText,
-            modifier = Modifier.size(24.dp).pressable(0.9f) { RadioFavoritesStore.toggle(station) },
-        )
+        if (handle != null) {
+            Icon(
+                Icons.Default.DragHandle,
+                contentDescription = stringResource(R.string.edit_playlist_items_move_chip),
+                tint = AppText.copy(alpha = 0.7f),
+                modifier = handle.size(28.dp),
+            )
+        } else {
+            Icon(
+                painterResource(if (fav) R.drawable.ic_favorite_filled else R.drawable.ic_favorite),
+                contentDescription = stringResource(if (fav) R.string.live_radio_unfavorite else R.string.live_radio_favorite),
+                tint = if (fav) AppAccent else AppText,
+                modifier = Modifier.size(24.dp).pressable(0.9f) { RadioFavoritesStore.toggle(station) },
+            )
+            Box {
+                Icon(
+                    Icons.Default.MoreVert,
+                    contentDescription = stringResource(R.string.content_description_context_menu),
+                    tint = AppMuted,
+                    modifier = Modifier.size(32.dp).pressable(0.9f) { menuOpen = true }.wrapContentSize().size(20.dp),
+                )
+                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.aa_radio_cover_customize)) },
+                        onClick = { menuOpen = false; customizeOpen = true },
+                    )
+                    if (isCustom || station.stationUuid.startsWith(com.music.spotui.radio.RadioCustomStreams.CUSTOM_ID_PREFIX)) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.aa_radio_delete_stream), color = Color(0xFFF15E6C)) },
+                            onClick = {
+                                menuOpen = false
+                                com.music.spotui.radio.RadioCustomStreams.remove(station.stationUuid)
+                            },
+                        )
+                    }
+                }
+            }
+        }
     }
 }

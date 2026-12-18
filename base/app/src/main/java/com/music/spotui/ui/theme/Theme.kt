@@ -4,56 +4,99 @@ import android.app.Activity
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.music.spotui.data.preferences.AudioauraThemePref
 
-/**
- * Spotify's dark palette, so the Material components that read the scheme (switches,
- * sliders, dialogs, spinners, text fields, menus) look like the official app: accent
- * green on black, #121212 background, #1F1F1F/#282828 raised surfaces, #B3B3B3
- * secondary text, and no tonal tint on elevated surfaces.
- */
-private fun spotifyColorScheme(accent: Color) = darkColorScheme(
-    primary = accent,
-    onPrimary = Color.Black,
-    primaryContainer = accent,
-    onPrimaryContainer = Color.Black,
-    secondary = Color.White,
-    onSecondary = Color.Black,
-    secondaryContainer = Color(0xFF2A2A2A),
-    onSecondaryContainer = Color.White,
-    tertiary = accent,
-    onTertiary = Color.Black,
-    background = AppBackground,
-    onBackground = Color.White,
-    surface = AppBackground,
-    onSurface = Color.White,
-    surfaceVariant = Color(0xFF2A2A2A),
-    onSurfaceVariant = Color(0xFFB3B3B3),
-    surfaceTint = Color.Transparent,
-    surfaceDim = AppBackground,
-    surfaceBright = Color(0xFF2A2A2A),
-    surfaceContainerLowest = AppBackground,
-    surfaceContainerLow = Color(0xFF181818),
-    surfaceContainer = Color(0xFF1F1F1F),
-    surfaceContainerHigh = Color(0xFF282828),
-    surfaceContainerHighest = Color(0xFF3E3E3E),
-    inverseSurface = Color.White,
-    inverseOnSurface = Color.Black,
-    inversePrimary = accent,
-    outline = Color(0xFF727272),
-    outlineVariant = Color(0xFF3E3E3E),
-    error = Color(0xFFF3727F),
-    onError = Color.Black,
-    scrim = Color.Black,
-)
+private fun audioauraColorScheme(accent: Color): ColorScheme {
+    val tokens = AudioauraThemePref.activeTokens()
+    val isLight = IsLightTheme
+    val bg = AppBackground
+    val surface = AppSurface
+    val elevated = AppSurfaceElevated
+    val text = AppText
+    val muted = AppMuted
+    val onAccent = AppOnAccent
+    return if (isLight) {
+        lightColorScheme(
+            primary = accent,
+            onPrimary = onAccent,
+            primaryContainer = accent,
+            onPrimaryContainer = onAccent,
+            secondary = text,
+            onSecondary = bg,
+            secondaryContainer = elevated,
+            onSecondaryContainer = text,
+            tertiary = accent,
+            onTertiary = onAccent,
+            background = bg,
+            onBackground = text,
+            surface = bg,
+            onSurface = text,
+            surfaceVariant = elevated,
+            onSurfaceVariant = muted,
+            surfaceTint = Color.Transparent,
+            surfaceDim = elevated,
+            surfaceBright = surface,
+            surfaceContainerLowest = surface,
+            surfaceContainerLow = surface,
+            surfaceContainer = elevated,
+            surfaceContainerHigh = elevated,
+            surfaceContainerHighest = Color(0xFFDADCE2),
+            inverseSurface = Color(0xFF131316),
+            inverseOnSurface = Color(0xFFF7F7F9),
+            inversePrimary = accent,
+            outline = Color(0xFF9EA2AD),
+            outlineVariant = Color(0xFFD0D3DC),
+            error = Color(0xFFDC2626),
+            onError = Color.White,
+            scrim = Color.Black,
+        )
+    } else {
+        darkColorScheme(
+            primary = accent,
+            onPrimary = onAccent,
+            primaryContainer = accent,
+            onPrimaryContainer = onAccent,
+            secondary = text,
+            onSecondary = bg,
+            secondaryContainer = elevated,
+            onSecondaryContainer = text,
+            tertiary = accent,
+            onTertiary = onAccent,
+            background = bg,
+            onBackground = text,
+            surface = bg,
+            onSurface = text,
+            surfaceVariant = elevated,
+            onSurfaceVariant = muted,
+            surfaceTint = Color.Transparent,
+            surfaceDim = bg,
+            surfaceBright = elevated,
+            surfaceContainerLowest = bg,
+            surfaceContainerLow = surface,
+            surfaceContainer = elevated,
+            surfaceContainerHigh = elevated,
+            surfaceContainerHighest = Color(tokens.surfaceElevated),
+            inverseSurface = Color.White,
+            inverseOnSurface = Color.Black,
+            inversePrimary = accent,
+            outline = Color(0xFF727272),
+            outlineVariant = Color(0xFF3E3E3E),
+            error = Color(0xFFF3727F),
+            onError = Color.Black,
+            scrim = Color.Black,
+        )
+    }
+}
 
 @Composable
 fun SpotuiTheme(
@@ -64,17 +107,15 @@ fun SpotuiTheme(
     androidx.compose.runtime.LaunchedEffect(policy.videoMaxHeight, policy.allowBackgroundLookups) {
         com.music.spotui.video.MusicVideoController.onEnergyPolicyChanged()
     }
-    // A new wallpaper recreates the activity: its accent is read again (Material You, see DynamicColorPref).
     val configuration = androidx.compose.ui.platform.LocalConfiguration.current
     androidx.compose.runtime.remember(configuration) { com.music.spotui.data.preferences.DynamicColorPref.refresh() }
-    // Dark only, like Spotify: a saved choice from the withdrawn light palette is ignored.
-    val visualScheme: ColorScheme = spotifyColorScheme(AppAccent)
+    val visualScheme: ColorScheme = audioauraColorScheme(AppAccent)
+    val light = IsLightTheme
+    val bgArgb = AppBackground.toArgb()
     val view = LocalView.current
     if (!view.isInEditMode) {
         SideEffect {
             val window = (view.context as Activity).window
-            // The screen mode: 120 Hz when asked for (and the phone is not hot), 60 with the saver or the heat.
-            // Set only when it changes: each change lays the window out again.
             val display = view.display
             val modeId = if (display == null) 0 else {
                 val m = display.mode
@@ -89,17 +130,12 @@ fun SpotuiTheme(
                 window.attributes = attrs.apply { preferredRefreshRate = policy.displayRefreshCap; preferredDisplayModeId = modeId }
             }
             window.statusBarColor = Color.Transparent.toArgb()
-            // White icons on the dark palette.
-            WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = false
-            // B19: the navigation bar was left to the system — a white band under the always-dark
-            // UI (reported in the modal sheets, where the bar was opaque) with dark icons on it.
+            val controller = WindowCompat.getInsetsController(window, view)
+            controller.isAppearanceLightStatusBars = light
             window.navigationBarColor = Color.Transparent.toArgb()
-            // Without this Android lays its own translucent scrim on a transparent bar (API 29+),
-            // which showed as a differently coloured strip under the full-screen Canvas.
             window.isNavigationBarContrastEnforced = false
-            WindowCompat.getInsetsController(window, view).isAppearanceLightNavigationBars = false
-            // Behind the first frame and under overscroll: the palette's page colour.
-            window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(AppBackground.toArgb()))
+            controller.isAppearanceLightNavigationBars = light
+            window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(bgArgb))
         }
     }
 
@@ -107,10 +143,6 @@ fun SpotuiTheme(
         colorScheme = visualScheme,
         typography = Typography,
     ) {
-        // Bare Text() uses LocalTextStyle, which MaterialTheme does NOT derive
-        // from the typography — so provide AppSans (Plus Jakarta Sans) as the global
-        // default with subtle negative tracking for Plus Jakarta Sans's wider metrics.
-        // An extension's look may make the text a little smaller or larger (ui.styles.text.scale).
         val density = androidx.compose.ui.platform.LocalDensity.current
         val scale = com.music.spotui.extensions.ExtensionLook.textScale
         androidx.compose.runtime.CompositionLocalProvider(

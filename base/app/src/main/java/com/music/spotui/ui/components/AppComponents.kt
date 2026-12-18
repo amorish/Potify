@@ -16,6 +16,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -317,14 +319,44 @@ fun MiniPlayer() {
         }
     }
 
+    val glass = com.music.spotui.data.preferences.AudioauraThemePref.isLiquidGlassActive
+    val navController = LocalMiniNavController.current
+    val queueDragThresholdPx = with(androidx.compose.ui.platform.LocalDensity.current) { 52.dp.toPx() }
+    var miniDragY by remember { mutableStateOf(0f) }
+
     Column(
-        modifier = Modifier.pressable(0.96f) { com.music.spotui.ui.navigation.PlayerSheet.show() }
+        modifier = Modifier
+            .pressable(0.96f) { com.music.spotui.ui.navigation.PlayerSheet.show() }
+            // Drag / swipe up on the mini-player handle to open the Queue directly in one motion.
+            .pointerInput(navController) {
+                detectVerticalDragGestures(
+                    onDragStart = { miniDragY = 0f },
+                    onVerticalDrag = { _, dy -> miniDragY += dy },
+                    onDragCancel = { miniDragY = 0f },
+                    onDragEnd = {
+                        if (miniDragY <= -queueDragThresholdPx && !com.music.spotui.radio.RadioPlayer.isActive()) {
+                            navController?.navigate(com.music.spotui.ui.navigation.Routes.Queue.route) {
+                                launchSingleTop = true
+                            }
+                        }
+                        miniDragY = 0f
+                    },
+                )
+            }
             // Where the full player rises from and sinks back to.
             .onGloballyPositioned { com.music.spotui.ui.navigation.PlayerSheet.miniTop = it.boundsInWindow().top }
             .padding(horizontal = 8.dp)
-            .clip(RoundedCornerShape(8.dp))
-            // Drawn: the colour follows a crossfade frame by frame without recomposing the card.
-            .drawBehind { drawRect(blend?.let { androidx.compose.ui.graphics.lerp(outgoingTint, animatedTint, it.progress()) } ?: animatedTint) }
+            .clip(RoundedCornerShape(if (glass) 18.dp else 8.dp))
+            .then(
+                if (glass) Modifier.liquidGlassChrome(
+                    shape = RoundedCornerShape(18.dp),
+                    baseTint = blend?.let { androidx.compose.ui.graphics.lerp(outgoingTint, animatedTint, it.progress()) } ?: animatedTint,
+                    enabled = true,
+                )
+                else Modifier.drawBehind {
+                    drawRect(blend?.let { androidx.compose.ui.graphics.lerp(outgoingTint, animatedTint, it.progress()) } ?: animatedTint)
+                },
+            )
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -484,6 +516,9 @@ fun Snackbar(showMessage : String) {
     }
 }
 
+
+/** Provides the root NavController so MiniPlayer's drag-up gesture can open the Queue directly. */
+val LocalMiniNavController = androidx.compose.runtime.staticCompositionLocalOf<androidx.navigation.NavHostController?> { null }
 
 /** What the mini player shows of a song: the crossfade's key, so the old one fades with its own text. */
 private data class MiniSong(val title: String, val singer: String, val cover: String)

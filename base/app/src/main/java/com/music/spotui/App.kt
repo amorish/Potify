@@ -146,6 +146,10 @@ fun App() {
         androidx.compose.foundation.layout.Box(Modifier.fillMaxSize()) {
           // The wallpaper (Settings > Wallpaper): under the pages.
           com.music.spotui.ui.components.WallpaperLayer()
+          // Restrained Liquid Glass artwork-reactive mesh backdrop (auto-throttled when hot).
+          if (!com.music.spotui.data.preferences.WallpaperPref.active) {
+              com.music.spotui.ui.components.LiquidGlassBackdrop()
+          }
           // Colours that follow the wallpaper: made again when what was kept is not for the wallpaper that is set.
           val appContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
           androidx.compose.runtime.LaunchedEffect(Unit) { com.music.spotui.data.preferences.WallpaperPref.start(appContext) }
@@ -158,7 +162,11 @@ fun App() {
                 // See-through while a wallpaper shows (the pages' fills are too).
                 containerColor = com.music.spotui.ui.theme.PageFill,
                 bottomBar = {
-                    MainBottomNavigation(navController)
+                    androidx.compose.runtime.CompositionLocalProvider(
+                        com.music.spotui.ui.components.LocalMiniNavController provides navController,
+                    ) {
+                        MainBottomNavigation(navController)
+                    }
                 }
             ) {
                 MyNavHost(navHostController = navController)

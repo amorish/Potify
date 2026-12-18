@@ -154,12 +154,29 @@ fun PlayerScreen(navController: NavController) {
     var showSavedIn by remember { mutableStateOf(false) }
     var showDevices by remember { mutableStateOf(false) }
     var showQueue by rememberSaveable { mutableStateOf(false) }
+    var showSourceSheet by remember { mutableStateOf(false) }
+    var showStats by remember { mutableStateOf(false) }
+    var creditsFlipped by remember(songId) { mutableStateOf(false) }
+    var mediaMode by remember(songId) { mutableStateOf(com.music.spotui.ui.components.NowPlayingMediaMode.ART) }
     // A Live Radio station has no lyrics and no queue: their entry points are off while it plays.
     val radioActive = com.music.spotui.radio.RadioPlayer.isActive()
+    val isAudiobookNow = SongPlayer.nowPlaying.value.uri.startsWith("spotify:chapter:") ||
+        SongPlayer.nowPlaying.value.uri.startsWith("spotify:audiobook:") ||
+        com.music.spotui.di.LocalPlayer.contextUri.startsWith(com.music.spotui.data.local.LocalAudiobookProgress.CONTEXT_PREFIX)
+    val isPodcastNow = !isAudiobookNow && (SongPlayer.nowPlaying.value.uri.startsWith("spotify:episode:") ||
+        com.music.spotui.di.LocalPlayer.current()?.speech == true)
     // Immersive view (official app: a tap on the artwork): artwork full-bleed, no top bar,
     // no title / controls block, only one compact strip. A second tap leaves it.
     var immersive by remember { mutableStateOf(false) }
     if (showDevices) com.music.spotui.ui.components.DevicesSheet { showDevices = false }
+    if (showStats) com.music.spotui.ui.components.StatsForNerdsSheet { showStats = false }
+    if (showSourceSheet) com.music.spotui.ui.components.SourceSwitcherSheet(
+        title = songTitle,
+        artist = songSinger,
+        onOpenStats = { showStats = true },
+        onOpenDevices = { showDevices = true },
+        onDismiss = { showSourceSheet = false },
+    )
     if (showQueue) com.music.spotui.ui.components.QueueSheet(
         // B26: the list's own name (the page's label is blank for some lists), not the album's.
         contextName = playerContextName(playerViewModel),
@@ -423,7 +440,8 @@ fun PlayerScreen(navController: NavController) {
     val settled by com.music.spotui.ui.navigation.LocalPageSettled.current
     var mediaReady by remember { mutableStateOf(false) }
     LaunchedEffect(settled) { if (settled) mediaReady = true }
-    val showVideo = videoOn && !showLyrics && !mv.fullscreen.value && mediaReady
+    val showVideo = videoOn && mediaMode == com.music.spotui.ui.components.NowPlayingMediaMode.VIDEO && !showLyrics && !mv.fullscreen.value && mediaReady
+    val showBehindVideo = videoOn && mediaMode == com.music.spotui.ui.components.NowPlayingMediaMode.BEHIND && !showLyrics && !mv.fullscreen.value && mediaReady
     LaunchedEffect(songId, showVideo) {
         if (!showVideo && artworkPagerState.currentPage != 1) {
             artworkSwiped = false
@@ -475,7 +493,15 @@ fun PlayerScreen(navController: NavController) {
         val lyricsPeek = if (!com.music.spotui.data.preferences.PlayerLyricsCardPref.shown) 0
             else if (shortWindow) SHORT_PLAYER_PEEK_DP else PLAYER_PEEK_DP
         val pillAboveTitle = canvasUrl != null && !videoOn && !canvasFailed
-        if (canvasUrl != null && !videoOn && !canvasFailed) {
+        if (showBehindVideo) {
+            // Full-bleed Behind-screen video layer: audio remains solely on SongPlayer (no double audio).
+            com.music.spotui.ui.components.VideoSurface(
+                active = true,
+                fitHeight = true,
+                modifier = Modifier.fillMaxSize(),
+            )
+            com.music.spotui.ui.components.BehindVideoScrimOverlay(Modifier.fillMaxSize())
+        } else if (canvasUrl != null && !videoOn && !canvasFailed) {
             CanvasVideo(
                 url = canvasUrl,
                 onFirstFrame = { canvasShown = true },
@@ -575,12 +601,12 @@ fun PlayerScreen(navController: NavController) {
             // The margins used to be taken off the height-bound side too, a cover 48dp smaller
             // than the room it had on most phones (reported: it looks small).
             val coverInset = ((artSide - minOf(contentWidth - 48.dp, maxHeight)) / 2).coerceAtLeast(0.dp)
-            Box(modifier = Modifier.size(artSide).pointerInput(immersive, videoOn, canvasOn) {
+            Box(modifier = Modifier.size(artSide).pointerInput(immersive, showVideo, canvasOn, radioActive) {
                 detectTapGestures(onTap = {
-                    // A tap on a Canvas hides the rest to show the whole clip. A plain cover has
-                    // nothing more to show: blown up to the screen's height it was only cropped
-                    // on both sides (reported: the tap "broke" the image), so it does nothing.
-                    if (!videoOn && canvasOn) immersive = !immersive
+                    when {
+                        !showVideo && canvasOn -> immersive = !immersive
+                        !showVideo && !radioActive -> creditsFlipped = !creditsFlipped
+                    }
                 })
             }.pointerInput(Unit) {
                 val threshold = 80.dp.toPx()
@@ -759,12 +785,31 @@ fun PlayerScreen(navController: NavController) {
                 }
             }
             }
-            // Over the artwork / video; with a Canvas the artwork is hidden, so the
-            // pill sits above the title instead of floating mid-screen.
+            // Tap-to-flip Tidal-style inline hyperlinked credits overlay over album artwork.
+            if (!immersive && !showVideo && !radioActive) {
+                com.music.spotui.ui.components.InlineCreditsOverlay(
+                    visible = creditsFlipped,
+                    trackId = displayedTrackId,
+                    artist = outgoing?.artist ?: songSinger,
+                    onPersonTap = { person ->
+                        creditsFlipped = false
+                        com.music.spotui.ui.navigation.PlayerSheet.close()
+                        navController.navigate(Routes.Search.route) { launchSingleTop = true }
+                        android.widget.Toast.makeText(context, person, android.widget.Toast.LENGTH_SHORT).show()
+                    },
+                    onClose = { creditsFlipped = false },
+                    modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 12.dp),
+                )
+            }
+            // 3-mode Art | Behind | Video switcher whenever the item has an associated video.
             if (!immersive && (videoReady || videoOn) && !pillAboveTitle) {
-                com.music.spotui.ui.components.VideoSwitchPill(
-                    on = videoOn,
-                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 36.dp),
+                com.music.spotui.ui.components.MediaModeSwitcher(
+                    mode = mediaMode,
+                    onSelect = { next ->
+                        mediaMode = next
+                        mv.setOn(next != com.music.spotui.ui.components.NowPlayingMediaMode.ART)
+                    },
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 28.dp),
                 )
             }
             }
@@ -775,13 +820,20 @@ fun PlayerScreen(navController: NavController) {
                 if (!immersive && (videoReady || videoOn)) 1f else 0f, tween(250), label = "pillIn",
             )
             val showLyricsStrip = !immersive && !canvasOn && com.music.spotui.data.preferences.PlayerLyricsCardPref.shown && !adPlaying
+            if (!immersive && showBehindVideo) {
+                com.music.spotui.ui.components.BehindVideoScrimBar()
+            }
             if (!immersive && pillAboveTitle && pillIn > 0f) {
                 Box(
                     modifier = Modifier.fillMaxWidth().padding(bottom = if (shortWindow) 4.dp else 10.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    com.music.spotui.ui.components.VideoSwitchPill(
-                        on = videoOn,
+                    com.music.spotui.ui.components.MediaModeSwitcher(
+                        mode = mediaMode,
+                        onSelect = { next ->
+                            mediaMode = next
+                            mv.setOn(next != com.music.spotui.ui.components.NowPlayingMediaMode.ART)
+                        },
                         modifier = Modifier.graphicsLayer { alpha = pillIn; val k = 0.85f + 0.15f * pillIn; scaleX = k; scaleY = k },
                     )
                 }
@@ -837,6 +889,22 @@ fun PlayerScreen(navController: NavController) {
                         navController.navigate(com.music.spotui.ui.components.ArtistChooser.routeOf(a))
                     },
                 )
+                // Compact tappable Source / Quality chip (+ independent Audiobook/Podcast speed chip).
+                if (!adPlaying) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 24.dp)
+                            .padding(top = 6.dp),
+                    ) {
+                        com.music.spotui.ui.components.SourceQualityChip(onClick = { showSourceSheet = true })
+                        if (isAudiobookNow || isPodcastNow) {
+                            com.music.spotui.ui.components.SpokenSpeedChip(isAudiobook = isAudiobookNow)
+                        }
+                    }
+                }
 
                 // Seek bar: follows the finger while dragging, seeks once on release.
                 var isDragging by remember { mutableStateOf(false) }
@@ -952,6 +1020,20 @@ fun PlayerScreen(navController: NavController) {
                 album = playerViewModel.currentSongAlbum.value,
                 accentColor = dominentColor,
                 onExpand = { if (!radioActive) showLyrics = true },
+            )
+        }
+        if (!immersive && !adPlaying && !radioActive && songTitle.isNotBlank()) item(key = "aa-info-cards") {
+            com.music.spotui.ui.components.NowPlayingInfoCards(
+                trackId = displayedTrackId,
+                title = songTitle,
+                artist = songSinger,
+                album = playerViewModel.currentSongAlbum.value,
+                durationMs = mv.duration(),
+                onCreditTap = { person ->
+                    com.music.spotui.ui.navigation.PlayerSheet.close()
+                    navController.navigate(Routes.Search.route) { launchSingleTop = true }
+                    android.widget.Toast.makeText(context, person, android.widget.Toast.LENGTH_SHORT).show()
+                },
             )
         }
         }
@@ -1090,7 +1172,7 @@ private fun ImmersiveStrip(
 /** The clip filling the screen, landscape while it shows; back or the exit button leaves. */
 @Composable
 private fun VideoFullscreen() {
-    val activity = LocalContext.current as? android.app.Activity
+    val activity = androidx.activity.compose.LocalActivity.current
     androidx.compose.runtime.DisposableEffect(activity) {
         val before = activity?.requestedOrientation
         activity?.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE

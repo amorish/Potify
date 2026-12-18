@@ -43,8 +43,14 @@ object Graph {
         com.music.spotui.data.offline.PodcastDownloader.resumePending()
         // Installed extensions: each enabled one loads in its own sandbox, off the main thread.
         com.music.spotui.extensions.Extensions.init(application)
-        // Live Radio: its own setting and favorites file (see com.music.spotui.radio).
+        // Audioaura theme, filter, spoken speeds, and radio cover/stream stores.
+        com.music.spotui.data.preferences.AudioauraThemePref.init(application)
+        com.music.spotui.data.preferences.AudioauraFilterPrefs.init(application)
+        com.music.spotui.ui.components.SpokenSpeedPrefs.init(application)
+        // Live Radio: its own setting, covers, favorites, and custom streams.
         com.music.spotui.radio.RadioFeaturePref.init(application)
+        com.music.spotui.radio.RadioCoverPrefs.init(application)
+        com.music.spotui.radio.RadioCustomStreams.init(application)
         com.music.spotui.data.preferences.LocalFilesPref.init(application)
         com.music.spotui.data.preferences.NewEpisodesPinPref.init(application)
         // A watch linked before reaches this phone over the Wi-Fi too, while the app runs.

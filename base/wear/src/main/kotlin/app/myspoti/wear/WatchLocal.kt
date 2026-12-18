@@ -72,6 +72,7 @@ object WatchLocal {
         player = p
     }
 
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     private fun load(found: Pair<AudioStream, String>, positionMs: Long = 0L) {
         val (stream, name) = found
         source = stream.qualityLabel()?.let { "$name · $it" } ?: name
@@ -87,6 +88,7 @@ object WatchLocal {
         ahead = tracks.getOrNull(aheadIndex)?.let { t -> scope.async(Dispatchers.IO) { WatchExtensions.audio(t, ahead = true) } }
     }
 
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     private fun sourceOf(s: AudioStream): MediaSource {
         val http = DefaultHttpDataSource.Factory().setDefaultRequestProperties(s.headers).setAllowCrossProtocolRedirects(true)
         val data = DefaultDataSource.Factory(app, http)

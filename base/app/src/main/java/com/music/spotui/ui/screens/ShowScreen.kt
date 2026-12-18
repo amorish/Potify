@@ -403,13 +403,34 @@ fun ShowScreen(navController: NavController, showId: String, showName: String = 
                 )
             }
             if (tab == 0 && page != null && items.isEmpty() && pageState !is Response.Loading) {
-                item {
-                    Text(
-                        stringResource(if (audiobook) R.string.show_chapters_empty else R.string.show_empty),
-                        color = AppText.copy(alpha = 0.6f),
-                        fontSize = 14.sp,
-                        modifier = Modifier.padding(16.dp),
-                    )
+                item(key = "chapter-error-fallback") {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 10.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(com.music.spotui.ui.theme.AppSurfaceElevated)
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                    ) {
+                        Text(
+                            text = stringResource(
+                                if (audiobook) R.string.aa_chapters_load_error
+                                else R.string.show_empty,
+                            ),
+                            color = AppMuted,
+                            fontSize = 13.sp,
+                            modifier = Modifier.weight(1f).padding(end = 10.dp),
+                        )
+                        Text(
+                            text = stringResource(R.string.aa_retry),
+                            color = AppAccent,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.pressable(0.92f) { vm.loadShow(showId) },
+                        )
+                    }
                 }
                 if (audiobook && show != null && (show.description.isNotBlank() || show.authors.isNotEmpty() || show.narrators.isNotEmpty())) {
                     item { About(show) }
@@ -685,9 +706,9 @@ internal fun Header(
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier
-                .padding(start = 12.dp, top = 8.dp, end = 12.dp, bottom = 6.dp)
+                .padding(start = 12.dp, top = 4.dp, end = 12.dp, bottom = 4.dp)
                 .wideClickable { navController.navigateUp() }
-                .size(36.dp)
+                .size(34.dp)
                 .clip(CircleShape)
                 .background(Color.Black.copy(alpha = 0.35f)),
         ) {
@@ -695,7 +716,7 @@ internal fun Header(
         }
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp),
         ) {
             GlideImage(
                 model = cover,
@@ -703,15 +724,15 @@ internal fun Header(
                 contentScale = ContentScale.Crop,
                 failure = placeholder(R.drawable.placeholder),
                 modifier = Modifier
-                    .size(96.dp)
+                    .size(76.dp)
                     .clip(RoundedCornerShape(6.dp)),
             )
             Column(Modifier.weight(1f).padding(start = 12.dp)) {
                 Text(
                     text = show?.name?.takeIf { it.isNotBlank() } ?: fallbackName,
                     color = AppText,
-                    fontSize = 21.sp,
-                    lineHeight = 25.sp,
+                    fontSize = 19.sp,
+                    lineHeight = 23.sp,
                     fontWeight = FontWeight.Bold,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
@@ -742,7 +763,7 @@ internal fun Header(
                 Icon(Icons.Default.Star, contentDescription = null, tint = AppText.copy(alpha = 0.8f), modifier = Modifier.size(15.dp))
                 Spacer(Modifier.width(5.dp))
                 Text(
-                    text = String.format(java.util.Locale.getDefault(), "%.1f", rating),
+                    text = String.format(androidx.compose.ui.platform.LocalLocale.current.platformLocale, "%.1f", rating),
                     color = AppText.copy(alpha = 0.8f),
                     fontSize = 12.sp,
                 )
