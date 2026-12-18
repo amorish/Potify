@@ -310,8 +310,11 @@ internal fun episode(d: JsonElement?): app.myspoti.api.Episode? {
         playedPositionMs = d.long("playedState.playPositionMilliseconds") ?: 0,
         played = d.str("playedState.state") == "COMPLETED",
         explicit = d.str("contentRating.label") == "EXPLICIT",
-        playable = d.bool("playability.playable") ?: true,
+        playable = d.bool("playability.playable") ?: d.bool("is_playable") ?: true,
         previewUrl = d.str("previewPlayback.audioPreview.cdnUrl"),
+        unplayableReason = d.str("playability.reason")
+            ?: d.str("restrictions.reason")
+            ?: d.str("playability.reasons"),
     )
 }
 

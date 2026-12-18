@@ -25,12 +25,7 @@ object AppIconPref {
     ) {
         DEFAULT(".ui.LauncherGreen", R.string.app_icon_default, R.drawable.ic_launcher_foreground, isVectorFg = true),
         OG(".ui.LauncherOg", R.string.app_icon_og, R.drawable.ic_icon_preview_og),
-        SPOTIFY(".ui.LauncherSpotify", R.string.app_icon_spotify, R.drawable.ic_icon_preview_spotify),
         MINIMALISTIC(".ui.LauncherMinimalistic", R.string.app_icon_minimalistic, R.drawable.ic_icon_preview_minimalistic),
-        APPLE_MUSIC(".ui.LauncherAppleMusic", R.string.app_icon_apple_music, R.drawable.ic_icon_preview_apple_music),
-        DOOMSDAY(".ui.LauncherDoomsday", R.string.app_icon_doomsday, R.drawable.ic_icon_preview_doomsday),
-        DUNE(".ui.LauncherDune", R.string.app_icon_dune, R.drawable.ic_icon_preview_dune),
-        GTA_VI(".ui.LauncherGtaVi", R.string.app_icon_gta_vi, R.drawable.ic_icon_preview_gta_vi),
     }
 
     private fun component(context: Context, variant: Variant): ComponentName =

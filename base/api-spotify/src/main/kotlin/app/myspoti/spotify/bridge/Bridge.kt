@@ -127,6 +127,8 @@ class Bridge(private val host: BridgeHost, scope: CoroutineScope, val clock: () 
                 // Results are logged by call(); never write their values (tokens) here.
             } else if (type == "net" && !netWorthLogging(msg)) {
                 // A playback request that went through, or a licence answer (counted in the 402 summary).
+            } else if (type == "refused") {
+                log("page refused: " + LogMask.redact(raw.take(600)))
             } else if (type != "queue") log("page $type: " + raw.take(300))
         }
         when (type) {

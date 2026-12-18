@@ -35,11 +35,11 @@ import java.util.Base64
  * is down, straight over the Wi-Fi ([WatchLan]).
  */
 object WatchAnswers {
-    const val SESSION = "/orpheon/session"
-    const val LIBRARY = "/orpheon/library"
-    const val TRACKS = "/orpheon/tracks"
-    const val EXTENSIONS = "/orpheon/extensions"
-    const val LISTEN = "/orpheon/listen"
+    const val SESSION = "/audioaura/session"
+    const val LIBRARY = "/audioaura/library"
+    const val TRACKS = "/audioaura/tracks"
+    const val EXTENSIONS = "/audioaura/extensions"
+    const val LISTEN = "/audioaura/listen"
     private const val MAX_LISTS = 60
     private const val MAX_TRACKS = 500
 
@@ -189,7 +189,7 @@ object WatchLan {
 
     private fun announce(context: Context, port: Int, id: String) = runCatching {
         val nsd = context.getSystemService(android.net.nsd.NsdManager::class.java) ?: return@runCatching
-        val info = android.net.nsd.NsdServiceInfo().apply { serviceName = "Potify-$id"; serviceType = "_potify._tcp"; setPort(port) }
+        val info = android.net.nsd.NsdServiceInfo().apply { serviceName = "Audioaura-$id"; serviceType = "_audioaura._tcp"; setPort(port) }
         val listener = object : android.net.nsd.NsdManager.RegistrationListener {
             override fun onServiceRegistered(i: android.net.nsd.NsdServiceInfo) {}
             override fun onRegistrationFailed(i: android.net.nsd.NsdServiceInfo, code: Int) { AppLog.d("watch: not announced on the network ($code)") }

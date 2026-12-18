@@ -41,6 +41,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.Radio
@@ -192,6 +193,13 @@ fun SumUpSearchScreen(
     val savedSpotifyBooks = remember(audiobookCatalog) { audiobookCatalog.filter { it.saved } }
     val catalogSpotifyBooks = remember(audiobookCatalog) { audiobookCatalog.filterNot { it.saved } }
     val mixed = remember(results, ytResults, source, filter) { mergeSearchRows(results, ytResults, source, filter) }
+    val ytSeeds = remember(recents, source) {
+        if (source == SearchSource.YouTube) {
+            com.music.spotui.video.YouTubeStreamPlayback.recentStationSeeds(context)
+        } else {
+            emptyList()
+        }
+    }
     // Profiles are searched only when their chip is on (Spotify keeps them out of Top).
     val profiles by androidx.compose.runtime.produceState(emptyList<app.myspoti.api.MediaCard>(), text, filter, source) {
         value = emptyList()
@@ -312,12 +320,29 @@ fun SumUpSearchScreen(
                     if (song != null) com.music.spotui.ui.components.SwipeToQueue(song, content = row) else row()
                 }
             } else if (source == SearchSource.YouTube || source == SearchSource.Radio || source == SearchSource.Audiobooks) {
+                if (ytSeeds.isNotEmpty()) {
+                    item(key = "yt-station-seeds") {
+                        YouTubeStationSeedsRow(
+                            seeds = ytSeeds,
+                            onStartStation = { seed ->
+                                dismissKeyboard()
+                                com.music.spotui.video.YouTubeStreamPlayback.startTrackStation(
+                                    videoId = seed.videoId,
+                                    title = seed.title,
+                                    artist = seed.artist,
+                                    thumbnailUrl = seed.thumbnailUrl,
+                                    durationMs = seed.durationMs,
+                                )
+                            },
+                        )
+                    }
+                }
                 item {
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 24.dp, vertical = 48.dp),
+                            .padding(horizontal = 24.dp, vertical = if (ytSeeds.isNotEmpty()) 28.dp else 48.dp),
                     ) {
                         Text(
                             text = stringResource(
@@ -633,16 +658,22 @@ fun SumUpSearchScreen(
                         ))
                         navController.navigate(artistRoute(row.artist.name, navId))
                     }
-                    is SearchRow.YtVideo -> SearchYouTubeVideoRow(row.item) {
+                    is SearchRow.YtVideo -> {
                         val asModel = com.music.spotui.video.YouTubeStreamPlayback.toSongsModel(row.item, asVideo = true)
-                        recordRecent(asModel.toRecentItem())
-                        com.music.spotui.video.YouTubeStreamPlayback.playItems(
-                            items = ytResults.videos,
-                            index = row.indexInYtVideos,
-                            contextName = text.trim(),
-                            asVideo = true,
+                        SearchYouTubeVideoRow(
+                            video = row.item,
+                            onClick = {
+                                recordRecent(asModel.toRecentItem())
+                                com.music.spotui.video.YouTubeStreamPlayback.playItems(
+                                    items = ytResults.videos,
+                                    index = row.indexInYtVideos,
+                                    contextName = text.trim(),
+                                    asVideo = true,
+                                )
+                                com.music.spotui.ui.navigation.PlayerSheet.show()
+                            },
+                            onLongClick = { menuSong = asModel },
                         )
-                        com.music.spotui.ui.navigation.PlayerSheet.show()
                     }
                 }
             }
@@ -1530,6 +1561,99 @@ private fun SearchYouTubeSongRow(
                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
             )
         }
+        if (onLongClick != null) {
+            Icon(
+                imageVector = Icons.Default.MoreVert,
+                contentDescription = stringResource(R.string.content_description_context_menu),
+                tint = AppMuted,
+                modifier = Modifier
+                    .size(com.music.spotui.ui.components.MinTouch)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = onLongClick,
+                    )
+                    .padding(12.dp),
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalGlideComposeApi::class)
+@Composable
+private fun YouTubeStationSeedsRow(
+    seeds: List<com.music.spotui.video.YouTubeTrackItem>,
+    onStartStation: (com.music.spotui.video.YouTubeTrackItem) -> Unit,
+) {
+    Column(modifier = Modifier.fillMaxWidth().padding(top = 12.dp)) {
+        Text(
+            text = stringResource(R.string.youtube_stations_section_title),
+            color = AppText,
+            fontSize = 18.sp,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+        )
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            items(seeds.size, key = { i -> "yt-seed:${seeds[i].videoId}" }) { i ->
+                val seed = seeds[i]
+                Column(
+                    modifier = Modifier
+                        .width(124.dp)
+                        .pressable(0.96f) { onStartStation(seed) },
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(124.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(tone(0xFF282828)),
+                    ) {
+                        GlideImage(
+                            model = seed.thumbnailUrl,
+                            contentScale = ContentScale.Crop,
+                            failure = placeholder(R.drawable.placeholder),
+                            loading = placeholder(R.drawable.placeholder),
+                            contentDescription = seed.title,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(6.dp)
+                                .size(28.dp)
+                                .clip(CircleShape)
+                                .background(Color.Black.copy(alpha = 0.72f)),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Radio,
+                                contentDescription = stringResource(R.string.youtube_start_station),
+                                tint = AppAccent,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = stringResource(R.string.song_radio_name, seed.title),
+                        color = AppText,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = seed.artist.ifBlank { stringResource(R.string.youtube_station_seed_subtitle) },
+                        color = AppMuted,
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -1586,19 +1710,26 @@ private fun SearchYouTubeArtistRow(
     }
 }
 
-@OptIn(ExperimentalGlideComposeApi::class)
+@OptIn(ExperimentalGlideComposeApi::class, ExperimentalFoundationApi::class)
 @Composable
 private fun SearchYouTubeVideoRow(
     video: com.music.spotui.video.YouTubeTrackItem,
     onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null,
 ) {
     val activeVideoId = SongPlayer.currentYouTubeVideoId.value
     val isPlaying = activeVideoId == video.videoId
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
-            .pressable(0.96f) { onClick() }
             .fillMaxWidth()
+            .secondaryClick(onLongClick)
+            .combinedClickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onLongClick = onLongClick,
+                onClick = onClick,
+            )
             .padding(16.dp, 8.dp),
     ) {
         Box(
@@ -1654,6 +1785,21 @@ private fun SearchYouTubeVideoRow(
                 fontSize = 12.sp,
                 maxLines = 1,
                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            )
+        }
+        if (onLongClick != null) {
+            Icon(
+                imageVector = Icons.Default.MoreVert,
+                contentDescription = stringResource(R.string.content_description_context_menu),
+                tint = AppMuted,
+                modifier = Modifier
+                    .size(com.music.spotui.ui.components.MinTouch)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = onLongClick,
+                    )
+                    .padding(12.dp),
             )
         }
     }

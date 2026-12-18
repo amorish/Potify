@@ -24,7 +24,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.DragHandle
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -204,6 +207,44 @@ fun LiveRadioScreen(navController: NavController) {
                 .background(AppBackground.copy(alpha = 0.4f)).pressable { navController.navigateUp() },
         ) {
             Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.accessibility_navigate_back), tint = AppText)
+        }
+        var menuOpen by remember { mutableStateOf(false) }
+        val inLibrary = com.music.spotui.radio.RadioFeaturePref.showInLibrary
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .statusBarsPadding()
+                .padding(12.dp),
+        ) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(AppBackground.copy(alpha = 0.4f))
+                    .pressable { menuOpen = true },
+            ) {
+                Icon(Icons.Default.MoreVert, stringResource(R.string.content_description_context_menu), tint = AppText)
+            }
+            DropdownMenu(
+                expanded = menuOpen,
+                onDismissRequest = { menuOpen = false },
+            ) {
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            stringResource(
+                                if (inLibrary) R.string.whats_new_remove_library
+                                else R.string.live_radio_add_to_library,
+                            ),
+                        )
+                    },
+                    onClick = {
+                        menuOpen = false
+                        com.music.spotui.radio.RadioFeaturePref.setShowInLibrary(context, !inLibrary)
+                    },
+                )
+            }
         }
     }
 }

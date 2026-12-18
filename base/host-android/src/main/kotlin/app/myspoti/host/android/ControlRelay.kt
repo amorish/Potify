@@ -311,7 +311,18 @@ internal class ControlRelay(private val view: WebView, private val fingerprint: 
         val heads = answer.headers.map { it.first }.distinct()
             .filterNot { n -> n.equals("set-cookie", true) || n.startsWith("authorization", true) }
             .joinToString(", ") { n -> "$n=${answer.header(n)?.take(80)}" }
-        AppLog.d("refusal headers (${answer.protocol}, ${answer.tls ?: "no tls"}, ${answer.family ?: "family unknown"}): $heads")
+        val errInfo = runCatching {
+            val j = JSONObject(answer.text)
+            val err = j.optJSONObject("error") ?: j
+            listOfNotNull(
+                err.optString("error_type").takeIf { it.isNotBlank() }?.let { "error_type=$it" },
+                err.optString("reason").takeIf { it.isNotBlank() }?.let { "reason=$it" },
+                err.optString("message").takeIf { it.isNotBlank() }?.let { "message=${it.take(160)}" },
+                j.optString("error_description").takeIf { it.isNotBlank() }?.let { "desc=${it.take(160)}" },
+            ).joinToString(" ")
+        }.getOrDefault("")
+        val detail = if (errInfo.isNotBlank()) " $errInfo" else if (answer.text.isNotBlank()) " body=${answer.text.take(200)}" else ""
+        AppLog.d("refusal ${answer.code}$detail headers (${answer.protocol}, ${answer.tls ?: "no tls"}, ${answer.family ?: "family unknown"}): $heads")
         if (body != null) AppLog.d("refused command: ${commandSummary(body)}")
     }
 
@@ -468,8 +479,15 @@ internal class ControlRelay(private val view: WebView, private val fingerprint: 
     private fun commandSummary(body: String): String = runCatching {
         val c = JSONObject(body).optJSONObject("command") ?: JSONObject(body)
         val opts = c.optJSONObject("options")
-        listOf(
+        val skipTo = opts?.optJSONObject("skip_to")
+        val ctxUri = c.optJSONObject("context")?.optString("uri").orEmpty()
+        val itemUri = skipTo?.optString("track_uri")?.takeIf { it.isNotBlank() }
+            ?: skipTo?.optString("uri")?.takeIf { it.isNotBlank() }
+            ?: ""
+        listOfNotNull(
             "endpoint=${c.optString("endpoint", "?")}",
+            ctxUri.takeIf { it.isNotBlank() }?.let { "context=$it" },
+            itemUri.takeIf { it.isNotBlank() }?.let { "item=$it" },
             "license=${opts?.optString("license", "<none>") ?: "<no options>"}",
             "skip_to=${opts?.has("skip_to") == true}",
             "origin=${c.optJSONObject("play_origin")?.optString("feature_identifier", "?") ?: "?"}",
@@ -868,9 +886,43 @@ internal class ControlRelay(private val view: WebView, private val fingerprint: 
                 if (/connect\/transfer/.test(url)) return 'transfer';
                 try { const c = JSON.parse(body).command; return (c && c.endpoint) || 'command'; } catch (e) { return 'command'; }
               };
-              const tell = (status, url, late, body) => {
-                if ((status === 402 || status === 403) && command.test(url) && window.MyspotiHost) {
-                  try { window.MyspotiHost.postMessage(JSON.stringify({ type: 'refused', status, late: !!late, kind: kindOf(url, body), path: url.split('?')[0].replace(/^.*\/v1\//, '').replace(/\/from\/.*$/, '') })); } catch (e) { /* host gone */ }
+              const cmdUris = (body) => {
+                try {
+                  const j = JSON.parse(body || '{}');
+                  const c = j.command || j;
+                  const ctx = (c.context && c.context.uri) || '';
+                  const st = c.options && c.options.skip_to;
+                  const item = (st && (st.track_uri || st.uri)) || '';
+                  return { contextUri: typeof ctx === 'string' ? ctx : '', itemUri: typeof item === 'string' ? item : '' };
+                } catch (e) { return { contextUri: '', itemUri: '' }; }
+              };
+              const errFields = (respBody) => {
+                if (!respBody || typeof respBody !== 'string') return {};
+                try {
+                  const j = JSON.parse(respBody);
+                  const e = (j && typeof j.error === 'object' && j.error) ? j.error : j;
+                  const out = {};
+                  if (e && e.error_type) out.errorType = String(e.error_type).slice(0, 80);
+                  if (e && e.reason) out.errorReason = String(e.reason).slice(0, 120);
+                  if (e && e.message) out.errorMessage = String(e.message).slice(0, 200);
+                  else if (j && j.error_description) out.errorMessage = String(j.error_description).slice(0, 200);
+                  else if (j && typeof j.error === 'string') out.errorMessage = String(j.error).slice(0, 200);
+                  return out;
+                } catch (e) { return { errorMessage: respBody.slice(0, 200) }; }
+              };
+              const tell = (status, url, late, body, respBody) => {
+                if ((status === 402 || status === 403 || status === 404 || status >= 500) && command.test(url) && window.MyspotiHost) {
+                  try {
+                    const uris = cmdUris(body);
+                    const ef = errFields(respBody);
+                    window.MyspotiHost.postMessage(JSON.stringify(Object.assign({
+                      type: 'refused',
+                      status,
+                      late: !!late,
+                      kind: kindOf(url, body),
+                      path: url.split('?')[0].replace(/^.*\/v1\//, '').replace(/\/from\/.*$/, ''),
+                    }, uris, ef)));
+                  } catch (e) { /* host gone */ }
                 }
               };
               const note = (value) => { try { window.MyspotiNet.postMessage(JSON.stringify(Object.assign({ type: 'direct' }, value))); } catch (e) { /* host gone */ } };
@@ -891,10 +943,15 @@ internal class ControlRelay(private val view: WebView, private val fingerprint: 
                   // started (reported after 2.0.1: "I can press play, the clock moves, nothing
                   // plays"). Told as a refusal, so the app's fallbacks run and, failing all of
                   // them, the user is told instead of left on a silent player.
-                  if (!kept) tell(402, url, true, body);
+                  if (!kept) tell(402, url, true, body, '{"error_type":"DIRECT_TIMEOUT","message":"Command acknowledged by page fetch but no media started within 10s"}');
                 }, 10000);
               };
-              const direct = (url, init) => original.call(window, url, init).then(r => { tell(r.status, url, false, init && init.body); return r; });
+              const tellResponse = (r, url, body) => {
+                if (r.status === 402 || r.status === 403 || r.status === 404 || r.status >= 500) {
+                  r.clone().text().then(t => tell(r.status, url, false, body, t), () => tell(r.status, url, false, body, ''));
+                }
+              };
+              const direct = (url, init) => original.call(window, url, init).then(r => { tellResponse(r, url, init && init.body); return r; });
               window.__mspNetDone = (id, status, headers, body, from) => {
                 if (from !== doc) {
                   try { window.MyspotiNet.postMessage(JSON.stringify({ type: 'stale', id })); } catch (e) { /* host gone */ }
@@ -913,12 +970,12 @@ internal class ControlRelay(private val view: WebView, private val fingerprint: 
                   original.call(window, p.url, p.init).then(r => {
                     note({ status: r.status });
                     const sentBody = p.init && p.init.body;
-                    if (r.ok) trust(p.url, sentBody); else tell(r.status, p.url, false, sentBody);
+                    if (r.ok) trust(p.url, sentBody); else tellResponse(r, p.url, sentBody);
                     p.resolve(r);
-                  }, () => { tell(status, p.url, false, p.init && p.init.body); p.resolve(relayedAnswer()); });
+                  }, () => { tell(status, p.url, false, p.init && p.init.body, body); p.resolve(relayedAnswer()); });
                   return;
                 }
-                tell(status, p.url, false, p.init && p.init.body);
+                tell(status, p.url, false, p.init && p.init.body, body);
                 p.resolve(relayedAnswer());
               };
               window.fetch = function (input, init) {

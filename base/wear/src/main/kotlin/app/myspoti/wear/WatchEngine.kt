@@ -24,7 +24,7 @@ import kotlinx.coroutines.sync.withLock
  * a device of its own on the account, so the phone and the other apps see the watch play.
  */
 object WatchEngine : app.myspoti.spotify.sync.MirrorEngine {
-    private const val TAG = "Potify"
+    private const val TAG = "Audioaura"
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val lock = Mutex()
     private var engine: NativeEngine? = null
@@ -143,7 +143,7 @@ class WatchPlaybackService : android.app.Service() {
 
     companion object {
         private const val CHANNEL = "playback"
-        const val ACTION_PAUSE = "app.myspoti.wear.PAUSE"
+        const val ACTION_PAUSE = "app.potify.wear.PAUSE"
 
         /** Foreground while [playing]; gone a moment after it stops, with the engine's device. */
         fun follow(context: Context, playing: Boolean) {

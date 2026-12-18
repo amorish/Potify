@@ -13,6 +13,7 @@ import androidx.compose.runtime.setValue
 object RadioFeaturePref {
     private const val PREF = "live_radio_prefs"
     private const val KEY = "live_radio_enabled"
+    private const val KEY_SHOW_IN_LIBRARY = "show_live_radio_in_library"
 
     /** The pinned Library row's sentinel id (parallel to Api.HomeCache.LOCAL_FILES_ID / DOWNLOADS_ID). */
     const val LIBRARY_ENTRY_ID = "live radio"
@@ -22,13 +23,27 @@ object RadioFeaturePref {
     var on by androidx.compose.runtime.mutableStateOf(false)
         private set
 
+    /**
+     * Controls ONLY whether the Live Radio shortcut row appears inside Your Library.
+     * Defaults to true; setting false never hides the Live Radio bottom tab or stops playback.
+     */
+    var showInLibrary by androidx.compose.runtime.mutableStateOf(true)
+        private set
+
     fun init(context: Context) {
-        on = prefs(context).getBoolean(KEY, false)
+        val p = prefs(context)
+        on = p.getBoolean(KEY, false)
+        showInLibrary = p.getBoolean(KEY_SHOW_IN_LIBRARY, true)
     }
 
     fun set(context: Context, value: Boolean) {
         on = value
         prefs(context).edit().putBoolean(KEY, value).apply()
         if (!value) RadioPlayer.stop()
+    }
+
+    fun setShowInLibrary(context: Context, value: Boolean) {
+        showInLibrary = value
+        prefs(context).edit().putBoolean(KEY_SHOW_IN_LIBRARY, value).apply()
     }
 }

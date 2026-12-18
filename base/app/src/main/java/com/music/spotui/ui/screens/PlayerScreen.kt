@@ -66,6 +66,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.outlined.Radio
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -1133,6 +1134,7 @@ private fun playingFromLabels(np: SongPlayer.NowPlaying, fallbackName: String): 
     val name = contextDisplayName(np, fallbackName)
     return when {
         isLikedContext(np.contextUri) -> stringResource(R.string.context_type_description_collection_your_library) to stringResource(R.string.collection_liked_songs_title)
+        com.music.spotui.video.YouTubeStreamPlayback.isTrackStationUri(np.contextUri) -> stringResource(R.string.youtube_radio_playing_from) to name
         np.contextUri.startsWith(com.music.spotui.video.YouTubeStreamPlayback.STATION_CONTEXT_PREFIX) -> stringResource(R.string.youtube_station_playing_from) to name
         type == "playlist" -> stringResource(R.string.context_type_description_playlist) to name
         type == "album" -> stringResource(R.string.context_type_description_album) to name
@@ -1817,6 +1819,32 @@ fun PlayerConnectRow(
             }
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
+            val ytVideoId = SongPlayer.currentYouTubeVideoId.value
+            if (ytVideoId.isNotBlank() && !com.music.spotui.radio.RadioPlayer.isActive()) {
+                val activeStation = com.music.spotui.video.YouTubeStreamPlayback.currentStation()
+                val isThisTrackStation = activeStation?.isTrackRadio == true && activeStation.seedVideoId == ytVideoId
+                Icon(
+                    imageVector = Icons.Outlined.Radio,
+                    tint = if (isThisTrackStation) com.music.spotui.ui.theme.AppAccent else Color.White,
+                    modifier = Modifier
+                        .size(com.music.spotui.ui.components.MinTouch)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                        ) {
+                            com.music.spotui.video.YouTubeStreamPlayback.startTrackStation(
+                                videoId = ytVideoId,
+                                title = title,
+                                artist = artist,
+                                thumbnailUrl = coverUri,
+                            )
+                        }
+                        .wrapContentSize()
+                        .size(22.dp),
+                    contentDescription = stringResource(R.string.youtube_start_station),
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+            }
             val shareScope = androidx.compose.runtime.rememberCoroutineScope()
             Icon(
                 painter = painterResource(id = R.drawable.ic_share),

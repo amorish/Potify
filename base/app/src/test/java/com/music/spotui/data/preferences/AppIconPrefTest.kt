@@ -35,11 +35,11 @@ class AppIconPrefTest {
             pm.getComponentEnabledSetting(ComponentName(ctx.packageName, "app.myspoti.engine.ui.LauncherOg")),
         )
 
-        AppIconPref.apply(ctx, AppIconPref.Variant.SPOTIFY)
-        assertEquals(AppIconPref.Variant.SPOTIFY, AppIconPref.current(ctx))
+        AppIconPref.apply(ctx, AppIconPref.Variant.MINIMALISTIC)
+        assertEquals(AppIconPref.Variant.MINIMALISTIC, AppIconPref.current(ctx))
         assertEquals(
             PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
-            pm.getComponentEnabledSetting(ComponentName(ctx.packageName, "app.myspoti.engine.ui.LauncherSpotify")),
+            pm.getComponentEnabledSetting(ComponentName(ctx.packageName, "app.myspoti.engine.ui.LauncherMinimalistic")),
         )
         assertEquals(
             PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
@@ -54,7 +54,17 @@ class AppIconPrefTest {
         )
         assertEquals(
             PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
-            pm.getComponentEnabledSetting(ComponentName(ctx.packageName, "app.myspoti.engine.ui.LauncherSpotify")),
+            pm.getComponentEnabledSetting(ComponentName(ctx.packageName, "app.myspoti.engine.ui.LauncherMinimalistic")),
         )
+    }
+
+    @Test
+    fun removedSavedIconFallsBackToDefault() {
+        val ctx: Context = RuntimeEnvironment.getApplication()
+        ctx.getSharedPreferences("app_icon_pref", Context.MODE_PRIVATE)
+            .edit()
+            .putString("selected_icon", "SPOTIFY")
+            .commit()
+        assertEquals(AppIconPref.Variant.DEFAULT, AppIconPref.current(ctx))
     }
 }

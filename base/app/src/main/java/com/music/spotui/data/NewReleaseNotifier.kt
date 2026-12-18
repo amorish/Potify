@@ -37,7 +37,7 @@ object NewReleaseNotifier {
     private const val KEY_SEEN = "seen"
     private const val KEY_AT = "checked_at"
     private const val CHANNEL = "new_releases"
-    private const val GROUP = "app.myspoti.new_releases"
+    private const val GROUP = "${app.myspoti.engine.BuildConfig.APPLICATION_ID}.new_releases"
     private const val GAP_MS = 6 * 3_600_000L
     private const val MAX_SHOWN = 5
     private const val SEEN_KEPT = 300

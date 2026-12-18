@@ -85,12 +85,7 @@
     <string name="settings_app_icon_detail" tools:ignore="MissingTranslation">Choose the launcher icon displayed on your home screen</string>
     <string name="app_icon_default" tools:ignore="MissingTranslation">Default</string>
     <string name="app_icon_og" tools:ignore="MissingTranslation">OG</string>
-    <string name="app_icon_spotify" tools:ignore="MissingTranslation">Spoty</string>
     <string name="app_icon_minimalistic" tools:ignore="MissingTranslation">Minimalistic</string>
-    <string name="app_icon_apple_music" tools:ignore="MissingTranslation">Apple Music</string>
-    <string name="app_icon_doomsday" tools:ignore="MissingTranslation">Doomsday</string>
-    <string name="app_icon_dune" tools:ignore="MissingTranslation">Dune</string>
-    <string name="app_icon_gta_vi" tools:ignore="MissingTranslation">GTA VI</string>
     <string name="restart_app_icon_title" tools:ignore="MissingTranslation">Restart app?</string>
     <string name="restart_app_icon_message" tools:ignore="MissingTranslation">Restart Audioaura now to update the app icon on your home screen launcher.</string>
     <string name="restart_app_action" tools:ignore="MissingTranslation">Restart app</string>
@@ -140,4 +135,12 @@
     <string name="search_audiobook_badge_local" tools:ignore="MissingTranslation">Local</string>
     <string name="search_audiobook_badge_spotify" tools:ignore="MissingTranslation">Spotify</string>
     <string name="search_audiobooks_load_more" tools:ignore="MissingTranslation">Load more audiobooks</string>
+    <string name="youtube_start_station" tools:ignore="MissingTranslation">Start station</string>
+    <string name="youtube_radio_playing_from" tools:ignore="MissingTranslation">YOUTUBE RADIO</string>
+    <string name="youtube_track_station_unavailable" tools:ignore="MissingTranslation">Unable to start station for this track</string>
+    <string name="youtube_stations_section_title" tools:ignore="MissingTranslation">Start a station</string>
+    <string name="youtube_station_seed_subtitle" tools:ignore="MissingTranslation">YouTube Radio</string>
+    <string name="library_chip_audiobooks" tools:ignore="MissingTranslation">Audiobooks</string>
+    <string name="library_audiobooks_empty" tools:ignore="MissingTranslation">No audiobooks in Your Library yet</string>
+    <string name="live_radio_add_to_library" tools:ignore="MissingTranslation">Add to Your Library</string>
 </resources>

@@ -232,6 +232,12 @@ object SongPlayer {
     // Context (album/playlist/artist/liked) a track was listed in, so playing it keeps
     // Spotify's own queue and autoplay for that context.
     private val contextRegistry = ConcurrentHashMap<String, String>()
+    private val chapterMetaRegistry = ConcurrentHashMap<String, Pair<Boolean, String?>>()
+
+    fun registerChapterMeta(uri: String, playable: Boolean, reason: String?) {
+        val normalized = if (uri.startsWith("spotify:")) uri else "spotify:$uri"
+        chapterMetaRegistry[normalized] = playable to reason?.takeIf { it.isNotBlank() }
+    }
 
     /** Queue items of the local player (downloads, Local Files). */
     const val LOCAL = "local"
@@ -397,10 +403,32 @@ object SongPlayer {
                 onAdPlaying(on)
             }
         }
+        MyspotiRuntime.spotify.player.chapterParentLookup = { chapterUri ->
+            val key = chapterUri.removePrefix("spotify:")
+            contextRegistry[key]?.takeIf { it.startsWith("spotify:audiobook:") }
+                ?: contextRegistry[chapterUri]?.takeIf { it.startsWith("spotify:audiobook:") }
+        }
+        MyspotiRuntime.spotify.player.chapterMetaLookup = { chapterUri ->
+            val normalized = if (chapterUri.startsWith("spotify:")) chapterUri else "spotify:$chapterUri"
+            chapterMetaRegistry[normalized]
+        }
         scope.launch {
-            MyspotiRuntime.spotify.player.refused.collect {
-                // No Widevine in this WebView: the refusal is the WebView's, not the account's.
-                val message = if (MyspotiRuntime.spotify.player.drmMissing.value) app.myspoti.engine.R.string.drm_missing else app.myspoti.engine.R.string.play_refused
+            MyspotiRuntime.spotify.player.refusedDetail.collect { detail ->
+                AppLog.d("playback refusal shown: ${detail.category} (${detail.summary()})")
+                val message = when {
+                    MyspotiRuntime.spotify.player.drmMissing.value || detail.category == app.myspoti.spotify.RefusalCategory.DRM ->
+                        Graph.app.getString(app.myspoti.engine.R.string.drm_missing)
+                    detail.category == app.myspoti.spotify.RefusalCategory.ACCOUNT_OR_REGION ->
+                        Graph.app.getString(app.myspoti.engine.R.string.play_refused)
+                    detail.category == app.myspoti.spotify.RefusalCategory.UNAVAILABLE_CHAPTER -> {
+                        val reason = detail.restrictionsReason?.takeIf { it.isNotBlank() }
+                        if (reason != null) Graph.app.getString(app.myspoti.engine.R.string.play_refused_chapter_unavailable_reason, reason)
+                        else Graph.app.getString(app.myspoti.engine.R.string.play_refused_chapter_unavailable)
+                    }
+                    detail.category == app.myspoti.spotify.RefusalCategory.NETWORK_OR_TIMEOUT ->
+                        Graph.app.getString(app.myspoti.engine.R.string.play_refused_network)
+                    else -> Graph.app.getString(app.myspoti.engine.R.string.play_refused_temporary)
+                }
                 android.widget.Toast.makeText(Graph.app, message, android.widget.Toast.LENGTH_LONG).show()
             }
         }
@@ -1580,8 +1608,23 @@ object SongPlayer {
         cancelPendingToggle()
         val trackId = if (spoken) song.substringAfter(':') else spotifyTrackIdForPlayback(song) ?: return
         val itemUri = if (spoken) "spotify:$song" else SPOTIFY_TRACK_PREFIX + trackId
-        // Only bind a context when explicitly requested by the screen/queue (never leak an old playlist onto standalone picks).
-        val ctx = if (alone) null else contextUri?.takeIf { it.isNotBlank() }
+        // Only bind a context when explicitly requested by the screen/queue (never leak an old playlist onto standalone picks),
+        // except audiobook chapters which require their parent `spotify:audiobook:<id>` context when known.
+        val chapterParent = if (song.startsWith("chapter:")) {
+            contextUri?.takeIf { it.startsWith("spotify:audiobook:") }
+                ?: contextRegistry[song]?.takeIf { it.startsWith("spotify:audiobook:") }
+                ?: songs?.firstOrNull { it.url == song }?.showId?.takeIf { it.isNotBlank() }?.let { "spotify:audiobook:$it" }
+        } else null
+        val ctx = when {
+            chapterParent != null -> chapterParent
+            alone -> null
+            else -> contextUri?.takeIf { it.isNotBlank() }
+        }
+        if (song.startsWith("chapter:")) {
+            songs?.firstOrNull { it.url == song }?.let {
+                registerChapterMeta(itemUri, it.playable, it.unplayableReason)
+            }
+        }
         if (ctx != null) {
             val sent = order?.takeIf { ctx == contextUri }
             playedOrder = ctx to sent

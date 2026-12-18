@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 package app.myspoti.host.android
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.view.View
 import android.webkit.WebView
@@ -60,6 +61,8 @@ internal class AwakeWebView(context: Context) : WebView(context) {
      */
     private var detachHeld = false
 
+    // Deliberately deferred until releaseFromWindow() on re-attach or destroy() so Chromium keeps playing.
+    @SuppressLint("MissingSuperCall")
     override fun onDetachedFromWindow() {
         detachHeld = true
     }

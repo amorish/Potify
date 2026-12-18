@@ -19,11 +19,11 @@ data class PassInvite(val host: String, val port: Int, val key: ByteArray, val t
 
     companion object {
         /** The app's own link scheme (the manifest's intent filter on MainActivity). */
-        const val LINK_SCHEME = "orpheon"
+        const val LINK_SCHEME = "audioaura"
         const val LINK_HOST = "pass"
         const val LINK = "$LINK_SCHEME://$LINK_HOST"
         /** The QR codes' text of before, still read by the app's scanner. */
-        const val SCHEME = "orpheon-pass"
+        const val SCHEME = "audioaura-pass"
         private fun b64(b: ByteArray) = Base64.getUrlEncoder().withoutPadding().encodeToString(b)
         private fun unb64(s: String) = Base64.getUrlDecoder().decode(s)
 

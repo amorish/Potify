@@ -411,4 +411,109 @@ class YtMusicArtistClientTest {
         assertTrue(YtMusicArtistClient.parseNextPanel("").isEmpty())
         assertNull(YtMusicArtistClient.parseArtistBrowse("{bad", "UC1", "Name"))
     }
+
+    @Test fun buildNextRequestBodyIncludesMusicConfigAndContinuation() {
+        val seedBody = YtMusicArtistClient.buildNextRequestBody(
+            playlistId = "RDAMVM5NV6Rdv1a3I",
+            seedVideoId = "5NV6Rdv1a3I",
+        )
+        assertEquals("RDAMVM5NV6Rdv1a3I", seedBody.getString("playlistId"))
+        assertEquals("5NV6Rdv1a3I", seedBody.getString("videoId"))
+        assertTrue(seedBody.getBoolean("isAudioOnly"))
+        assertFalse(seedBody.has("continuation"))
+        val musicConfig = seedBody
+            .getJSONObject("watchEndpointMusicSupportedConfigs")
+            .getJSONObject("watchEndpointMusicConfig")
+        assertEquals("MUSIC_VIDEO_TYPE_ATV", musicConfig.getString("musicVideoType"))
+        assertTrue(musicConfig.getBoolean("hasPersistentPlaylistPanel"))
+
+        val contBody = YtMusicArtistClient.buildNextRequestBody(
+            playlistId = "RDAMVM5NV6Rdv1a3I",
+            seedVideoId = "5NV6Rdv1a3I",
+            continuation = "tok_next_page_123",
+        )
+        assertEquals("tok_next_page_123", contBody.getString("continuation"))
+        assertEquals("RDAMVM5NV6Rdv1a3I", contBody.getString("playlistId"))
+        assertFalse(contBody.has("videoId"))
+    }
+
+    @Test fun parseNextPanelPageExtractsContinuationFromRadioAndCommandFormats() {
+        val radioContinuationJson = """
+            {
+              "contents": {
+                "singleColumnMusicWatchNextResultsRenderer": {
+                  "tabbedRenderer": {
+                    "watchNextTabbedResultsRenderer": {
+                      "tabs": [{
+                        "tabRenderer": {
+                          "content": {
+                            "musicQueueRenderer": {
+                              "content": {
+                                "playlistPanelRenderer": {
+                                  "playlistId": "RDAMVM5NV6Rdv1a3I",
+                                  "contents": [
+                                    {
+                                      "playlistPanelVideoRenderer": {
+                                        "videoId": "5NV6Rdv1a3I",
+                                        "title": { "runs": [{ "text": "Get Lucky" }] },
+                                        "lengthText": { "runs": [{ "text": "4:08" }] }
+                                      }
+                                    }
+                                  ],
+                                  "continuations": [
+                                    {
+                                      "nextRadioContinuationData": {
+                                        "continuation": "radio_tok_abc"
+                                      }
+                                    }
+                                  ]
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }]
+                    }
+                  }
+                }
+              }
+            }
+        """.trimIndent()
+        val radioPage = YtMusicArtistClient.parseNextPanelPage(radioContinuationJson)
+        assertEquals(1, radioPage.tracks.size)
+        assertEquals("RDAMVM5NV6Rdv1a3I", radioPage.playlistId)
+        assertEquals("radio_tok_abc", radioPage.continuationToken)
+
+        val commandContinuationJson = """
+            {
+              "continuationContents": {
+                "playlistPanelContinuation": {
+                  "playlistId": "RDAMVM5NV6Rdv1a3I",
+                  "contents": [
+                    {
+                      "playlistPanelVideoRenderer": {
+                        "videoId": "FGBhQbmPwH8",
+                        "title": { "runs": [{ "text": "One More Time" }] },
+                        "lengthText": { "runs": [{ "text": "5:20" }] }
+                      }
+                    },
+                    {
+                      "continuationItemRenderer": {
+                        "continuationEndpoint": {
+                          "continuationCommand": {
+                            "token": "cmd_tok_xyz"
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+        """.trimIndent()
+        val cmdPage = YtMusicArtistClient.parseNextPanelPage(commandContinuationJson)
+        assertEquals(1, cmdPage.tracks.size)
+        assertEquals("FGBhQbmPwH8", cmdPage.tracks[0].videoId)
+        assertEquals("cmd_tok_xyz", cmdPage.continuationToken)
+    }
 }

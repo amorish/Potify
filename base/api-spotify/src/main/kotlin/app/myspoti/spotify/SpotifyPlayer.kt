@@ -106,6 +106,12 @@ class SpotifyPlayer(private val bridge: Bridge, private val scope: CoroutineScop
     @Volatile private var lastPlay: Triple<Uri, Uri?, Long>? = null
     /** The place in its list [lastPlay]'s song was sent with (see SongPlayer.rowIndex), or null. */
     @Volatile private var lastIndex: Int? = null
+    /** The position offset requested by [lastPlay], kept for bounded chapter retries. */
+    @Volatile private var lastPositionMs: Long? = null
+    /** Optional resolver returning the parent `spotify:audiobook:<id>` for a chapter URI. */
+    @Volatile var chapterParentLookup: ((Uri) -> Uri?)? = null
+    /** Optional lookup returning `(isPlayable, restrictionsReason)` for a chapter URI. */
+    @Volatile var chapterMetaLookup: ((Uri) -> Pair<Boolean, String?>?)? = null
     /**
      * A song the user picked: the list, the song (null: the list from its start), when, and the
      * order given with it (a sorted list or a smart shuffle plays as that order, not as the list).
@@ -133,6 +139,8 @@ class SpotifyPlayer(private val bridge: Bridge, private val scope: CoroutineScop
     @Volatile private var lastPlayRefusable = false
     /** How far down [onRefused]'s steps the current play went (0: not refused). */
     @Volatile private var refusalStep = 0
+    @Volatile private var chapterRetryStep = 0
+    @Volatile private var lastDrmError: String? = null
     @Volatile private var refusalTransferring = false
     private val _refused = kotlinx.coroutines.flow.MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     /**
@@ -140,6 +148,9 @@ class SpotifyPlayer(private val bridge: Bridge, private val scope: CoroutineScop
      * pick a song): the UI says so.
      */
     val refused: kotlinx.coroutines.flow.SharedFlow<Unit> = _refused
+    private val _refusedDetail = kotlinx.coroutines.flow.MutableSharedFlow<RefusalDetail>(extraBufferCapacity = 4)
+    /** Structured failure details for any refused/failed play command (chapters, tracks, episodes). */
+    val refusedDetail: kotlinx.coroutines.flow.SharedFlow<RefusalDetail> = _refusedDetail
     /** When each kind of command (play, seek_to, transfer...) was last refused. */
     private val refusedKinds = java.util.concurrent.ConcurrentHashMap<String, Long>()
     /** The page was reloaded once this session for an account refused everything. */
@@ -288,11 +299,31 @@ class SpotifyPlayer(private val bridge: Bridge, private val scope: CoroutineScop
                 when (type) {
                     "state" -> onState(playerState(payload))
                     "queue" -> queue(payload)?.let(::applyQueueUpdate)
-                    "refused" -> onRefused(
-                        late = ((payload as? JsonObject)?.get("late") as? kotlinx.serialization.json.JsonPrimitive)?.booleanOrNull == true,
-                        kind = ((payload as? JsonObject)?.get("kind") as? kotlinx.serialization.json.JsonPrimitive)?.contentOrNull,
-                    )
-                    "drm" -> (payload as? JsonObject)?.let { _drmMissing.value = (it["ok"] as? kotlinx.serialization.json.JsonPrimitive)?.booleanOrNull == false }
+                    "refused" -> {
+                        val obj = payload as? JsonObject
+                        fun str(key: String) = (obj?.get(key) as? kotlinx.serialization.json.JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
+                        val status = (obj?.get("status") as? kotlinx.serialization.json.JsonPrimitive)?.intOrNull ?: 0
+                        val late = (obj?.get("late") as? kotlinx.serialization.json.JsonPrimitive)?.booleanOrNull == true
+                        onRefused(
+                            detail = RefusalDetail(
+                                status = status,
+                                kind = str("kind"),
+                                path = str("path"),
+                                contextUri = str("contextUri"),
+                                itemUri = str("itemUri"),
+                                errorType = str("errorType"),
+                                errorReason = str("errorReason"),
+                                errorMessage = str("errorMessage"),
+                                drmError = lastDrmError,
+                                late = late,
+                            ),
+                        )
+                    }
+                    "drm" -> (payload as? JsonObject)?.let {
+                        val ok = (it["ok"] as? kotlinx.serialization.json.JsonPrimitive)?.booleanOrNull
+                        _drmMissing.value = ok == false
+                        lastDrmError = if (ok == false) (it["error"] as? kotlinx.serialization.json.JsonPrimitive)?.contentOrNull?.takeIf { s -> s.isNotBlank() } ?: "Widevine DRM unavailable" else null
+                    }
                     "licence" -> (payload as? JsonObject)?.let { onLicence(it) }
                 }
             }
@@ -1008,25 +1039,51 @@ class SpotifyPlayer(private val bridge: Bridge, private val scope: CoroutineScop
      * 3. the list on shuffle (an account that may only shuffle);
      * then the user is told.
      */
-    private fun onRefused(late: Boolean = false, kind: String? = null) {
+    private fun onRefused(detail: RefusalDetail) {
         probeDrm()
         val now = clock()
+        val late = detail.late
+        val kind = detail.kind
+        val last = lastPlay
+        val resolvedContext = detail.contextUri?.takeIf { it.isNotBlank() } ?: last?.first
+        val resolvedItem = detail.itemUri?.takeIf { it.isNotBlank() } ?: last?.second
+        val chapterUri = resolvedItem?.takeIf { it.startsWith("spotify:chapter:") }
+            ?: resolvedContext?.takeIf { it.startsWith("spotify:chapter:") }
+        val chapterMeta = chapterUri?.let { runCatching { chapterMetaLookup?.invoke(it) }.getOrNull() }
+        val enriched = detail.copy(
+            contextUri = resolvedContext,
+            itemUri = resolvedItem,
+            drmError = detail.drmError ?: lastDrmError,
+            isPlayable = chapterMeta?.first ?: detail.isPlayable,
+            restrictionsReason = chapterMeta?.second?.takeIf { it.isNotBlank() } ?: detail.restrictionsReason,
+        )
+        bridge.logger?.invoke("playback refusal: ${enriched.summary()}")
         // A command acknowledged and never delivered: the page's media element stood still for 10 s
         // while its state may well say "playing". Not a refusal if the user paused, an ad is on or
         // another device plays.
         if (late && (pausedByUser || _adPlaying.value || remoteActive)) return
-        // Reported (402 on free accounts in some countries): play, seek, shuffle and transfer all
-        // refused from the first command of a session, after the host already sent each one again
-        // another way (see RelayRoutes). Two kinds refused: playing the list, transferring and
-        // shuffling would only be refused in turn. The page is loaded again once, the song asked
-        // again there, and the user is told.
-        if (kind != null) {
+        // Single audiobook chapter refusal/failure: handle with bounded retry before surfacing
+        // an accurate error instead of falling into the music shuffle fallback or free-account toast.
+        if (enriched.isChapter) {
+            if (last != null && now - last.third <= if (late) LATE_REFUSED_WINDOW_MS else REFUSED_WINDOW_MS) {
+                if (handleChapterRefusal(enriched, last, chapterUri)) return
+            }
+            _refusedDetail.tryEmit(enriched)
+            return
+        }
+        // Only genuine HTTP 402/403 refusals count toward the two-strike free-account reload loop.
+        if (kind != null && (enriched.status == 402 || enriched.status == 403)) {
             refusedKinds[kind] = now
             refusedKinds.entries.removeIf { now - it.value > REFUSED_KINDS_MS }
             if (refusedKinds.size >= 2) { refusedEverything(); return }
         }
-        val last = lastPlay ?: return
+        if (last == null) return
         if (now - last.third > if (late) LATE_REFUSED_WINDOW_MS else REFUSED_WINDOW_MS) return
+        // For non-chapter 404/5xx errors, surface the accurate detail without walking shuffle fallbacks.
+        if (enriched.status == 404 || enriched.status >= 500) {
+            _refusedDetail.tryEmit(enriched)
+            return
+        }
         // A play of ours (an ad recovery, a reload restore): refused during an ad, and the steps
         // below would replay the list from its start and turn shuffle on, which nobody asked for.
         if (!lastPlayRefusable) { bridge.logger?.invoke("play refused by Spotify: not the user's, left alone"); return }
@@ -1090,8 +1147,66 @@ class SpotifyPlayer(private val bridge: Bridge, private val scope: CoroutineScop
                     runCatching { playCtx(null) }
                 }
             }
-            else -> _refused.tryEmit(Unit)
+            else -> {
+                _refusedDetail.tryEmit(enriched)
+                if (enriched.category == RefusalCategory.ACCOUNT_OR_REGION) _refused.tryEmit(Unit)
+            }
         }
+    }
+
+    /**
+     * Bounded recovery for a single audiobook chapter refusal/failure (at most 2 retries):
+     * 1) Retry inside the parent `spotify:audiobook:<id>` context positioned at the chapter URI/offset.
+     * 2) Refresh/re-initialize the player request on stale/transient/DRM/network glitches and retry once.
+     * Returns true when a retry was scheduled; false when retries are exhausted or chapter is unplayable.
+     */
+    private fun handleChapterRefusal(detail: RefusalDetail, last: Triple<Uri, Uri?, Long>, chapterUri: Uri?): Boolean {
+        if (detail.isPlayable == false || detail.status == 404) {
+            bridge.logger?.invoke("chapter unplayable (${detail.summary()}): no retry")
+            return false
+        }
+        val parentBook = last.first.takeIf { it.startsWith("spotify:audiobook:") }
+            ?: chapterUri?.let { runCatching { chapterParentLookup?.invoke(it) }.getOrNull()?.takeIf { uri -> uri.startsWith("spotify:audiobook:") } }
+        val targetChapter = chapterUri ?: last.second
+        val posMs = lastPositionMs
+        val index = lastIndex?.takeIf { targetChapter != null }
+        val seq = playSeq.get()
+        val attempt = ++chapterRetryStep
+        if (attempt > MAX_CHAPTER_RETRIES) return false
+
+        lastPlay = last.copy(first = parentBook ?: last.first, second = targetChapter ?: last.second, third = clock())
+        scope.launch {
+            delay(CHAPTER_RETRY_DELAY_MS * attempt)
+            if (playSeq.get() != seq) return@launch
+            if (attempt == 1 && parentBook != null && targetChapter != null && last.first != parentBook) {
+                bridge.logger?.invoke("chapter retry #$attempt: playing $targetChapter inside parent $parentBook (offset=${posMs ?: 0})")
+            } else {
+                val shouldReload = detail.late || detail.status == 0 || detail.status >= 500 || detail.category == RefusalCategory.DRM
+                bridge.logger?.invoke("chapter retry #$attempt: refreshing player (reload=$shouldReload) for ${targetChapter ?: parentBook ?: last.first}")
+                if (shouldReload) {
+                    if (!reloadPage()) return@launch
+                }
+                awaitDeviceJoined()
+                if (playSeq.get() != seq) return@launch
+            }
+            lastPlay = last.copy(first = parentBook ?: last.first, second = targetChapter ?: last.second, third = clock())
+            val retryCtx = parentBook ?: last.first
+            val retryTrack = if (parentBook != null) targetChapter else last.second
+            runCatching {
+                bridge.call("player.play", buildJsonObject {
+                    put("contextUri", retryCtx)
+                    retryTrack?.let { put("trackUri", it) }
+                    if (parentBook != null && index != null) put("index", index)
+                    posMs?.let { put("positionMs", it) }
+                }, timeoutMs = PLAY_TIMEOUT_MS, label = "chapter retry #$attempt")
+            }.onFailure { err ->
+                bridge.logger?.invoke("chapter retry #$attempt failed: ${err.message}")
+                if (attempt >= MAX_CHAPTER_RETRIES) {
+                    _refusedDetail.tryEmit(detail.copy(errorMessage = err.message?.take(200) ?: detail.errorMessage))
+                }
+            }
+        }
+        return true
     }
 
     private fun refusedEverything() {
@@ -1841,8 +1956,10 @@ class SpotifyPlayer(private val bridge: Bridge, private val scope: CoroutineScop
         lastOrder = order?.takeIf { keepsOrder }?.let { contextUri to it }
         lastPlay = Triple(contextUri, trackUri, clock())
         lastIndex = index
+        lastPositionMs = positionMs
         lastPlayRefusable = refusable
         refusalStep = 0
+        chapterRetryStep = 0
         pausedByUser = false
         // The play starts the page on its own options: what it reports next is no answer to a set of ours.
         repeatRestoreUntil = clock() + REPEAT_RESTORE_MS
@@ -1858,6 +1975,27 @@ class SpotifyPlayer(private val bridge: Bridge, private val scope: CoroutineScop
                 })
             } catch (e: app.myspoti.spotify.bridge.BridgeException) {
                 probeDrm()
+                val chapterUri = trackUri?.takeIf { it.startsWith("spotify:chapter:") }
+                    ?: contextUri.takeIf { it.startsWith("spotify:chapter:") }
+                if (chapterUri != null) {
+                    val meta = runCatching { chapterMetaLookup?.invoke(chapterUri) }.getOrNull()
+                    val detail = RefusalDetail(
+                        status = 0,
+                        kind = "play",
+                        contextUri = contextUri,
+                        itemUri = trackUri ?: contextUri,
+                        errorMessage = e.message?.take(200),
+                        drmError = lastDrmError,
+                        isPlayable = meta?.first,
+                        restrictionsReason = meta?.second,
+                    )
+                    bridge.logger?.invoke("chapter play exception: ${detail.summary()}")
+                    if (refusable && handleChapterRefusal(detail, Triple(contextUri, trackUri, clock()), chapterUri)) {
+                        return@withFade
+                    }
+                    _refusedDetail.tryEmit(detail)
+                    return@withFade
+                }
                 throw e
             }
         }
@@ -2582,6 +2720,9 @@ class SpotifyPlayer(private val bridge: Bridge, private val scope: CoroutineScop
         const val REPEAT_RESTORE_MS = 20_000L
         /** An acknowledged command that never played is told 10 s after it was sent. */
         const val LATE_REFUSED_WINDOW_MS = 25_000L
+        /** Bounded retries for a single audiobook chapter refusal/failure. */
+        const val MAX_CHAPTER_RETRIES = 2
+        const val CHAPTER_RETRY_DELAY_MS = 600L
         /** An ad starting this soon after a song is picked came in its place. */
         const val PICK_AD_MS = 8_000L
         /** After this the user has moved on: a pick is no longer replayed after its ad. */

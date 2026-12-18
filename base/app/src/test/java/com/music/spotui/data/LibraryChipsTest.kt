@@ -67,4 +67,47 @@ class LibraryChipsTest {
         ).first
         assertEquals(listOf("p1", "f1", "p2"), playlists.map { it.spotifyId })
     }
+
+    @Test fun audiobooksPillUnifiesSpotifyAndLocalAndExcludesFromOtherPills() {
+        val spBook = LibraryEntry(
+            spotifyId = "show:spbook1",
+            name = "Dune",
+            subtitle = "Audiobook • Frank Herbert",
+            coverUri = "",
+            isPlaylist = false,
+            uri = "spotify:audiobook:spbook1",
+            ownerUri = "spotify:user:me",
+        )
+        val localBook = LibraryEntry(
+            spotifyId = LibraryChips.LOCAL_AUDIOBOOK_PREFIX + "book:local1",
+            name = "Sherlock Holmes",
+            subtitle = "Arthur Conan Doyle",
+            coverUri = "",
+            isPlaylist = false,
+            uri = "local-audiobook:book:local1",
+        )
+        val podShow = LibraryEntry(
+            spotifyId = "show:pod1",
+            name = "Tech Podcast",
+            subtitle = "Podcast",
+            coverUri = "",
+            isPlaylist = false,
+            uri = "spotify:show:pod1",
+        )
+        val all = entries + spBook
+
+        val books = LibraryChips.apply(
+            LibraryChip.AUDIOBOOKS, all, artists, songIds,
+            myId = "me",
+            shows = listOf(podShow, spBook),
+            audiobooks = listOf(spBook, localBook),
+        ).first
+        assertEquals(listOf("show:spbook1", LibraryChips.LOCAL_AUDIOBOOK_PREFIX + "book:local1"), books.map { it.spotifyId })
+
+        assertEquals(emptyList<String>(), LibraryChips.apply(LibraryChip.PODCASTS, all, artists, songIds, shows = listOf(podShow, spBook), audiobooks = listOf(localBook)).first.filter { LibraryChips.isAudiobook(it) }.map { it.spotifyId })
+        assertEquals(listOf("a1", "a2"), LibraryChips.apply(LibraryChip.ALBUMS, all, artists, songIds, shows = listOf(spBook), audiobooks = listOf(localBook)).first.map { it.spotifyId })
+        assertEquals(listOf("p1", "f1", "p2"), LibraryChips.apply(LibraryChip.PLAYLISTS, all, artists, songIds, shows = listOf(spBook), audiobooks = listOf(localBook)).first.map { it.spotifyId })
+        assertEquals(emptyList<String>(), LibraryChips.apply(LibraryChip.BY_ME, all, artists, songIds, myId = "me", shows = listOf(spBook), audiobooks = listOf(localBook)).first.map { it.spotifyId })
+        assertEquals(emptyList<LibraryEntry>(), LibraryChips.apply(LibraryChip.ARTISTS, all, artists, songIds, shows = listOf(spBook), audiobooks = listOf(localBook)).first)
+    }
 }

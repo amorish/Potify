@@ -21,6 +21,8 @@ data class SongsModel(
     val addedAt : String = "",
     // False when Spotify marks the track unavailable (region, removed); rows are dimmed.
     val playable : Boolean = true,
+    /** Raw Spotify playability/restriction reason when unavailable (diagnostic & UI notice). */
+    val unplayableReason : String = "",
     // Spotify ids of the artists, for "liked songs by this artist". Empty in older caches.
     val artistIds : List<String> = emptyList(),
     // ── Podcast episodes. Empty / false on tracks: the show page and the episode page

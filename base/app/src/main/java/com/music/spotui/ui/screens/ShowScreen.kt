@@ -159,8 +159,28 @@ fun ShowScreen(navController: NavController, showId: String, showName: String = 
 
     fun playAt(index: Int, positionMs: Long? = null) {
         val song = items.getOrNull(index) ?: return
+        if (audiobook && !song.playable) {
+            val nextPlayable = ((index + 1) until items.size).firstOrNull { items[it].playable }
+            if (nextPlayable != null) {
+                android.widget.Toast.makeText(
+                    context,
+                    context.getString(R.string.play_refused_chapter_skipped),
+                    android.widget.Toast.LENGTH_SHORT,
+                ).show()
+                val next = items[nextPlayable]
+                vm.updateQueue(items)
+                SongPlayer.playSong(next.url, context, contextUri = resolvedContextUri, positionMs = 0L, songs = items)
+                vm.updateSongState(next.coverUri, next.title, next.singer, true, next.id, nextPlayable, next.album)
+            } else {
+                val reason = song.unplayableReason.takeIf { it.isNotBlank() }
+                val msg = if (reason != null) context.getString(R.string.play_refused_chapter_unavailable_reason, reason)
+                else context.getString(R.string.play_refused_chapter_unavailable)
+                android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_LONG).show()
+            }
+            return
+        }
         vm.updateQueue(items)
-        SongPlayer.playSong(song.url, context, contextUri = resolvedContextUri, positionMs = positionMs)
+        SongPlayer.playSong(song.url, context, contextUri = resolvedContextUri, positionMs = positionMs, songs = items)
         vm.updateSongState(song.coverUri, song.title, song.singer, true, song.id, index, song.album)
     }
 
@@ -868,6 +888,7 @@ internal fun AudiobookChapterRow(
     onMenu: () -> Unit,
 ) {
     val active = current || isResumeTarget
+    val unavailable = !chapter.playable
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
@@ -877,7 +898,11 @@ internal fun AudiobookChapterRow(
     ) {
         Text(
             text = (index + 1).toString(),
-            color = if (active) AppAccent else AppMuted,
+            color = when {
+                unavailable -> AppMuted.copy(alpha = 0.45f)
+                active -> AppAccent
+                else -> AppMuted
+            },
             fontSize = 14.sp,
             fontWeight = FontWeight.Medium,
             modifier = Modifier.width(30.dp),
@@ -885,14 +910,23 @@ internal fun AudiobookChapterRow(
         Column(Modifier.weight(1f)) {
             Text(
                 text = chapter.title.ifBlank { stringResource(R.string.local_audiobook_chapter_index, index + 1) },
-                color = if (active) AppAccent else AppText,
+                color = when {
+                    unavailable -> AppMuted.copy(alpha = 0.6f)
+                    active -> AppAccent
+                    else -> AppText
+                },
                 fontSize = 15.sp,
-                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                fontWeight = if (active && !unavailable) FontWeight.SemiBold else FontWeight.Normal,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
             val durationMs = chapter.durationMs.toLong()
             val timeLabel = when {
+                unavailable -> {
+                    val badge = stringResource(R.string.chapter_unavailable_badge)
+                    val reason = chapter.unplayableReason.takeIf { it.isNotBlank() }
+                    if (reason != null) "$badge · $reason" else badge
+                }
                 isResumeTarget && resumeOffsetMs > 0L && durationMs > 0L ->
                     "${formatClockTime(resumeOffsetMs)} / ${formatClockTime(durationMs)}"
                 isResumeTarget && resumeOffsetMs > 0L ->
@@ -903,7 +937,11 @@ internal fun AudiobookChapterRow(
             if (timeLabel.isNotBlank()) {
                 Text(
                     text = timeLabel,
-                    color = if (active) AppAccent else AppMuted,
+                    color = when {
+                        unavailable -> AppMuted.copy(alpha = 0.55f)
+                        active -> AppAccent
+                        else -> AppMuted
+                    },
                     fontSize = 12.sp,
                     modifier = Modifier.padding(top = 2.dp),
                 )

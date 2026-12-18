@@ -211,6 +211,7 @@ data class Episode(
     val explicit: Boolean,
     val playable: Boolean,
     val previewUrl: String?,
+    val unplayableReason: String? = null,
 )
 
 /**

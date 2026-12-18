@@ -70,10 +70,10 @@ class NowPlayingWidget : AppWidgetProvider() {
     }
 
     companion object {
-        private const val ACTION_PREVIOUS = "app.myspoti.widget.PREVIOUS"
-        private const val ACTION_TOGGLE = "app.myspoti.widget.TOGGLE"
-        private const val ACTION_NEXT = "app.myspoti.widget.NEXT"
-        const val EXTRA_WIDGET_URI = "app.myspoti.widget.ROUTE_URI"
+        private const val ACTION_PREVIOUS = "${app.myspoti.engine.BuildConfig.APPLICATION_ID}.widget.PREVIOUS"
+        private const val ACTION_TOGGLE = "${app.myspoti.engine.BuildConfig.APPLICATION_ID}.widget.TOGGLE"
+        private const val ACTION_NEXT = "${app.myspoti.engine.BuildConfig.APPLICATION_ID}.widget.NEXT"
+        const val EXTRA_WIDGET_URI = "${app.myspoti.engine.BuildConfig.APPLICATION_ID}.widget.ROUTE_URI"
         const val LIKED_SONGS_URI = "spotify:collection:tracks"
 
         private const val DEFAULT_BG_COLOR = 0xFF70706A.toInt()

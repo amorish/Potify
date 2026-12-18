@@ -237,7 +237,7 @@ class WebPlayerHost(private val context: Context) : BridgeHost {
      * whose renderer died can never be reused, and Android kills the process if one is used after
      * [onRenderProcessGone] returns false (see [rebuild]).
      */
-    @SuppressLint("SetJavaScriptEnabled")
+    @SuppressLint("SetJavaScriptEnabled", "RestrictedApi")
     private fun createView(): WebView = AwakeWebView(android.content.MutableContextWrapper(context.applicationContext)).apply {
         // The account's profile, before anything else is done with the view (androidx.webkit's rule).
         useProfile(this)
@@ -1071,7 +1071,7 @@ class WebPlayerHost(private val context: Context) : BridgeHost {
 
     companion object {
         /** Logcat tag of the engine: `adb logcat -s Myspoti`. */
-        const val LOG = "Myspoti"
+        const val LOG = "Audioaura"
         const val PLAYER_URL = "https://open.spotify.com/"
         private val PLAYER_ROOT = Regex("""https://open\.spotify\.com/intl-[a-z]{2,3}(?:-[a-zA-Z]{2,4})?/""")
         private const val ROOT_KEY = "player_root"

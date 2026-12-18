@@ -94,7 +94,8 @@ fun EpisodeScreen(navController: NavController, episodeId: String, fallbackName:
 
     fun play() {
         val ep = episode ?: return
-        SongPlayer.playSong(ep.url, context)
+        val ctxUri = if (ep.isChapter && ep.showId.isNotBlank()) "spotify:audiobook:${ep.showId}" else null
+        SongPlayer.playSong(ep.url, context, contextUri = ctxUri, songs = listOf(ep))
         // The mini player and the notification show it before Spotify reports it.
         com.music.spotui.di.Graph.currentSongState.updateSongState(ep.coverUri, ep.title, ep.singer, true, ep.id, 0, ep.album)
     }

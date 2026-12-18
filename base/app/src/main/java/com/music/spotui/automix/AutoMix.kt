@@ -196,7 +196,7 @@ object AutoMix {
 
     /** The [app.myspoti.automix.segue.MixIdea]s the Orpheon planner plays with, as their bits: each is one switch of the Mix Lab. */
     var ideas by mutableStateOf(Graph.app.getSharedPreferences(PREFS, 0).getInt("automix_ideas",
-        if (app.myspoti.engine.BuildConfig.APPLICATION_ID == "app.myspoti.automixlab") app.myspoti.automix.segue.MixIdea.DEFAULT else 0))
+        if (app.myspoti.engine.BuildConfig.APPLICATION_ID == "app.potify.automixlab") app.myspoti.automix.segue.MixIdea.DEFAULT else 0))
         private set
     fun hasIdea(idea: app.myspoti.automix.segue.MixIdea) = ideas and idea.bit != 0
     fun changeIdea(idea: app.myspoti.automix.segue.MixIdea, on: Boolean) {

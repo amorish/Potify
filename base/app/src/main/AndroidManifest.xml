@@ -125,16 +125,15 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data
-                    android:scheme="orpheon"
+                    android:scheme="audioaura"
                     android:host="pass" />
             </intent-filter>
-            <!-- The pass codes of before (orpheon-pass:1?…, the desktop app's until it shows the link
-                 above): opened the same way where a scanner offers it. -->
+            <!-- The pass codes of before (audioaura-pass:1?…, legacy format): opened the same way where a scanner offers it. -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="orpheon-pass" />
+                <data android:scheme="audioaura-pass" />
             </intent-filter>
             <!-- No autoVerify: these are Spotify's domains, verification can never
                  pass for this app. Each host has its own intent-filter with http and
@@ -217,19 +216,6 @@
             </intent-filter>
         </activity-alias>
         <activity-alias
-            android:name=".ui.LauncherSpotify"
-            android:targetActivity="app.myspoti.MainActivity"
-            android:exported="true"
-            android:enabled="false"
-            android:label="${appLabel}"
-            android:icon="@mipmap/ic_launcher_spotify"
-            android:roundIcon="@mipmap/ic_launcher_spotify">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-        </activity-alias>
-        <activity-alias
             android:name=".ui.LauncherMinimalistic"
             android:targetActivity="app.myspoti.MainActivity"
             android:exported="true"
@@ -237,58 +223,6 @@
             android:label="${appLabel}"
             android:icon="@mipmap/ic_launcher_minimalistic"
             android:roundIcon="@mipmap/ic_launcher_minimalistic">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-        </activity-alias>
-        <activity-alias
-            android:name=".ui.LauncherAppleMusic"
-            android:targetActivity="app.myspoti.MainActivity"
-            android:exported="true"
-            android:enabled="false"
-            android:label="${appLabel}"
-            android:icon="@mipmap/ic_launcher_apple_music"
-            android:roundIcon="@mipmap/ic_launcher_apple_music">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-        </activity-alias>
-        <activity-alias
-            android:name=".ui.LauncherDoomsday"
-            android:targetActivity="app.myspoti.MainActivity"
-            android:exported="true"
-            android:enabled="false"
-            android:label="${appLabel}"
-            android:icon="@mipmap/ic_launcher_doomsday"
-            android:roundIcon="@mipmap/ic_launcher_doomsday">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-        </activity-alias>
-        <activity-alias
-            android:name=".ui.LauncherDune"
-            android:targetActivity="app.myspoti.MainActivity"
-            android:exported="true"
-            android:enabled="false"
-            android:label="${appLabel}"
-            android:icon="@mipmap/ic_launcher_dune"
-            android:roundIcon="@mipmap/ic_launcher_dune">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-        </activity-alias>
-        <activity-alias
-            android:name=".ui.LauncherGtaVi"
-            android:targetActivity="app.myspoti.MainActivity"
-            android:exported="true"
-            android:enabled="false"
-            android:label="${appLabel}"
-            android:icon="@mipmap/ic_launcher_gta_vi"
-            android:roundIcon="@mipmap/ic_launcher_gta_vi">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -356,12 +290,12 @@
         <service android:name="com.music.spotui.wear.WearLinkService" android:exported="true">
             <intent-filter>
                 <action android:name="com.google.android.gms.wearable.REQUEST_RECEIVED" />
-                <data android:scheme="wear" android:host="*" android:pathPrefix="/orpheon" />
+                <data android:scheme="wear" android:host="*" android:pathPrefix="/audioaura" />
             </intent-filter>
             <!-- The extensions, too large for a message, go to the watch through a channel. -->
             <intent-filter>
                 <action android:name="com.google.android.gms.wearable.CHANNEL_EVENT" />
-                <data android:scheme="wear" android:host="*" android:pathPrefix="/orpheon" />
+                <data android:scheme="wear" android:host="*" android:pathPrefix="/audioaura" />
             </intent-filter>
         </service>
     </application>

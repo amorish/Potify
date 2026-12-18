@@ -523,10 +523,11 @@ object YouTubeStreamPlayback {
 
         val currentSession = activeStation
         if (currentSession != null && currentSession.contextUri == station.contextUri) {
+            val exhausted = pageResult.isSuccess && deduped.isEmpty() && page?.continuationToken.isNullOrBlank()
             activeStation = currentSession.copy(
-                continuationToken = page?.continuationToken,
+                continuationToken = if (pageResult.isSuccess) page?.continuationToken else null,
                 playlistId = page?.playlistId?.takeIf { it.isNotBlank() } ?: currentSession.playlistId,
-                continuationExhausted = deduped.isEmpty() && page?.continuationToken.isNullOrBlank(),
+                continuationExhausted = exhausted,
             )
         }
 

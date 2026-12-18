@@ -77,7 +77,7 @@ class PhoneLink(private val context: Context) : TokenSource {
             suspendCancellableCoroutine { cont ->
                 val listener = object : NsdManager.DiscoveryListener {
                     override fun onServiceFound(info: NsdServiceInfo) {
-                        if (info.serviceName != "Potify-$id" && info.serviceName != "Revera-$id" && info.serviceName != "Orpheon-$id") return
+                        if (info.serviceName != "Audioaura-$id" && info.serviceName != "Potify-$id" && info.serviceName != "Revera-$id" && info.serviceName != "Orpheon-$id") return
                         @Suppress("DEPRECATION")
                         nsd.resolveService(info, object : NsdManager.ResolveListener {
                             override fun onServiceResolved(r: NsdServiceInfo) {
@@ -93,7 +93,7 @@ class PhoneLink(private val context: Context) : TokenSource {
                     override fun onStartDiscoveryFailed(type: String, code: Int) { if (cont.isActive) cont.resume(null) }
                     override fun onStopDiscoveryFailed(type: String, code: Int) {}
                 }
-                nsd.discoverServices("_potify._tcp", NsdManager.PROTOCOL_DNS_SD, listener)
+                nsd.discoverServices("_audioaura._tcp", NsdManager.PROTOCOL_DNS_SD, listener)
                 cont.invokeOnCancellation { runCatching { nsd.stopServiceDiscovery(listener) } }
             }
         }
@@ -176,12 +176,12 @@ class PhoneLink(private val context: Context) : TokenSource {
     }
 
     companion object {
-        const val SESSION = "/orpheon/session"
-        const val LIBRARY = "/orpheon/library"
-        const val TRACKS = "/orpheon/tracks"
-        const val EXTENSIONS = "/orpheon/extensions"
-        const val LISTEN = "/orpheon/listen"
-        private const val TAG = "Potify"
+        const val SESSION = "/audioaura/session"
+        const val LIBRARY = "/audioaura/library"
+        const val TRACKS = "/audioaura/tracks"
+        const val EXTENSIONS = "/audioaura/extensions"
+        const val LISTEN = "/audioaura/listen"
+        private const val TAG = "Audioaura"
         private const val SESSION_FILE = "session"
         private const val LINK = "link"
         private const val ASK_MS = 30_000L // Allow for the phone's 25-second reply deadline.

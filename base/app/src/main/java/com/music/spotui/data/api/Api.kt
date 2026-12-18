@@ -279,6 +279,7 @@ class Api constructor(
             // No spotifyTrackId on purpose: an episode is keyed by its "episode:<id>" url
             // everywhere (download, playback). "playable" is what the downloader refuses on.
             playable = e.playable,
+            unplayableReason = e.unplayableReason.orEmpty(),
             description = e.description.orEmpty(),
             releaseDate = e.releaseDate.orEmpty(),
             played = e.played,
@@ -759,6 +760,9 @@ class Api constructor(
         }
         val page = pageOf(rawId, head, book, rows, audiobook)
         SongPlayer.registerContext(rows.map { it.url }, page.contextUri)
+        if (audiobook) {
+            rows.forEach { SongPlayer.registerChapterMeta(it.url, it.playable, it.unplayableReason) }
+        }
         emit(Response.Success(page))
     }
 
@@ -852,7 +856,16 @@ class Api constructor(
             episodeId.startsWith("chapter:") || episodeId.startsWith("episode:") -> "spotify:$episodeId"
             else -> "spotify:episode:$episodeId"
         }
-        return runCatching { episodeSong(api.podcasts.episode(uri)) }.getOrNull()
+        return runCatching { episodeSong(api.podcasts.episode(uri)) }
+            .onSuccess { song ->
+                if (song.isChapter) {
+                    SongPlayer.registerChapterMeta(song.url, song.playable, song.unplayableReason)
+                    if (song.showId.isNotBlank()) {
+                        SongPlayer.registerContext(listOf(song.url), "spotify:audiobook:${song.showId}")
+                    }
+                }
+            }
+            .getOrNull()
     }
 
     /**

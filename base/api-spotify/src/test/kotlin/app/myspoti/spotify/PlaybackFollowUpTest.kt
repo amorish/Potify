@@ -208,4 +208,95 @@ class PlaybackFollowUpTest {
         delay(300)
         assertEquals(1, host.calls.count { it.first == "player.play" }, "no fallback play on another device: ${host.calls.map { it.first }}")
     }
+
+    @Test fun `chapter refusal retries inside parent audiobook context then emits accurate detail`() = time.test {
+        host.post("""{"type":"ready"}""")
+        host.post(state(track("A")))
+        var reloads = 0
+        player.reloadHost = {
+            reloads++
+            bridge.pageGone()
+            host.post("""{"type":"ready"}""")
+        }
+        player.chapterParentLookup = { uri ->
+            if (uri == "spotify:chapter:CH1") "spotify:audiobook:BOOK1" else null
+        }
+        val details = mutableListOf<RefusalDetail>()
+        var accountRefused = 0
+        val w1 = scope.launch { player.refusedDetail.collect { details += it } }
+        val w2 = scope.launch { player.refused.collect { accountRefused++ } }
+
+        // Standalone chapter play fails with 402 and no account-tier message.
+        player.play("spotify:chapter:CH1", positionMs = 12_345L)
+        waitFor("initial chapter play") { called("player.play") == 1 }
+
+        host.post("""{"type":"refused","status":402,"kind":"play","contextUri":"spotify:chapter:CH1","itemUri":"spotify:chapter:CH1","errorType":"COMMAND_FAILED"}""")
+        waitFor("parent audiobook retry") { called("player.play") == 2 }
+        val retry1 = host.calls.filter { it.first == "player.play" }[1].second
+        assertTrue("spotify:audiobook:BOOK1" in retry1, "retry 1 should use parent audiobook context: $retry1")
+        assertTrue("spotify:chapter:CH1" in retry1, "retry 1 should target chapter uri: $retry1")
+        assertTrue("12345" in retry1, "retry 1 should preserve position offset: $retry1")
+
+        // Second refusal triggers refresh/retry #2 (bounded at MAX_CHAPTER_RETRIES = 2).
+        host.post("""{"type":"refused","status":503,"kind":"play","contextUri":"spotify:audiobook:BOOK1","itemUri":"spotify:chapter:CH1","errorMessage":"temporarily unavailable"}""")
+        waitFor("second chapter retry with reload") { reloads == 1 && called("player.play") == 3 }
+
+        // Third refusal stops retrying and emits accurate detail without triggering free-account toast.
+        host.post("""{"type":"refused","status":402,"kind":"play","contextUri":"spotify:audiobook:BOOK1","itemUri":"spotify:chapter:CH1","errorType":"COMMAND_FAILED"}""")
+        waitFor("detail emitted") { details.isNotEmpty() }
+        delay(800)
+        assertEquals(3, called("player.play"), "should stop after 2 retries")
+        assertEquals(0, accountRefused, "should not emit generic free-account refusal for chapter")
+        assertEquals(RefusalCategory.PLAYBACK_TEMPORARY, details.last().category)
+        assertEquals("spotify:chapter:CH1", details.last().itemUri)
+        w1.cancel(); w2.cancel()
+    }
+
+    @Test fun `unplayable chapter metadata skips retry and reports unavailable`() = time.test {
+        host.post("""{"type":"ready"}""")
+        player.chapterMetaLookup = { uri ->
+            if (uri == "spotify:chapter:BAD") false to "COUNTRY_RESTRICTED" else null
+        }
+        val details = mutableListOf<RefusalDetail>()
+        val w = scope.launch { player.refusedDetail.collect { details += it } }
+
+        player.play("spotify:audiobook:BOOK1", trackUri = "spotify:chapter:BAD")
+        waitFor("initial play") { called("player.play") == 1 }
+        host.post("""{"type":"refused","status":403,"kind":"play","contextUri":"spotify:audiobook:BOOK1","itemUri":"spotify:chapter:BAD"}""")
+        waitFor("unavailable detail") { details.isNotEmpty() }
+        delay(500)
+        assertEquals(1, called("player.play"), "unplayable chapter should not retry")
+        assertEquals(RefusalCategory.UNAVAILABLE_CHAPTER, details.single().category)
+        assertEquals(false, details.single().isPlayable)
+        assertEquals("COUNTRY_RESTRICTED", details.single().restrictionsReason)
+        w.cancel()
+    }
+
+    @Test fun `refusal detail classifies account tier, drm, timeout, and unavailable accurately`() {
+        AccountPlan.set(false)
+        try {
+            assertEquals(
+                RefusalCategory.ACCOUNT_OR_REGION,
+                RefusalDetail(status = 402, kind = "play", contextUri = "spotify:playlist:P", itemUri = "spotify:track:T").category,
+            )
+            assertEquals(
+                RefusalCategory.ACCOUNT_OR_REGION,
+                RefusalDetail(status = 403, contextUri = "spotify:audiobook:B", itemUri = "spotify:chapter:C", errorReason = "audiobook_hours_exhausted").category,
+            )
+            assertEquals(
+                RefusalCategory.DRM,
+                RefusalDetail(status = 403, contextUri = "spotify:audiobook:B", itemUri = "spotify:chapter:C", drmError = "Widevine L3 rejected").category,
+            )
+            assertEquals(
+                RefusalCategory.NETWORK_OR_TIMEOUT,
+                RefusalDetail(status = 402, late = true, contextUri = "spotify:audiobook:B", itemUri = "spotify:chapter:C").category,
+            )
+            assertEquals(
+                RefusalCategory.UNAVAILABLE_CHAPTER,
+                RefusalDetail(status = 404, contextUri = "spotify:audiobook:B", itemUri = "spotify:chapter:C").category,
+            )
+        } finally {
+            AccountPlan.set(null)
+        }
+    }
 }

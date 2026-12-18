@@ -37,10 +37,14 @@ class LibraryViewModel constructor(
 
     private val _followedShows: MutableStateFlow<Response<List<LibraryEntry>>> = MutableStateFlow(Response.Loading())
     /**
-     * The shows the user follows, read when the Podcasts chip is chosen (see [loadFollowedShows]):
-     * an error only while none was ever read, so the chip says so instead of "none followed".
+     * The shows & saved audiobooks the user follows, read when the Podcasts or Audiobooks chip is
+     * chosen (see [loadFollowedShows]): an error only while none was ever read.
      */
     val followedShows: StateFlow<Response<List<LibraryEntry>>> = _followedShows
+
+    private val _localAudiobooks: MutableStateFlow<List<com.music.spotui.data.local.LocalAudiobook>> =
+        MutableStateFlow(emptyList())
+    val localAudiobooks: StateFlow<List<com.music.spotui.data.local.LocalAudiobook>> = _localAudiobooks
 
     /** The list as Spotify gave it; [entries] is this with the changes not yet in Spotify's list on top. */
     @Volatile private var server: List<LibraryEntry>? = null
@@ -75,6 +79,7 @@ class LibraryViewModel constructor(
                 load()
                 loadAccount()
                 loadFollowedArtists()
+                loadLocalAudiobooks()
             }
         }
     }
@@ -88,7 +93,12 @@ class LibraryViewModel constructor(
         _refreshing.value = true
         viewModelScope.launch {
             // Both flows end when Spotify has answered (or failed): that is when the spinner goes.
-            listOfNotNull(load(), loadFollowedArtists(), if (showsAsked) loadFollowedShows() else null).joinAll()
+            listOfNotNull(
+                load(),
+                loadFollowedArtists(),
+                loadLocalAudiobooks(),
+                if (showsAsked) loadFollowedShows() else null,
+            ).joinAll()
             _refreshing.value = false
         }
     }
@@ -124,10 +134,17 @@ class LibraryViewModel constructor(
         if (artists.isNotEmpty()) cacheFollowedArtists(context, artists)
     }
 
-    /** The Podcasts chip was chosen once: a pull-to-refresh reads the shows again too. */
+    /** Scans device folders tagged AUDIOBOOKS (excluding ALBUMS music folders). */
+    fun loadLocalAudiobooks() = viewModelScope.launch(Dispatchers.IO) {
+        val tracks = runCatching { com.music.spotui.data.local.LocalMusic.tracks(context) }.getOrDefault(emptyList())
+        val unknown = context.getString(app.myspoti.engine.R.string.local_unknown_artist)
+        _localAudiobooks.value = com.music.spotui.data.local.LocalLibrary.groupAudiobooks(tracks, unknown)
+    }
+
+    /** The Podcasts or Audiobooks chip was chosen once: a pull-to-refresh reads shows/books again too. */
     @Volatile private var showsAsked = false
 
-    /** Reads the followed shows again; a list already read stays when Spotify does not answer. */
+    /** Reads the followed shows & saved audiobooks again; a list already read stays on error. */
     fun loadFollowedShows() = viewModelScope.launch(Dispatchers.IO) {
         showsAsked = true
         if (_followedShows.value !is Response.Success) _followedShows.value = Response.Loading()

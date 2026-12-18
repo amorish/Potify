@@ -92,7 +92,7 @@ def installed(serial, pkg):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("-p", "--package", default=os.environ.get("MYSPOTI_PACKAGE", "app.orpheon.beta.dev"))
+    p.add_argument("-p", "--package", default=os.environ.get("MYSPOTI_PACKAGE", "app.potify.dev"))
     p.add_argument("-s", "--serial", default=os.environ.get("ANDROID_SERIAL"))
     p.add_argument("-t", "--timeout", type=float, default=DEFAULT_TIMEOUT, help="seconds to wait for the reply")
     p.add_argument("--raw", action="store_true", help="print the reply on one line, as the app wrote it")
@@ -111,7 +111,7 @@ def main():
     # TEST broadcast each; the reply is the broadcast's result data. "--l3" forces Widevine L3.
     if o.cmd.startswith("native-"):
         rest = [x for x in args if x != "--l3"]
-        parts = ["am", "broadcast", "-a", "app.myspoti.TEST", "-p", pkg, "--es", "cmd", o.cmd]
+        parts = ["am", "broadcast", "-a", f"{pkg}.TEST", "-p", pkg, "--es", "cmd", o.cmd]
         if rest:
             parts += ["--es", "arg", rest[0]]
         if "--l3" in args:

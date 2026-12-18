@@ -1222,7 +1222,13 @@ private fun PodcastAudiobookSpotlightCard(
                 )
                 val targetEp = resolved?.episodeSong
                 if (targetEp != null) {
-                    val ctxUri = if (item.isEpisode) null else targetUri
+                    val ctxUri = when {
+                        targetEp.isChapter && targetUri.startsWith("spotify:audiobook:") -> targetUri
+                        targetEp.isChapter && targetEp.showId.isNotBlank() -> "spotify:audiobook:${targetEp.showId}"
+                        targetEp.isChapter -> "spotify:audiobook:${targetUri.substringAfterLast(':')}"
+                        item.isEpisode -> null
+                        else -> targetUri
+                    }
                     ctxUri?.let { SongPlayer.registerContextName(it, item.name) }
                     SongPlayer.playSong(targetEp.url, contextUri = ctxUri, songs = listOf(targetEp))
                 } else {

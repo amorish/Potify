@@ -142,6 +142,13 @@ fun SongOptionsSheet(
         return
     }
     val hasId = song.spotifyTrackId.isNotBlank()
+    val currentYtId = if (nowPlaying) SongPlayer.currentYouTubeVideoId.value else ""
+    val ytVideoId = remember(song.url, song.spotifyTrackId, currentYtId) {
+        com.music.spotui.video.YouTubeStreamPlayback.videoIdFromSong(
+            song = song,
+            fallbackNowPlayingVideoId = currentYtId,
+        )
+    }
     // A Live Radio station playing right now: no queue, album or artist page of its own, but
     // (unlike a track with no Spotify id) a name and homepage worth sharing.
     val isRadio = nowPlaying && com.music.spotui.radio.RadioPlayer.current() != null
@@ -248,11 +255,22 @@ fun SongOptionsSheet(
                     onDismiss()
                 }
             }
-            MenuRow(Icons.Outlined.Radio, stringResource(R.string.context_menu_go_to_song_radio), enabled = hasId) {
-                onDismiss()
-                playerViewModel.goToSongRadio(song.spotifyTrackId, song.title,
-                    navigate = { route -> navController.navigate(route) },
-                    onFailed = { toast(context.getString(R.string.song_radio_failed)) })
+            if (ytVideoId != null && !hasId) {
+                MenuRow(Icons.Outlined.Radio, stringResource(R.string.youtube_start_station)) {
+                    onDismiss()
+                    com.music.spotui.video.YouTubeStreamPlayback.startTrackStation(
+                        song = song,
+                        fallbackNowPlayingVideoId = ytVideoId,
+                        onFailure = { toast(context.getString(R.string.youtube_track_station_unavailable)) },
+                    )
+                }
+            } else {
+                MenuRow(Icons.Outlined.Radio, stringResource(R.string.context_menu_go_to_song_radio), enabled = hasId) {
+                    onDismiss()
+                    playerViewModel.goToSongRadio(song.spotifyTrackId, song.title,
+                        navigate = { route -> navController.navigate(route) },
+                        onFailed = { toast(context.getString(R.string.song_radio_failed)) })
+                }
             }
             MenuRow(Icons.Default.Album, stringResource(R.string.context_menu_browse_album), enabled = !isRadio && (song.album.isNotBlank() || song.albumId.isNotBlank())) {
                 onDismiss()

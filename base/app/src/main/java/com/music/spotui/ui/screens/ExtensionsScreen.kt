@@ -819,7 +819,8 @@ private fun InstallMethodRow(
 @Composable
 internal fun GuideLink(modifier: Modifier = Modifier, label: @Composable (String) -> Unit) {
     val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
-    Box(modifier.clip(RoundedCornerShape(8.dp)).clickable { runCatching { uriHandler.openUri("https://github.com/kota-zo/myspoti/blob/main/docs/extensions/GUIDE.md") } }.padding(vertical = 6.dp)) {
+    val guideUrl = app.myspoti.engine.BuildConfig.PROJECT_URL.trimEnd('/') + "/blob/main/docs/extensions/GUIDE.md"
+    Box(modifier.clip(RoundedCornerShape(8.dp)).clickable { runCatching { uriHandler.openUri(guideUrl) } }.padding(vertical = 6.dp)) {
         label(stringResource(R.string.extensions_guide))
     }
 }

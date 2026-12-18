@@ -1,5 +1,6 @@
 package app.myspoti.host.android
 
+import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -7,6 +8,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -21,6 +23,7 @@ import android.support.v4.media.session.PlaybackStateCompat
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
 import androidx.media.MediaBrowserServiceCompat
 import androidx.media.VolumeProviderCompat
 import androidx.media.app.NotificationCompat.MediaStyle
@@ -158,7 +161,7 @@ class PlaybackService : MediaBrowserServiceCompat() {
     override fun onCreate() {
         super.onCreate()
         instance = this
-        session = MediaSessionCompat(this, "Myspoti").apply {
+        session = MediaSessionCompat(this, "Audioaura").apply {
             setCallback(callback)
             setSessionActivity(launchIntent())
             // Android Auto binds on a cold start, before the app has pushed any state: a
@@ -259,7 +262,7 @@ class PlaybackService : MediaBrowserServiceCompat() {
         AppLog.d("media session: $name")
         if (wake) ensureStarted()
         val c = controls
-        if (c == null) android.util.Log.w("Myspoti", "media session: $name dropped, the player is not attached yet") else c.run()
+        if (c == null) android.util.Log.w("Audioaura", "media session: $name dropped, the player is not attached yet") else c.run()
     }
 
     /**
@@ -373,7 +376,7 @@ class PlaybackService : MediaBrowserServiceCompat() {
             metadataOf = info
             metadataArt = art
             runCatching { session.setMetadata(metadata(true)) }.onFailure {
-                android.util.Log.w("Myspoti", "session art rejected, metadata without it: $it")
+                android.util.Log.w("Audioaura", "session art rejected, metadata without it: $it")
                 session.setMetadata(metadata(false))
             }
         }
@@ -467,7 +470,7 @@ class PlaybackService : MediaBrowserServiceCompat() {
                 }
                 delay(COVER_RETRY_MS.getOrNull(attempt++) ?: break)
             }
-            android.util.Log.w("Myspoti", "cover not loaded: $url")
+            android.util.Log.w("Audioaura", "cover not loaded: $url")
         }
     }
 
@@ -489,10 +492,10 @@ class PlaybackService : MediaBrowserServiceCompat() {
             val bytes = runCatching {
                 if (candidate.startsWith("http")) {
                     http.newCall(Request.Builder().url(candidate).build()).execute().use { r ->
-                        if (r.isSuccessful) r.body.bytes() else null.also { android.util.Log.w("Myspoti", "cover http ${r.code} $candidate") }
+                        if (r.isSuccessful) r.body.bytes() else null.also { android.util.Log.w("Audioaura", "cover http ${r.code} $candidate") }
                     }
                 } else contentResolver.openInputStream(Uri.parse(candidate))?.use { it.readBytes() }
-            }.onFailure { android.util.Log.w("Myspoti", "cover $candidate: $it") }.getOrNull() ?: continue
+            }.onFailure { android.util.Log.w("Audioaura", "cover $candidate: $it") }.getOrNull() ?: continue
             decode(bytes)?.let { return it }
         }
         return null
@@ -572,7 +575,7 @@ class PlaybackService : MediaBrowserServiceCompat() {
         runCatching {
             if (on) {
                 val cpu = cpuLock ?: getSystemService(android.os.PowerManager::class.java)
-                    .newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "Myspoti:playback")
+                    .newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "Audioaura:playback")
                     .apply { setReferenceCounted(false) }.also { cpuLock = it }
                 cpu.acquire(LOCK_TIMEOUT_MS)
                 // Log only: dev builds.
@@ -595,7 +598,7 @@ class PlaybackService : MediaBrowserServiceCompat() {
                     android.net.wifi.WifiManager.WIFI_MODE_FULL_HIGH_PERF
                 }
                 val wifi = wifiLock ?: applicationContext.getSystemService(android.net.wifi.WifiManager::class.java)
-                    .createWifiLock(mode, "Myspoti:playback")
+                    .createWifiLock(mode, "Audioaura:playback")
                     .apply { setReferenceCounted(false) }.also { wifiLock = it }
                 if (!wifi.isHeld) wifi.acquire()
             } else {
@@ -626,7 +629,7 @@ class PlaybackService : MediaBrowserServiceCompat() {
             // CPU lock dropped right then left a phone with the screen off free to sleep before
             // the next song had loaded.
             if (foreground) {
-                if (notification != null) runCatching { NotificationManagerCompat.from(this).notify(NOTIFICATION_ID, notification) }
+                if (notification != null) notifySafely(notification)
                 if (!inPauseGrace) {
                     inPauseGrace = true
                     handler.removeCallbacks(leaveForeground)
@@ -635,7 +638,7 @@ class PlaybackService : MediaBrowserServiceCompat() {
                 updateLocks(info)
             } else {
                 releaseLocks()
-                if (notification != null) runCatching { NotificationManagerCompat.from(this).notify(NOTIFICATION_ID, notification) }
+                if (notification != null) notifySafely(notification)
             }
         }
     }
@@ -644,10 +647,17 @@ class PlaybackService : MediaBrowserServiceCompat() {
     private var notified: NowPlayingInfo? = null
     private var notifiedCover: Bitmap? = null
 
+    private fun notifySafely(notification: Notification) {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) return
+        runCatching { NotificationManagerCompat.from(this).notify(NOTIFICATION_ID, notification) }
+    }
+
     /** [always]: call startForeground() even when already in the foreground (a new foreground start). */
     private fun startForegroundSafely(notification: Notification, always: Boolean = false) {
         if (foreground && !always) {
-            runCatching { NotificationManagerCompat.from(this).notify(NOTIFICATION_ID, notification) }
+            notifySafely(notification)
             return
         }
         runCatching {
@@ -730,7 +740,7 @@ class PlaybackService : MediaBrowserServiceCompat() {
         if (clientPackageName != packageName && clientPackageName !in packages) return null
         if (clientPackageName != packageName) AppLog.d("media browser connected: $clientPackageName (browse: ${if (mayBrowse(clientPackageName)) "yes" else "no"})")
         if (!mayBrowse(clientPackageName)) {
-            android.util.Log.w("Myspoti", "media browser: empty root for $clientPackageName")
+            android.util.Log.w("Audioaura", "media browser: empty root for $clientPackageName")
             return BrowserRoot(EMPTY_ROOT_ID, null)
         }
         // Media resumption (Android Auto on a new connection, the system's resume card): the system asks
@@ -763,7 +773,7 @@ class PlaybackService : MediaBrowserServiceCompat() {
                 // up. MediaBrowserCompat has no error reply on API 26+ (sendError throws), so
                 // an empty list is the only answer: the log names the cause of a cold start
                 // that failed (#41), and the folder loads on the next browse.
-                android.util.Log.w("Myspoti", "browse $parentId: ${outcome.exceptionOrNull()?.message}")
+                android.util.Log.w("Audioaura", "browse $parentId: ${outcome.exceptionOrNull()?.message}")
             }
             result.sendResult(items ?: mutableListOf())
         }
@@ -776,7 +786,7 @@ class PlaybackService : MediaBrowserServiceCompat() {
         scope.launch {
             val outcome = runCatching { lib.search(query).toMutableList() }
             val items = outcome.getOrNull()
-            if (items == null) android.util.Log.w("Myspoti", "search: ${outcome.exceptionOrNull()?.message}")
+            if (items == null) android.util.Log.w("Audioaura", "search: ${outcome.exceptionOrNull()?.message}")
             result.sendResult(items ?: mutableListOf())
         }
     }

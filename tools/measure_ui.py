@@ -18,7 +18,7 @@ def adb(serial, *args):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--serial", default="37151FDJH0050Y")
-    parser.add_argument("--package", default="app.orpheon.beta.dev")
+    parser.add_argument("--package", default="app.potify.dev")
     parser.add_argument("--output", required=True)
     args = parser.parse_args()
     if adb(args.serial, "get-state").strip() != "device":

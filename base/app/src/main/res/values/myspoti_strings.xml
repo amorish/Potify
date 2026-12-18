@@ -434,6 +434,12 @@
     <string name="jam_paste_link">Join with a copied link</string>
     <string name="play_refused_all">Spotify refuses every command from this player on your account right now (play, seek, transfer). The player was reloaded once; if nothing plays, close the app fully and open it again, or switch between Wi-Fi and mobile data.</string>
     <string name="play_refused">Spotify refused to play this on your account. Free accounts in some countries can only play shuffled: try the shuffle button.</string>
+    <string name="play_refused_chapter_unavailable">This chapter isn\'t available to play right now.</string>
+    <string name="play_refused_chapter_unavailable_reason">This chapter isn\'t available (%1$s).</string>
+    <string name="play_refused_chapter_skipped">Chapter unavailable — skipped to the next playable chapter.</string>
+    <string name="play_refused_temporary">Playback failed temporarily. Wait a moment and try again.</string>
+    <string name="play_refused_network">Couldn\'t start playback because of a network or player timeout. Check your connection and try again.</string>
+    <string name="chapter_unavailable_badge">Unavailable</string>
     <string name="drm_missing">Playback is impossible here: this phone\'s Android System WebView has no working Widevine DRM, which Spotify needs. Update Android System WebView and Chrome in the Play Store, and pick it under Settings > Developer options > WebView implementation.</string>
     <string name="artist_liked_songs">Liked songs</string>
     <plurals name="artist_liked_songs_count">

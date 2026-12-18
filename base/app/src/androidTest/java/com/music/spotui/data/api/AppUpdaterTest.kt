@@ -23,7 +23,7 @@ class AppUpdaterTest {
         Thread.sleep(500)
         val release = UpdateChecker.Release(
             "2.0.0-beta.3", "",
-            apkUrl = "https://github.com/kota-zo/myspoti/releases/download/v2.0.0-beta.3/myspoti-2.0.0-beta.3.apk",
+            apkUrl = "https://example.invalid/releases/other-app-2.0.0-beta.3.apk",
         )
         AppUpdater.reset()
         AppUpdater.update(context, release)

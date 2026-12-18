@@ -9,7 +9,7 @@
             android:exported="true"
             android:permission="android.permission.DUMP">
             <intent-filter>
-                <action android:name="app.myspoti.TEST" />
+                <action android:name="${applicationId}.TEST" />
             </intent-filter>
         </receiver>
         <!-- Debug builds only: the Connect consent page on its own (see ConsentProbeActivity). -->
