@@ -890,7 +890,8 @@ fun PlayerScreen(navController: NavController) {
                     },
                 )
                 // Compact tappable Source / Quality chip (+ independent Audiobook/Podcast speed chip).
-                if (!adPlaying) {
+                // Hidden only on ultra-short passing windows so Play/Pause never clips off-screen.
+                if (!adPlaying && !shortWindow) {
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -2149,7 +2150,7 @@ internal fun CanvasVideo(
 ) {
     val context = LocalContext.current
     val exo = remember(url) { com.music.spotui.ui.components.CanvasPlayer.get(context, url) }
-    val lifecycle = androidx.compose.ui.platform.LocalLifecycleOwner.current.lifecycle
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
     val requested by androidx.compose.runtime.rememberUpdatedState(playing)
     val shown by androidx.compose.runtime.rememberUpdatedState(onFirstFrame)
     val failed by androidx.compose.runtime.rememberUpdatedState(onError)

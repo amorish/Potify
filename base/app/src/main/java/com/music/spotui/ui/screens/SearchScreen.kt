@@ -251,7 +251,39 @@ fun SumUpSearchScreen(
                 ) {
                     searchViewModel.search(it)
                 }
-                SearchSourceBar(selected = source) { searchViewModel.selectSource(it) }
+                val showSpotify = com.music.spotui.data.preferences.AudioauraFilterPrefs.showSpotify
+                val showYouTube = com.music.spotui.data.preferences.AudioauraFilterPrefs.showYouTube
+                val showRadio = com.music.spotui.data.preferences.AudioauraFilterPrefs.showRadio
+                val offlineOnly = com.music.spotui.data.preferences.AudioauraFilterPrefs.offlineOnly
+                val availableSources = remember(showSpotify, showYouTube, showRadio, offlineOnly) {
+                    buildList {
+                        if (!offlineOnly) {
+                            if (showSpotify && showYouTube) add(SearchSource.Both)
+                            if (showSpotify) add(SearchSource.Spotify)
+                            if (showYouTube) add(SearchSource.YouTube)
+                            if (showRadio) add(SearchSource.Radio)
+                        }
+                        add(SearchSource.Audiobooks)
+                    }
+                }
+                LaunchedEffect(availableSources, source) {
+                    if (source !in availableSources) {
+                        searchViewModel.selectSource(availableSources.first())
+                    }
+                }
+                var showSourceSheet by remember { mutableStateOf(false) }
+                if (showSourceSheet) {
+                    com.music.spotui.ui.components.SourceFilterBottomSheet { showSourceSheet = false }
+                }
+                SearchSourceBar(
+                    selected = source,
+                    sources = availableSources,
+                    onOpenFilters = { showSourceSheet = true },
+                    onSelect = { searchViewModel.selectSource(it) },
+                )
+                if (!offlineOnly && (source == SearchSource.YouTube || source == SearchSource.Both)) {
+                    com.music.spotui.ui.components.YouTubeSignInPrompt()
+                }
             }
         }
 
@@ -382,13 +414,19 @@ fun SumUpSearchScreen(
                 }
             }
         } else if (source == SearchSource.Audiobooks) {
-            val anyAudiobooks = localAudiobooks.isNotEmpty() || audiobookCatalog.isNotEmpty() || openAudiobooks.isNotEmpty()
+            val offlineOnlyBooks = com.music.spotui.data.preferences.AudioauraFilterPrefs.offlineOnly
+            val showSpotifyBooks = !offlineOnlyBooks && com.music.spotui.data.preferences.AudioauraFilterPrefs.showSpotify
+            val showOpenBooks = !offlineOnlyBooks
+            val shownSavedSpotify = if (showSpotifyBooks) savedSpotifyBooks else emptyList()
+            val shownCatalogSpotify = if (showSpotifyBooks) catalogSpotifyBooks else emptyList()
+            val shownOpenBooks = if (showOpenBooks) openAudiobooks else emptyList()
+            val anyAudiobooks = localAudiobooks.isNotEmpty() || shownSavedSpotify.isNotEmpty() || shownCatalogSpotify.isNotEmpty() || shownOpenBooks.isNotEmpty()
             if (!anyAudiobooks) {
                 item {
                     SearchAudiobookStatus(
                         query = text,
-                        loading = audiobookCatalogLoading || openAudiobooksLoading,
-                        failed = audiobookCatalogError,
+                        loading = !offlineOnlyBooks && (audiobookCatalogLoading || openAudiobooksLoading),
+                        failed = !offlineOnlyBooks && audiobookCatalogError,
                         onRetry = { searchViewModel.retry() },
                     )
                 }
@@ -402,22 +440,22 @@ fun SumUpSearchScreen(
                 }
             }
             // 2. Saved Spotify audiobooks already in the user's library
-            items(savedSpotifyBooks.size, key = { i -> "ab-saved:${savedSpotifyBooks[i].id}:$i" }) { i ->
-                val book = savedSpotifyBooks[i]
+            items(shownSavedSpotify.size, key = { i -> "ab-saved:${shownSavedSpotify[i].id}:$i" }) { i ->
+                val book = shownSavedSpotify[i]
                 SearchDedicatedSpotifyAudiobookRow(book, savedInLibrary = true) {
                     dismissKeyboard()
                     navController.navigate(showRoute(book.id, book.name))
                 }
             }
             // 3. Other Spotify catalog audiobooks
-            items(catalogSpotifyBooks.size, key = { i -> "ab-spotify:${catalogSpotifyBooks[i].id}:$i" }) { i ->
-                val book = catalogSpotifyBooks[i]
+            items(shownCatalogSpotify.size, key = { i -> "ab-spotify:${shownCatalogSpotify[i].id}:$i" }) { i ->
+                val book = shownCatalogSpotify[i]
                 SearchDedicatedSpotifyAudiobookRow(book, savedInLibrary = false) {
                     dismissKeyboard()
                     navController.navigate(showRoute(book.id, book.name))
                 }
             }
-            if (audiobookNextOffset != null && text.isNotBlank()) {
+            if (showSpotifyBooks && audiobookNextOffset != null && text.isNotBlank()) {
                 item(key = "ab-load-more") {
                     Box(
                         contentAlignment = Alignment.Center,
@@ -450,8 +488,8 @@ fun SumUpSearchScreen(
                 }
             }
             // 4. Open / public-domain audiobooks
-            items(openAudiobooks.size, key = { i -> "ab-open:${openAudiobooks[i].id}:$i" }) { i ->
-                val book = openAudiobooks[i]
+            items(shownOpenBooks.size, key = { i -> "ab-open:${shownOpenBooks[i].id}:$i" }) { i ->
+                val book = shownOpenBooks[i]
                 OpenAudiobookSearchRow(
                     book = book,
                     onOpen = {
@@ -917,15 +955,23 @@ private fun filterSearchResults(results: SearchResults, filter: SearchFilter): L
 }
 
 @Composable
-private fun SearchSourceBar(selected: SearchSource, onSelect: (SearchSource) -> Unit) {
+private fun SearchSourceBar(
+    selected: SearchSource,
+    sources: List<SearchSource>,
+    onOpenFilters: () -> Unit,
+    onSelect: (SearchSource) -> Unit,
+) {
     LazyRow(
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 2.dp),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.fillMaxWidth(),
     ) {
-        items(SearchSource.entries.size) { idx ->
-            val src = SearchSource.entries[idx]
+        item(key = "source-filter-btn") {
+            com.music.spotui.ui.components.SourceFilterButton(onClick = onOpenFilters)
+        }
+        items(sources.size) { idx ->
+            val src = sources[idx]
             val on = src == selected
             Box(
                 contentAlignment = Alignment.Center,
@@ -938,7 +984,7 @@ private fun SearchSourceBar(selected: SearchSource, onSelect: (SearchSource) -> 
             ) {
                 Text(
                     text = stringResource(src.label),
-                    color = if (on) Color.Black else AppText,
+                    color = if (on) com.music.spotui.ui.theme.AppOnAccent else AppText,
                     fontSize = 13.sp,
                     fontWeight = if (on) FontWeight.Bold else FontWeight.Medium,
                 )
@@ -974,7 +1020,7 @@ private fun SearchFilterChips(selected: SearchFilter, source: SearchSource, onSe
                     .pressable(0.96f) { onSelect(if (on && f != SearchFilter.Top) SearchFilter.Top else f) }
                     .padding(horizontal = 14.dp),
             ) {
-                Text(stringResource(f.label), color = if (on) Color.Black else AppText, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                Text(stringResource(f.label), color = if (on) com.music.spotui.ui.theme.AppOnAccent else AppText, fontSize = 14.sp, fontWeight = FontWeight.Medium)
             }
         }
     }

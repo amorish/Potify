@@ -24,6 +24,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ShowChart
 import androidx.compose.material.icons.outlined.Campaign
 import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.DrawerState
 import androidx.compose.material3.DrawerValue
@@ -308,6 +309,14 @@ private fun AppSidebarSheet(
                 label = stringResource(R.string.sidebar_your_updates),
             ) {
                 controller.close { navController.navigateSingleTop(Routes.WhatsNew.route) }
+            }
+            SidebarVectorRow(
+                icon = Icons.Outlined.Palette,
+                label = stringResource(R.string.aa_drawer_themes),
+            ) {
+                controller.close {
+                    navController.navigateSingleTop(com.music.spotui.ui.navigation.settingsRoute(category = 4, sub = "themes"))
+                }
             }
             SidebarVectorRow(
                 icon = Icons.Outlined.Settings,

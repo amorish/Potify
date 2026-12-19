@@ -857,7 +857,9 @@ object LocalPlayer {
      * How long a deck takes from play to sound (ms), learned at each start (about a second in, once
      * the AudioTrack's timestamps hold) and kept: the deck is started that much earlier.
      */
-    private var startLead = Graph.app.getSharedPreferences("myspoti_prefs", 0).getFloat("automix_start_lead", 120f).toDouble()
+    private var startLead = runCatching {
+        Graph.app.getSharedPreferences("myspoti_prefs", 0).getFloat("automix_start_lead", 120f).toDouble()
+    }.getOrDefault(120.0)
     private const val RUN_UP_MS = 2_500L
 
     /** One AutoMix step (every 200 ms, every 20 ms around a mix). False: no more ticks. */
@@ -978,7 +980,7 @@ object LocalPlayer {
         val old = planned?.takeIf { it.fromIndex == cur && it.toId == nextId }
         val enoughLead = old != null && old.plan.exitA * 1000 > p.currentPosition + MixPreparation.MIN_LEAD_MS
         val upgraded = preparationFailures < 2 && old != null && MixPreparation.mayReplacePlan(mix?.state?.let { it >= MixState.PREROLL } == true, old.provisional, ra != null && rb != null)
-        if (enoughLead && !upgraded && (old!!.provisional || old.analysisA === ra && old.analysisB === rb)) return old.plan
+        if (enoughLead && !upgraded && (old.provisional || old.analysisA === ra && old.analysisB === rb)) return old.plan
         val refused = (if (ra == null) com.music.spotui.automix.AutoMix.missing(a.uri) else null) ?: (if (rb == null) com.music.spotui.automix.AutoMix.missing(b.uri) else null)
         whyNot(refused)
         val segue = com.music.spotui.automix.AutoMix.segueActive
@@ -1114,7 +1116,7 @@ object LocalPlayer {
                 MixPreparation.placed(stageA.positionUs, pos), MixPreparation.placed(stageB.positionUs, d.currentPosition),
                 if (run.state == MixState.PREROLL && run.plan.synced) run.errors.lastOrNull() else null)
         if (ready) {
-            stageA!!.arm(plan, app.myspoti.automix.segue.LaneSide.OUTGOING)
+            stageA.arm(plan, app.myspoti.automix.segue.LaneSide.OUTGOING)
             d.volume = 1f
             run.go = true
             com.music.spotui.automix.AutoMix.journal("segue armed: the chain is $lead ms before the cue and ${stageA.positionUs / 1000 - pos} ms ahead of the player, the cue ${exitMs - pos} ms away")
@@ -2420,7 +2422,7 @@ object LocalPlayer {
         val ours = reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO || (hiddenRun > 0 && reason == Player.MEDIA_ITEM_TRANSITION_REASON_SEEK)
         if (!hidden || !ours || hiddenRun >= tracks.size || !p.hasNextMediaItem()) { hiddenRun = 0; return false }
         hiddenRun++
-        log("skipped ${t?.title}: hidden (not interested)")
+        log("skipped ${t.title}: hidden (not interested)")
         next()
         return true
     }

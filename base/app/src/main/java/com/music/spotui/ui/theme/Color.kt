@@ -52,9 +52,15 @@ val AppAccent: Color get() =
             Color(modeTokens().accent)
         }
 
-val AppOnAccent: Color get() =
-    if (AudioauraThemePref.mode == AudioauraThemePref.Mode.SPOTIFY_DARK) Color.Black
-    else Color(modeTokens().onAccent)
+val AppOnAccent: Color get() {
+    val accent = AppAccent
+    val argb = (accent.red * 255f).toLong().shl(16) or
+        (accent.green * 255f).toLong().shl(8) or
+        (accent.blue * 255f).toLong() or 0xFF000000L
+    return if (AudioauraThemePref.contrastRatio(0xFF0A0A0CL, argb) >=
+        AudioauraThemePref.contrastRatio(0xFFFFFFFFL, argb)
+    ) Color(0xFF0A0A0CL) else Color.White
+}
 
 /** Primary text and icons. */
 val AppText: Color get() =

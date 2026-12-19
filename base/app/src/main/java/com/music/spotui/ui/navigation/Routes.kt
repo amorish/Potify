@@ -65,6 +65,16 @@ sealed class Routes(
 fun statsDetailRoute(mode: String): String =
     "${Routes.StatsDetail.route}/${android.net.Uri.encode(mode)}"
 
+/** Opens Settings directly on an optional category index and sub-page (e.g. Appearance > Themes). */
+fun settingsRoute(category: Int? = null, sub: String? = null): String {
+    val parts = buildList {
+        if (category != null) add("cat=$category")
+        if (!sub.isNullOrBlank()) add("sub=${android.net.Uri.encode(sub)}")
+    }
+    return if (parts.isEmpty()) Routes.Settings.route
+    else "${Routes.Settings.route}?${parts.joinToString("&")}"
+}
+
 /** A Spotify user's profile, by user id (the part after spotify:user:). */
 fun profileRoute(userId: String, name: String = ""): String =
     "${Routes.Profile.route}/${android.net.Uri.encode(userId)}?name=${android.net.Uri.encode(name)}"

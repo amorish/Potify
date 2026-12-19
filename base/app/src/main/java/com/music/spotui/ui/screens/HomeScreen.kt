@@ -22,7 +22,7 @@ import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.rounded.Replay
-import androidx.compose.material.icons.rounded.VolumeOff
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
@@ -301,21 +301,51 @@ fun HomeFeedContent(
                 HomeHeaderRow(navController, facet, feed.facets, onFacet)
             }
         }
-        shortcuts?.let { tiles ->
-            item {
-                HomeShortcutGrid(navController, tiles)
-            }
-        }
-        if (offline) {
+        val showSpotifySource = com.music.spotui.data.preferences.AudioauraFilterPrefs.showSpotify
+        val offlineOnlyFilter = com.music.spotui.data.preferences.AudioauraFilterPrefs.offlineOnly
+        val showOfflineBlock = offline || offlineOnlyFilter
+        if (showOfflineBlock) {
             item(key = "home_offline_section") {
                 HomeOfflineSection(navController)
             }
         }
-        items(carousels.size, key = { carouselKeys[it] }) { i ->
-            HomeFeedSection(navController, carousels[i], carouselKeys[i], facet, viewportBounds)
+        if (showSpotifySource && !offlineOnlyFilter) {
+            shortcuts?.let { tiles ->
+                item {
+                    HomeShortcutGrid(navController, tiles)
+                }
+            }
+            items(carousels.size, key = { carouselKeys[it] }) { i ->
+                HomeFeedSection(navController, carousels[i], carouselKeys[i], facet, viewportBounds)
+            }
+        } else if (!showOfflineBlock && !showSpotifySource) {
+            item(key = "home_source_filtered") {
+                val ctx = androidx.compose.ui.platform.LocalContext.current
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 24.dp, vertical = 48.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.aa_filter_empty),
+                        color = AppMuted,
+                        fontSize = 14.sp,
+                        textAlign = TextAlign.Center,
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    androidx.compose.material3.TextButton(
+                        onClick = { com.music.spotui.data.preferences.AudioauraFilterPrefs.resetSourceFilters(ctx) },
+                    ) {
+                        Text(stringResource(R.string.aa_filter_clear), color = AppAccent, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
         }
         // Sections from extensions (home.sections), after Spotify's own, each under its extension's name.
-        item { com.music.spotui.extensions.ExtensionBlocks(app.myspoti.extensions.Hook.HOME, app.myspoti.extensions.Surface.HOME, "{}") }
+        if (!offlineOnlyFilter) {
+            item { com.music.spotui.extensions.ExtensionBlocks(app.myspoti.extensions.Hook.HOME, app.myspoti.extensions.Surface.HOME, "{}") }
+        }
     }
 }
 
@@ -466,8 +496,7 @@ private fun HomeHeaderRow(navController: NavController, facet: String, facets: L
                 .padding(start = 6.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
         ) {
             com.music.spotui.ui.components.SourceFilterButton(onClick = { showSourceSheet = true })
-            val radioTabOn = com.music.spotui.data.preferences.AudioauraFilterPrefs.showLiveRadioTab &&
-                com.music.spotui.data.preferences.AudioauraFilterPrefs.showRadio
+            val radioTabOn = com.music.spotui.data.preferences.AudioauraFilterPrefs.showRadio
             val hasFilter = facet.isNotEmpty() || com.music.spotui.data.preferences.AudioauraFilterPrefs.homeFilter != com.music.spotui.data.preferences.AudioauraFilterPrefs.HomeFilter.NONE
             if (hasFilter) {
                 Box(
@@ -512,15 +541,13 @@ private fun HomeHeaderRow(navController: NavController, facet: String, facets: L
                 }
             }
             if (radioTabOn) {
-                HomePill(stringResource(R.string.aa_filter_radio), selected = radioActive) {
+                HomePill(stringResource(R.string.aa_filter_radio), selected = false) {
                     onFacet("")
-                    val next = com.music.spotui.data.preferences.AudioauraFilterPrefs.toggleHomeFilter(
+                    com.music.spotui.data.preferences.AudioauraFilterPrefs.setHomeFilter(
                         context,
-                        com.music.spotui.data.preferences.AudioauraFilterPrefs.HomeFilter.RADIO,
+                        com.music.spotui.data.preferences.AudioauraFilterPrefs.HomeFilter.NONE,
                     )
-                    if (next == com.music.spotui.data.preferences.AudioauraFilterPrefs.HomeFilter.RADIO) {
-                        navController.navigate(com.music.spotui.ui.navigation.Routes.LiveRadio.route)
-                    }
+                    navController.navigate(com.music.spotui.ui.navigation.Routes.LiveRadio.route)
                 }
             }
         }
@@ -867,7 +894,7 @@ private fun SpotlightPreviewPill(
                 modifier = Modifier.size(18.dp),
             )
             else -> Icon(
-                imageVector = Icons.Rounded.VolumeOff,
+                imageVector = Icons.AutoMirrored.Rounded.VolumeOff,
                 contentDescription = idleLabel,
                 tint = AppText,
                 modifier = Modifier.size(18.dp),
@@ -1574,7 +1601,13 @@ private fun ProfileSheet(onOpen: (route: String) -> Unit = {}, onDismiss: () -> 
     val avatar = com.music.spotui.data.api.ProfileCache.imageUrl
     // Opened in full: half-open, the sheet and its list both moved under the finger.
     androidx.compose.material3.ModalBottomSheet(onDismissRequest = onDismiss, containerColor = tone(0xFF282828),
-        sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        sheetState = androidx.compose.material3.rememberBottomSheetState(
+            initialValue = androidx.compose.material3.SheetValue.Hidden,
+            enabledValues = setOf(
+                androidx.compose.material3.SheetValue.Hidden,
+                androidx.compose.material3.SheetValue.Expanded,
+            ),
+        )) {
         androidx.compose.foundation.layout.Column(
             modifier = Modifier.fillMaxWidth().then(Modifier.windowInsetsPadding(androidx.compose.foundation.layout.WindowInsets.navigationBars))
                 .verticalScroll(androidx.compose.foundation.rememberScrollState()).padding(bottom = 16.dp),

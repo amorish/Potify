@@ -71,17 +71,23 @@ import com.music.spotui.ui.theme.AppBackground
  * data and battery, display, language, and the player's own repair tools.
  */
 @Composable
-fun SettingsScreen(navController: NavController) {
+fun SettingsScreen(
+    navController: NavController,
+    initialCategory: Int? = null,
+    initialSub: String? = null,
+) {
     val energy by app.myspoti.power.EnergySettings.state.collectAsStateWithLifecycle()
     val ctx = androidx.compose.ui.platform.LocalContext.current
     var passSend by remember { mutableStateOf(false) }
     var passReceive by remember { mutableStateOf(false) }
+    var showSourceSheet by remember { mutableStateOf(false) }
     if (passSend) com.music.spotui.pass.PassSendFlow { passSend = false }
     if (passReceive) com.music.spotui.pass.PassReceiveDialog { passReceive = false }
+    if (showSourceSheet) com.music.spotui.ui.components.SourceFilterBottomSheet { showSourceSheet = false }
     // A page inside Settings (Transitions, Wallpaper, Themes) returns to its category on Back.
-    var sub by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
+    var sub by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(initialSub) }
     // Null shows Spotify-style Settings category list; non-null shows that category's settings.
-    var activeCategory by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<Int?>(null) }
+    var activeCategory by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(initialCategory) }
     // Settings' search: null while closed.
     var query by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
     androidx.activity.compose.BackHandler(enabled = query != null || sub != null || activeCategory != null) {
@@ -230,6 +236,8 @@ fun SettingsScreen(navController: NavController) {
                                             SUB_TRANSITIONS -> { activeCategory = 0; sub = SUB_TRANSITIONS }
                                             SUB_WALLPAPER -> { activeCategory = TAB_LOOK; sub = SUB_WALLPAPER }
                                             SUB_THEMES -> { activeCategory = TAB_LOOK; sub = SUB_THEMES }
+                                            "route:recap" -> navController.navigate(com.music.spotui.ui.navigation.Routes.Recap.route)
+                                            "route:liveradio" -> navController.navigate(com.music.spotui.ui.navigation.Routes.LiveRadio.route)
                                             else -> { sub = null; activeCategory = h.place.toInt() }
                                         }
                                     },
@@ -431,6 +439,12 @@ fun SettingsScreen(navController: NavController) {
                     detail = stringResource(R.string.equalizer_settings_detail),
                     onClick = { navController.navigate(com.music.spotui.ui.navigation.Routes.Equalizer.route) },
                 )
+                SettingsCardDivider()
+                SettingsNavRow(
+                    title = stringResource(R.string.aa_filter_sources_title),
+                    detail = stringResource(R.string.aa_settings_source_filters_detail),
+                    onClick = { showSourceSheet = true },
+                )
             }
             // What keeps the music going and what the headset buttons do.
             Section(R.string.settings_section_controls)
@@ -533,35 +547,6 @@ fun SettingsScreen(navController: NavController) {
                     onChecked = { com.music.spotui.data.preferences.LocalFilesPref.set(ctx, it) },
                 )
                 SettingsCardDivider()
-                // Synced Show / Hide Live Radio bottom tab toggle (also in Library ⋮ menu).
-                OptionRow(
-                    label = stringResource(R.string.aa_live_radio_tab_title),
-                    detail = stringResource(R.string.aa_live_radio_tab_detail),
-                    checked = com.music.spotui.data.preferences.AudioauraFilterPrefs.showLiveRadioTab,
-                    onChecked = { com.music.spotui.data.preferences.AudioauraFilterPrefs.setShowLiveRadioTab(ctx, it) },
-                )
-                SettingsCardDivider()
-                OptionRow(
-                    label = stringResource(R.string.live_radio_settings_title),
-                    detail = stringResource(R.string.live_radio_settings_detail),
-                    checked = com.music.spotui.radio.RadioFeaturePref.on,
-                    onChecked = { com.music.spotui.radio.RadioFeaturePref.set(ctx, it) },
-                )
-                SettingsCardDivider()
-                OptionRow(
-                    label = stringResource(R.string.aa_radio_cover_autogen_title),
-                    detail = stringResource(R.string.aa_radio_cover_autogen_detail),
-                    checked = com.music.spotui.radio.RadioCoverPrefs.autoGenerate,
-                    onChecked = { com.music.spotui.radio.RadioCoverPrefs.setAutoGenerate(ctx, it) },
-                )
-                SettingsCardDivider()
-                OptionRow(
-                    label = stringResource(R.string.aa_radio_cover_smart_title),
-                    detail = stringResource(R.string.aa_radio_cover_smart_detail),
-                    checked = com.music.spotui.radio.RadioCoverPrefs.smartLogoLookup,
-                    onChecked = { com.music.spotui.radio.RadioCoverPrefs.setSmartLogoLookup(ctx, it) },
-                )
-                SettingsCardDivider()
                 OptionRow(
                     label = stringResource(R.string.settings_pin_new_episodes),
                     detail = stringResource(R.string.settings_pin_new_episodes_detail),
@@ -589,6 +574,44 @@ fun SettingsScreen(navController: NavController) {
                             )
                         }
                     },
+                )
+            }
+            // Dedicated Live Radio & Streams section so Radio stays 1-tap reachable even when bottom tab is hidden.
+            Section(R.string.aa_radio_settings_section)
+            SettingsCard {
+                SettingsNavRow(
+                    title = stringResource(R.string.aa_settings_open_live_radio),
+                    detail = stringResource(R.string.aa_settings_open_live_radio_detail),
+                    onClick = { navController.navigate(com.music.spotui.ui.navigation.Routes.LiveRadio.route) },
+                )
+                SettingsCardDivider()
+                // Synced Show / Hide Live Radio bottom tab toggle (also in Library ⋮ menu).
+                OptionRow(
+                    label = stringResource(R.string.aa_live_radio_tab_title),
+                    detail = stringResource(R.string.aa_live_radio_tab_detail),
+                    checked = com.music.spotui.data.preferences.AudioauraFilterPrefs.showLiveRadioTab,
+                    onChecked = { com.music.spotui.data.preferences.AudioauraFilterPrefs.setShowLiveRadioTab(ctx, it) },
+                )
+                SettingsCardDivider()
+                OptionRow(
+                    label = stringResource(R.string.live_radio_settings_title),
+                    detail = stringResource(R.string.live_radio_settings_detail),
+                    checked = com.music.spotui.radio.RadioFeaturePref.on,
+                    onChecked = { com.music.spotui.radio.RadioFeaturePref.set(ctx, it) },
+                )
+                SettingsCardDivider()
+                OptionRow(
+                    label = stringResource(R.string.aa_radio_cover_autogen_title),
+                    detail = stringResource(R.string.aa_radio_cover_autogen_detail),
+                    checked = com.music.spotui.radio.RadioCoverPrefs.autoGenerate,
+                    onChecked = { com.music.spotui.radio.RadioCoverPrefs.setAutoGenerate(ctx, it) },
+                )
+                SettingsCardDivider()
+                OptionRow(
+                    label = stringResource(R.string.aa_radio_cover_smart_title),
+                    detail = stringResource(R.string.aa_radio_cover_smart_detail),
+                    checked = com.music.spotui.radio.RadioCoverPrefs.smartLogoLookup,
+                    onChecked = { com.music.spotui.radio.RadioCoverPrefs.setSmartLogoLookup(ctx, it) },
                 )
             }
             val syncEnabled by com.music.spotui.data.sync.LikedMusicSync.enabled.collectAsStateWithLifecycle()
@@ -1192,7 +1215,7 @@ internal fun SettingsNavRow(
 private fun SettingsChoiceChip(label: String, selected: Boolean, onClick: () -> Unit) {
     Text(
         label,
-        color = if (selected) Color.Black else AppText,
+        color = if (selected) com.music.spotui.ui.theme.AppOnAccent else AppText,
         fontSize = 13.5.sp,
         fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
         modifier = Modifier
@@ -1446,7 +1469,7 @@ private fun AutoMixDurationBoundsRow() {
         Text(stringResource(R.string.settings_automix_duration_detail), color = AppMuted, fontSize = 12.5.sp, modifier = Modifier.padding(top = 2.dp))
         Row(horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp), modifier = Modifier.padding(top = 8.dp)) {
             androidx.compose.material3.OutlinedTextField(minText, { minText = it.filter(Char::isDigit).take(2) }, label = { Text(stringResource(R.string.settings_automix_duration_min)) },
-                singleLine = true, isError = minValue == null || (maxValue != null && maxValue > 0 && minValue != null && minValue > maxValue),
+                singleLine = true, isError = minValue == null || (maxValue != null && maxValue > 0 && minValue > maxValue),
                 keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number), modifier = Modifier.weight(1f))
             androidx.compose.material3.OutlinedTextField(maxText, { maxText = it.filter(Char::isDigit).take(2) }, label = { Text(stringResource(R.string.settings_automix_duration_max)) },
                 singleLine = true, isError = maxValue == null || (minValue != null && maxValue != 0 && minValue > maxValue),
@@ -1454,7 +1477,7 @@ private fun AutoMixDurationBoundsRow() {
         }
         if (!valid) Text(stringResource(R.string.settings_automix_duration_error), color = com.music.spotui.ui.theme.AppAccent, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
         else if (minValue != automix.minDurationSeconds || maxValue != automix.maxDurationSeconds) {
-            androidx.compose.material3.TextButton(onClick = { automix.changeDurationBounds(minValue!!, maxValue!!) }, modifier = Modifier.align(androidx.compose.ui.Alignment.End)) {
+            androidx.compose.material3.TextButton(onClick = { automix.changeDurationBounds(minValue, maxValue) }, modifier = Modifier.align(androidx.compose.ui.Alignment.End)) {
                 Text(stringResource(R.string.settings_automix_duration_apply))
             }
         }
@@ -1465,7 +1488,8 @@ private fun AutoMixDurationBoundsRow() {
 @Composable
 private fun AutoMixDiagnosticsPanel() {
     val context = androidx.compose.ui.platform.LocalContext.current
-    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+    val clipboard = androidx.compose.ui.platform.LocalClipboard.current
+    val clipboardScope = androidx.compose.runtime.rememberCoroutineScope()
     val expandedState = remember { mutableStateOf(false) }
     val expanded = expandedState.value
     val events = com.music.spotui.automix.AutoMix.journalSnapshot
@@ -1495,7 +1519,13 @@ private fun AutoMixDiagnosticsPanel() {
                     appendLine("Recent events:")
                     safeEvents.forEach { appendLine(it) }
                 }
-                clipboard.setText(androidx.compose.ui.text.AnnotatedString(report))
+                clipboardScope.launch {
+                    clipboard.setClipEntry(
+                        androidx.compose.ui.platform.ClipEntry(
+                            android.content.ClipData.newPlainText("AutoMix diagnostics", report),
+                        ),
+                    )
+                }
             }) { Text(stringResource(R.string.settings_automix_diagnostics_copy), color = com.music.spotui.ui.theme.AppAccent) }
             androidx.compose.material3.TextButton(onClick = { expandedState.value = !expanded }) {
                 Text(stringResource(if (expanded) R.string.settings_automix_diagnostics_hide else R.string.settings_automix_diagnostics_show), color = com.music.spotui.ui.theme.AppAccent)

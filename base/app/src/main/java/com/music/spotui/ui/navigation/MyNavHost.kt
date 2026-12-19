@@ -149,9 +149,17 @@ fun MyNavHost(
             ContextScreen(navHostController, type = "liked", id = "")
         }
 
-        // Settings: sound quality, downloads, data, display, language.
-        page(Routes.Settings.route){
-            com.music.spotui.ui.screens.SettingsScreen(navHostController)
+        // Settings: sound quality, downloads, data, display, language (supports optional deep link).
+        page(
+            "${Routes.Settings.route}?cat={cat}&sub={sub}",
+            arguments = listOf(
+                navArgument("cat") { defaultValue = -1; type = androidx.navigation.NavType.IntType },
+                navArgument("sub") { defaultValue = "" },
+            ),
+        ) { entry ->
+            val cat = entry.arguments?.getInt("cat")?.takeIf { it >= 0 }
+            val sub = entry.arguments?.getString("sub")?.takeIf { it.isNotBlank() }
+            com.music.spotui.ui.screens.SettingsScreen(navHostController, initialCategory = cat, initialSub = sub)
         }
 
         // Extensions: the Store and Installed tabs; one installed extension's page; a repository's extension before install.

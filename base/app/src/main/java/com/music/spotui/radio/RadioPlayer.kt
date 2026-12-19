@@ -143,10 +143,13 @@ object RadioPlayer {
         )
         if (!needsGen && station.favicon.isNotBlank()) return android.net.Uri.parse(station.favicon.trim())
         if (RadioCoverPrefs.autoGenerate) {
-            return runCatching {
-                android.net.Uri.fromFile(RadioCoverGenerator.getOrRenderFile(Graph.app, station, compact = false))
-            }.getOrElse {
-                android.net.Uri.parse("android.resource://${Graph.app.packageName}/drawable/live_radio_cover")
+            val cached = runCatching {
+                RadioCoverGenerator.cachedFileIfExists(Graph.app, station, compact = false)
+            }.getOrNull()
+            if (cached != null) return android.net.Uri.fromFile(cached)
+            // Render off the main thread so starting a station never blocks UI on Bitmap/PNG work.
+            scope.launch {
+                runCatching { RadioCoverGenerator.getOrRenderFile(Graph.app, station, compact = false) }
             }
         }
         return android.net.Uri.parse("android.resource://${Graph.app.packageName}/drawable/live_radio_cover")

@@ -22,7 +22,16 @@ class SettingsSearchTest {
     }
 
     @Test fun everyPlaceIsReachable() {
-        assertTrue(SettingsSearch.classic.all { it.place == "transitions" || it.place == "wallpaper" || it.place == "themes" || it.place.toIntOrNull() in 0..7 })
+        assertTrue(
+            SettingsSearch.classic.all {
+                it.place == "transitions" ||
+                    it.place == "wallpaper" ||
+                    it.place == "themes" ||
+                    it.place == "route:recap" ||
+                    it.place == "route:liveradio" ||
+                    it.place.toIntOrNull() in 0..7
+            },
+        )
     }
 
     @Test fun musicDuringCallsIsIndexedUnderPlayback() {
@@ -39,5 +48,13 @@ class SettingsSearchTest {
         assertEquals("6", place(SettingsSearch.classic, app.myspoti.engine.R.string.settings_connect_mirror_title))
         assertEquals("6", place(SettingsSearch.classic, app.myspoti.engine.R.string.pass_receive))
         assertEquals("7", place(SettingsSearch.classic, app.myspoti.engine.R.string.live_radio_settings_title))
+        assertEquals("route:recap", place(SettingsSearch.classic, app.myspoti.engine.R.string.stats_listening_stats))
+        assertEquals("route:liveradio", place(SettingsSearch.classic, app.myspoti.engine.R.string.aa_settings_open_live_radio))
+    }
+
+    @Test fun audioauraKeywordsMatchExpectedEntries() {
+        assertTrue(SettingsSearch.matches("liquid glass", "Theme Mode", "", "theme liquid glass tidal spotify"))
+        assertTrue(SettingsSearch.matches("stats.fm", "Listening stats", "", "stats stats.fm weekly monthly yearly all time"))
+        assertTrue(SettingsSearch.matches("m3u8", "Open Live Radio", "", "live radio tab hide custom stream hls m3u8 http url"))
     }
 }

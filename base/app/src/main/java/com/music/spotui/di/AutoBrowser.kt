@@ -360,7 +360,7 @@ object AutoBrowser {
         // A cold start asks before the page is up: waiting gives the answer, returning at
         // once would tell the driver nothing matched.
         if (!awaitPlayer()) {
-            android.util.Log.w("Myspoti", "voice search dropped: the player page is not ready")
+            android.util.Log.w("Audioaura", "voice search dropped: the player page is not ready")
             return false
         }
         val song = (firstResult { Graph.api.searchEverything(query) })?.songs?.firstOrNull()
@@ -620,17 +620,25 @@ class ArtworkProvider : android.content.ContentProvider() {
     }
 
     override fun openFile(uri: Uri, mode: String): android.os.ParcelFileDescriptor? {
-        // A downloaded song's cover: only a file that a download of the store names, never a path.
+        if (mode != "r" && mode != "rt") {
+            throw SecurityException("ArtworkProvider is read-only (mode=$mode)")
+        }
+        // A downloaded song's cover: only a file that a download of the store names, validated inside coverDir.
         uri.getQueryParameter("f")?.let { name ->
+            if (name.contains('/') || name.contains('\\') || name.contains("..")) return null
             val file = com.music.spotui.data.offline.OfflineStore.tracks.values.firstOrNull { it.cover == name }
                 ?.let(com.music.spotui.data.offline.OfflineStore::coverFile) ?: return null
-            return android.os.ParcelFileDescriptor.open(file, android.os.ParcelFileDescriptor.MODE_READ_ONLY)
+            val coverRoot = com.music.spotui.data.offline.OfflineStore.coverDir.canonicalFile
+            val canonical = file.canonicalFile
+            if (!canonical.isFile || !canonical.path.startsWith(coverRoot.path + java.io.File.separator)) return null
+            return android.os.ParcelFileDescriptor.open(canonical, android.os.ParcelFileDescriptor.MODE_READ_ONLY)
         }
         val url = uri.getQueryParameter("u") ?: return null
         if (!allowed(url)) return null
+        val ctx = context ?: return null
         // Bounded: a binder thread must not wait on the network forever.
         val file = runCatching {
-            com.bumptech.glide.Glide.with(context!!).asFile().load(url).submit()
+            com.bumptech.glide.Glide.with(ctx).asFile().load(url).submit()
                 .get(15, java.util.concurrent.TimeUnit.SECONDS)
         }.getOrNull() ?: return null
         return android.os.ParcelFileDescriptor.open(file, android.os.ParcelFileDescriptor.MODE_READ_ONLY)

@@ -4,6 +4,7 @@
 package com.music.spotui.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.border
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -553,13 +554,25 @@ fun OpenAudiobookScreen(navController: NavController, bookId: String) {
 @Composable
 private fun SourceChip(source: OpenAudiobookSource, downloaded: Boolean) {
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        val isLibriVox = source == OpenAudiobookSource.LIBRIVOX
+        val chipShape = if (isLibriVox) RoundedCornerShape(6.dp) else RoundedCornerShape(50)
         Box(
             modifier = Modifier
-                .clip(RoundedCornerShape(50))
-                .background(Color(0x26FFFFFF))
+                .clip(chipShape)
+                .background(if (isLibriVox) Color(0xFF1A2A24) else Color(0x26FFFFFF))
+                .border(
+                    width = if (isLibriVox) 0.75.dp else 0.dp,
+                    color = if (isLibriVox) Color(0x4D10B981) else Color.Transparent,
+                    shape = chipShape,
+                )
                 .padding(horizontal = 10.dp, vertical = 4.dp),
         ) {
-            Text(source.label, color = AppText, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            Text(
+                source.label,
+                color = if (isLibriVox) Color(0xFFA7F3D0) else AppText,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
         }
         if (downloaded) {
             Box(

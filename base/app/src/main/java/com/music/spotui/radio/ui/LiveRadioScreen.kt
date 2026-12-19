@@ -233,7 +233,7 @@ fun LiveRadioScreen(navController: NavController) {
                     for (g in state.genres) {
                         val on = g == state.genre
                         Text(
-                            g, color = if (on) Color.Black else AppText, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                            g, color = if (on) com.music.spotui.ui.theme.AppOnAccent else AppText, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
                             modifier = Modifier.clip(RoundedCornerShape(50))
                                 .background(if (on) AppAccent else com.music.spotui.ui.theme.tone(0xFF2A2A2A))
                                 .pressable(0.95f) { state.pick(g) }

@@ -584,8 +584,9 @@ private fun LibraryChipRow(
     onClear: () -> Unit,
     onTap: (com.music.spotui.data.local.LibraryChip) -> Unit,
 ) {
-    val radioVisible = com.music.spotui.data.preferences.AudioauraFilterPrefs.showLiveRadioTab &&
-        com.music.spotui.data.preferences.AudioauraFilterPrefs.showRadio
+    // Keep Library's Radio pill available whenever Radio source is enabled so saved stations
+    // remain reachable even when the Live Radio bottom tab is hidden.
+    val radioVisible = com.music.spotui.data.preferences.AudioauraFilterPrefs.showRadio
     val chips = buildList {
         add(com.music.spotui.data.local.LibraryChip.PLAYLISTS to R.string.library_chip_playlists)
         add(com.music.spotui.data.local.LibraryChip.ALBUMS to R.string.library_chip_albums)
