@@ -230,6 +230,7 @@ private class TabNavigation(private val navController: NavHostController, privat
     val selected: String get() = state.value
 
     fun open(item: Routes) {
+        if (item.route == Routes.LiveRadio.route && !com.music.spotui.data.preferences.AudioauraFilterPrefs.showLiveRadioTab) return
         // Standard bottom-tab navigation: each tab keeps its
         // state (no reload, scroll kept) when you come back.
         if (item.route == state.value) {
@@ -254,13 +255,53 @@ private class TabNavigation(private val navController: NavHostController, privat
     }
 }
 
+internal fun fallbackTabRoute(hasLibraryRoute: Boolean): String =
+    if (hasLibraryRoute) Routes.Library.route else Routes.Home.route
+
+internal fun shouldRedirectHiddenLiveRadio(
+    wasRadioTabVisible: Boolean,
+    radioTabVisible: Boolean,
+    currentRoute: String?,
+    hasPreviousBackStackEntry: Boolean,
+): Boolean {
+    if (radioTabVisible || currentRoute != Routes.LiveRadio.route) return false
+    // Redirect when the tab is hidden while actively viewing it, or if it is orphaned as the root.
+    // Pushed opens from Settings / Library Radio pill / Search remain navigable while the tab is hidden.
+    return wasRadioTabVisible || !hasPreviousBackStackEntry
+}
+
 @Composable
 private fun rememberTabNavigation(navController: NavHostController): TabNavigation {
     val navStack by navController.currentBackStackEntryAsState()
     val currentRoute = navStack?.destination?.route
+    val radioVisible = com.music.spotui.data.preferences.AudioauraFilterPrefs.showLiveRadioTab
+    val wasRadioVisible = remember { androidx.compose.runtime.mutableStateOf(radioVisible) }
     // The tab the user is in, even on one of its sub-pages (album, artist…).
     val selectedTab = androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(Routes.Library.route) }
-    if (currentRoute in TabItems.map { it.route }) selectedTab.value = currentRoute!!
+    val visibleRoutes = TabItems.map { it.route }
+    if (currentRoute in visibleRoutes) selectedTab.value = currentRoute!!
+    androidx.compose.runtime.LaunchedEffect(radioVisible, currentRoute) {
+        val prevVisible = wasRadioVisible.value
+        wasRadioVisible.value = radioVisible
+        val hasPrevious = navController.previousBackStackEntry != null
+        val hasLibrary = runCatching { navController.graph.findNode(Routes.Library.route) != null }.getOrDefault(false)
+        val fallback = fallbackTabRoute(hasLibrary)
+        if (shouldRedirectHiddenLiveRadio(prevVisible, radioVisible, currentRoute, hasPrevious)) {
+            selectedTab.value = fallback
+            runCatching {
+                navController.navigate(fallback) {
+                    popUpTo(Routes.LiveRadio.route) {
+                        inclusive = true
+                        saveState = false
+                    }
+                    launchSingleTop = true
+                    restoreState = false
+                }
+            }
+        } else if (!radioVisible && selectedTab.value == Routes.LiveRadio.route) {
+            selectedTab.value = fallback
+        }
+    }
     return TabNavigation(navController, selectedTab, currentRoute)
 }
 

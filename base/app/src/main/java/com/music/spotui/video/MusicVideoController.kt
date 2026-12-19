@@ -803,7 +803,6 @@ object MusicVideoController {
     /** Whether the phone has a hardware decoder for [mime] (software VP9 at 1080p drops frames). */
     private fun hardwareDecodes(mime: String): Boolean = synchronized(hwDecoders) {
         hwDecoders.getOrPut(mime) {
-            if (android.os.Build.VERSION.SDK_INT < 29) return@getOrPut false
             runCatching {
                 android.media.MediaCodecList(android.media.MediaCodecList.REGULAR_CODECS).codecInfos.any { info ->
                     !info.isEncoder && info.isHardwareAccelerated && info.supportedTypes.any { it.equals(mime, ignoreCase = true) }

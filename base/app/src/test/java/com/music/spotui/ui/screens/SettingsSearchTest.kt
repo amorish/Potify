@@ -60,5 +60,11 @@ class SettingsSearchTest {
         assertTrue(SettingsSearch.matches("listenbrainz", "Listening Stats & Scrobbling", "", "scrobble listenbrainz last.fm"))
         assertTrue(SettingsSearch.matches("android auto", "Android Auto", "", "android auto car head unit quick picks"))
         assertTrue(SettingsSearch.matches("m3u8", "Open Live Radio", "", "live radio tab hide custom stream hls m3u8 http url"))
+        assertTrue(SettingsSearch.matches("bottom nav", "Show Live Radio tab", "", "live radio tab radio tab hide radio show radio bottom nav tab bar"))
+        assertTrue(SettingsSearch.matches("hide radio", "Show Live Radio tab", "", "live radio tab radio tab hide radio show radio bottom nav tab bar"))
+        assertTrue(SettingsSearch.matches("youtube sign in", "YouTube Music", "Sign in", "youtube sign in login account liked sync stations music"))
+        assertTrue(SettingsSearch.matches("youtube login", "YouTube Music", "Sign in", "youtube sign in login account liked sync stations music"))
+        assertEquals("6", SettingsSearch.classic.first { it.title == app.myspoti.engine.R.string.accounts_ytm_title }.place)
+        assertEquals("7", SettingsSearch.classic.first { it.title == app.myspoti.engine.R.string.aa_live_radio_tab_title }.place)
     }
 }

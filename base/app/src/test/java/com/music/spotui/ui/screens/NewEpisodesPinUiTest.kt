@@ -272,6 +272,7 @@ class NewEpisodesPinUiTest {
         rule.onNode(hasText(rule.activity.getString(R.string.context_menu_add_to_playlist)) and hasClickAction()).assertIsDisplayed()
         rule.onNode(hasText(rule.activity.getString(R.string.episode_download)) and hasClickAction()).assertIsDisplayed()
         rule.onNode(hasText(rule.activity.getString(R.string.episode_mark_played)) and hasClickAction()).assertIsDisplayed()
+        rule.onNode(hasText(rule.activity.getString(R.string.episode_play_next)) and hasClickAction()).assertIsDisplayed()
         rule.onNode(hasText(rule.activity.getString(R.string.episode_add_queue)) and hasClickAction()).assertIsDisplayed()
         rule.onNode(hasText(rule.activity.getString(R.string.episode_go_to_queue)) and hasClickAction()).assertIsDisplayed()
         rule.onNode(hasText(rule.activity.getString(R.string.episode_go_to_podcast)) and hasClickAction()).assertIsDisplayed()

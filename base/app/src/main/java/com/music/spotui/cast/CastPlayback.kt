@@ -462,15 +462,10 @@ object CastPlayback {
     }
 
     /** Keeps the Wi-Fi and the CPU awake while the device fetches from the phone. */
-    @Suppress("DEPRECATION")
     private fun hold(on: Boolean) {
         runCatching {
             if (on) {
-                val wifiMode = if (android.os.Build.VERSION.SDK_INT >= 29) {
-                    android.net.wifi.WifiManager.WIFI_MODE_FULL_LOW_LATENCY
-                } else {
-                    android.net.wifi.WifiManager.WIFI_MODE_FULL_HIGH_PERF
-                }
+                val wifiMode = android.net.wifi.WifiManager.WIFI_MODE_FULL_LOW_LATENCY
                 if (wifiLock == null) wifiLock = (Graph.app.applicationContext.getSystemService(Context.WIFI_SERVICE) as android.net.wifi.WifiManager)
                     .createWifiLock(wifiMode, "myspoti:cast").apply { setReferenceCounted(false) }
                 if (wakeLock == null) wakeLock = (Graph.app.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager)

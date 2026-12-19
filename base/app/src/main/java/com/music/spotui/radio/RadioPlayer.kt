@@ -93,7 +93,6 @@ object RadioPlayer {
      * A station picked by hand while this looked is not replaced by its find ([Shuffled.SUPERSEDED]).
      */
     suspend fun shuffle(): Shuffled {
-        if (!com.music.spotui.data.preferences.AudioauraFilterPrefs.showLiveRadioTab) return Shuffled.NOTHING_FOUND
         return shuffle({ RadioBrowserApi.randomReachable() }, ::play)
     }
 

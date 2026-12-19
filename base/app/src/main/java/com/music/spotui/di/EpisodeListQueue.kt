@@ -72,6 +72,15 @@ internal class EpisodeQueuePlan(
         return true
     }
 
+    fun insertNext(episode: SongsModel) {
+        if (entries.isEmpty()) {
+            entries.add(episode)
+            index = 0
+        } else {
+            entries.add((index + 1).coerceAtMost(entries.size), episode)
+        }
+    }
+
     fun append(episode: SongsModel) {
         entries.add(episode)
     }
@@ -104,9 +113,13 @@ object EpisodeListQueue {
         startIndex: Int,
         contextName: String,
         contextUri: String = NEW_EPISODES_CONTEXT_URI,
+        excludePlayed: ((SongsModel) -> Boolean)? = null,
     ) {
         val picked = episodes.getOrNull(startIndex) ?: return
-        val playable = episodes.filter { it.url.isNotBlank() }
+        val playable = episodes.filter { item ->
+            item.url.isNotBlank() &&
+                (excludePlayed == null || item.url == picked.url || !excludePlayed(item))
+        }
         if (playable.isEmpty()) return
         val resolvedStart = playable.indexOfFirst { it.url == picked.url }.let {
             if (it >= 0) it else playable.indexOfFirst { item -> item.id == picked.id }.coerceAtLeast(0)
@@ -189,6 +202,15 @@ object EpisodeListQueue {
         val from = itemUid.removePrefix(UID_PREFIX).toIntOrNull() ?: return false
         val to = targetUid.removePrefix(UID_PREFIX).toIntOrNull() ?: return false
         if (!p.reorderUpcoming(from, to, after)) return false
+        Graph.currentSongState.updateQueue(p.items())
+        SongPlayer.publishEpisodeQueue()
+        return true
+    }
+
+    fun playNext(episode: SongsModel): Boolean {
+        val p = plan ?: return false
+        if (episode.url.isBlank()) return false
+        p.insertNext(episode)
         Graph.currentSongState.updateQueue(p.items())
         SongPlayer.publishEpisodeQueue()
         return true

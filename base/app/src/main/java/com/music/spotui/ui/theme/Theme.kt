@@ -108,7 +108,7 @@ fun SpotuiTheme(
         com.music.spotui.video.MusicVideoController.onEnergyPolicyChanged()
     }
     val configuration = androidx.compose.ui.platform.LocalConfiguration.current
-    androidx.compose.runtime.remember(configuration) { com.music.spotui.data.preferences.DynamicColorPref.refresh() }
+    androidx.compose.runtime.remember(configuration) { com.music.spotui.data.preferences.DynamicColorPref.refresh(); true }
     val visualScheme: ColorScheme = audioauraColorScheme(AppAccent)
     val light = IsLightTheme
     val bgArgb = AppBackground.toArgb()

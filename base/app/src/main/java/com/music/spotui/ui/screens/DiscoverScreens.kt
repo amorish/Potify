@@ -394,7 +394,12 @@ fun NewEpisodesScreen(
                                             com.music.spotui.data.preferences.PodcastPrefs.normalizedEpisodeUrl(cont.url)
                                     }
                                     if (idx >= 0) {
-                                        com.music.spotui.di.EpisodeListQueue.start(list, idx, contextName = newEpisodesTitle)
+                                        com.music.spotui.di.EpisodeListQueue.start(
+                                            list,
+                                            idx,
+                                            contextName = newEpisodesTitle,
+                                            excludePlayed = { com.music.spotui.data.preferences.PodcastPrefs.isFinished(it) },
+                                        )
                                     } else {
                                         val pos = com.music.spotui.data.preferences.PodcastPrefs.effectivePositionMs(cont).takeIf { it > 0L }
                                         SongPlayer.playSong(cont.url, context, positionMs = pos)
@@ -416,13 +421,23 @@ fun NewEpisodesScreen(
                             finished = finished,
                             showDivider = index < list.lastIndex,
                             onCardClick = {
-                                com.music.spotui.di.EpisodeListQueue.start(list, index, contextName = newEpisodesTitle)
+                                com.music.spotui.di.EpisodeListQueue.start(
+                                    list,
+                                    index,
+                                    contextName = newEpisodesTitle,
+                                    excludePlayed = { com.music.spotui.data.preferences.PodcastPrefs.isFinished(it) },
+                                )
                             },
                             onPlayClick = {
                                 when {
                                     playing -> SongPlayer.pause()
                                     current && com.music.spotui.di.EpisodeListQueue.active -> SongPlayer.play()
-                                    else -> com.music.spotui.di.EpisodeListQueue.start(list, index, contextName = newEpisodesTitle)
+                                    else -> com.music.spotui.di.EpisodeListQueue.start(
+                                        list,
+                                        index,
+                                        contextName = newEpisodesTitle,
+                                        excludePlayed = { com.music.spotui.data.preferences.PodcastPrefs.isFinished(it) },
+                                    )
                                 }
                             },
                             onMenuClick = { menuSong = e },

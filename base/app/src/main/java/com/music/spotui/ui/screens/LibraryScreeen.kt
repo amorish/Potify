@@ -552,9 +552,12 @@ fun LibraryScreen(navController: NavController) {
                 val movable = searchQuery.isBlank() && chip == com.music.spotui.data.local.LibraryChip.ALL && !com.music.spotui.data.preferences.AudioauraFilterPrefs.hasActiveSourceFilter
                 val podcasts = chip == com.music.spotui.data.local.LibraryChip.PODCASTS
                 val audiobooksChip = chip == com.music.spotui.data.local.LibraryChip.AUDIOBOOKS
+                val radioChip = chip == com.music.spotui.data.local.LibraryChip.RADIO
                 val chipNote = when {
                     filteredEntries.isEmpty() && filteredArtists.isEmpty() && com.music.spotui.data.preferences.AudioauraFilterPrefs.hasActiveSourceFilter ->
                         stringResource(R.string.aa_filter_empty)
+                    radioChip && filteredEntries.isEmpty() && searchQuery.isBlank() ->
+                        stringResource(R.string.live_radio_subtitle)
                     audiobooksChip && filteredEntries.isEmpty() && searchQuery.isBlank() && showsLoad !is Response.Loading ->
                         stringResource(R.string.library_audiobooks_empty)
                     !podcasts -> null
@@ -562,14 +565,19 @@ fun LibraryScreen(navController: NavController) {
                     showsLoad is Response.Success && showsWithPin.isEmpty() && searchQuery.isBlank() -> stringResource(R.string.library_podcasts_empty)
                     else -> null
                 }
-                val chipRetry: (() -> Unit)? = if (podcasts && showsLoad is Response.Error) { { libraryViewModel.loadFollowedShows() } } else null
+                val chipRetry: (() -> Unit)? = when {
+                    podcasts && showsLoad is Response.Error -> { { libraryViewModel.loadFollowedShows() } }
+                    radioChip && filteredEntries.isEmpty() && searchQuery.isBlank() -> { { navController.navigate(Routes.LiveRadio.route) } }
+                    else -> null
+                }
+                val chipActionLabel = if (radioChip && filteredEntries.isEmpty() && searchQuery.isBlank()) R.string.aa_settings_open_live_radio else R.string.home_retry
                 if ((podcasts || (audiobooksChip && localAudiobookEntries.isEmpty())) && showsLoad is Response.Loading) LibrarySkeleton(PaddingValues(0.dp))
                 else if (gridView) LibraryGridScreen(PaddingValues(0.dp), filteredEntries, filteredArtists, navController,
                     reorderLevel = if (movable) LibraryOrder.ROOT else null, pinned = rootPinned,
-                    onChanged = { libraryViewModel.load() }, note = chipNote, onRetry = chipRetry)
+                    onChanged = { libraryViewModel.load() }, note = chipNote, onRetry = chipRetry, actionLabel = chipActionLabel)
                 else SumUpLibraryScreen(PaddingValues(0.dp), filteredEntries, filteredArtists, navController,
                     reorderLevel = if (movable) LibraryOrder.ROOT else null, pinned = rootPinned,
-                    onChanged = { libraryViewModel.load() }, note = chipNote, onRetry = chipRetry, compact = compactView)
+                    onChanged = { libraryViewModel.load() }, note = chipNote, onRetry = chipRetry, actionLabel = chipActionLabel, compact = compactView)
                 if (entries !is Response.Success) Box(modifier = Modifier.padding(20.dp, 100.dp)) { Snackbar(showMessage = stringResource(R.string.library_error)) }
             }
         }
@@ -668,6 +676,7 @@ fun SumUpLibraryScreen(
     note: String? = null,
     /** With [note]: it tells a failure, and offers to try again. */
     onRetry: (() -> Unit)? = null,
+    actionLabel: Int = R.string.home_retry,
     compact: Boolean = false,
 ) {
     var itemMenu by remember { mutableStateOf<LibraryEntry?>(null) }
@@ -876,7 +885,7 @@ fun SumUpLibraryScreen(
                 }
             }
         }
-        if (note != null) item(key = "library:note") { LibraryNote(note, onRetry) }
+        if (note != null) item(key = "library:note") { LibraryNote(note, onRetry, actionLabel) }
     }
     com.music.spotui.ui.components.FastScrollbar(listState, Modifier.align(Alignment.CenterEnd))
     }
@@ -965,6 +974,7 @@ fun LibraryGridScreen(
     /** As in [SumUpLibraryScreen]. */
     note: String? = null,
     onRetry: (() -> Unit)? = null,
+    actionLabel: Int = R.string.home_retry,
 ) {
     var itemMenu by remember { mutableStateOf<LibraryEntry?>(null) }
     itemMenu?.let { LibraryItemSheet(it, onDismiss = { itemMenu = null }, onChanged = onChanged) }
@@ -1183,20 +1193,20 @@ fun LibraryGridScreen(
                 }
             }
         }
-        if (note != null) item(key = "library:note", span = { GridItemSpan(maxLineSpan) }) { LibraryNote(note, onRetry) }
+        if (note != null) item(key = "library:note", span = { GridItemSpan(maxLineSpan) }) { LibraryNote(note, onRetry, actionLabel) }
     }
 }
 
-/** A line under the library's rows: why a chip shows nothing, with "Try again" when it failed. */
+/** A line under the library's rows: why a chip shows nothing, with an action when available. */
 @Composable
-private fun LibraryNote(text: String, onRetry: (() -> Unit)?) {
+private fun LibraryNote(text: String, onRetry: (() -> Unit)?, actionLabel: Int = R.string.home_retry) {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier.fillMaxWidth().padding(20.dp, 24.dp),
     ) {
         Text(text = text, color = AppText, fontSize = 15.sp, textAlign = TextAlign.Center)
         if (onRetry != null) androidx.compose.material3.TextButton(onClick = onRetry) {
-            Text(stringResource(R.string.home_retry), color = com.music.spotui.ui.theme.AppAccent)
+            Text(stringResource(actionLabel), color = com.music.spotui.ui.theme.AppAccent)
         }
     }
 }

@@ -254,8 +254,8 @@ abstract class AdaptiveScreenshotTest(private val size: String) {
         val large = windowSize().large
         Row(Modifier.fillMaxSize()) {
             if (windowSize().navigationRail) com.music.spotui.ui.navigation.MainNavigationRail(nav)
-            Scaffold(modifier = Modifier.weight(1f), bottomBar = { com.music.spotui.ui.navigation.MainBottomNavigation(nav) }) { _ ->
-                NavHost(nav, startDestination = route) {
+            Scaffold(modifier = Modifier.weight(1f), bottomBar = { com.music.spotui.ui.navigation.MainBottomNavigation(nav) }) { innerPadding ->
+                NavHost(nav, startDestination = route, modifier = Modifier.padding(innerPadding)) {
                     listOf(Routes.Home.route, Routes.Search.route, Routes.Library.route, "detail").forEach { r ->
                         composable(r) { CompositionLocalProvider(androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner provides rule.activity) {
                             Box(Modifier.fillMaxSize().background(Color(0xFF121212))) {

@@ -148,16 +148,15 @@ object AudioauraFilterPrefs {
 
     /**
      * Synced Live Radio bottom tab visibility toggle (Settings + Library `⋮`).
-     * Turning it off also stops any active radio station and guards radio shuffle.
+     * Hiding the bottom tab does not stop active radio playback and leaves Library's Radio shortcut
+     * and Search reachable.
      */
     fun setShowLiveRadioTab(context: Context, visible: Boolean) {
         ensureLoaded()
         showLiveRadioTab = visible
         prefs(context)?.edit()?.putBoolean(K_LIVE_RADIO_TAB, visible)?.apply()
-        com.music.spotui.radio.RadioFeaturePref.setShowInLibrary(context, visible)
-        if (!visible) {
-            runCatching { com.music.spotui.radio.RadioPlayer.stop() }
-            if (homeFilter == HomeFilter.RADIO) setHomeFilter(context, HomeFilter.NONE)
+        if (!visible && homeFilter == HomeFilter.RADIO) {
+            setHomeFilter(context, HomeFilter.NONE)
         }
     }
 

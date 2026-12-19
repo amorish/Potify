@@ -40,7 +40,7 @@
     <string name="aa_filter_done">Done</string>
     <string name="aa_filter_empty">No items match your active source filters.</string>
     <string name="aa_live_radio_tab_title">Show Live Radio tab</string>
-    <string name="aa_live_radio_tab_detail">Shows or hides the Live Radio bottom tab and guards radio shuffle</string>
+    <string name="aa_live_radio_tab_detail">Hide the bottom tab. Live Radio stays accessible in Settings, Library Radio pill, and Search.</string>
 
     <!-- Library polish & view modes -->
     <string name="aa_sort_recently_updated">Recently updated</string>
@@ -132,10 +132,14 @@
     <string name="aa_kw_theme">theme liquid glass tidal spotify custom color light dark appearance</string>
     <string name="aa_kw_icon">icon launcher app icon switcher</string>
     <string name="aa_kw_sources">source filter offline spotify youtube radio</string>
-    <string name="aa_kw_youtube">youtube liked sync account stations music</string>
-    <string name="aa_kw_stats">stats stats.fm weekly monthly yearly all time radio stats listening stats scrobble listenbrainz last.fm import spotify history takeout backup profile stats</string>
-    <string name="aa_kw_live_radio">live radio tab hide custom stream hls m3u8 http url mp3 aac</string>
+    <string name="aa_kw_youtube">youtube sign in login account liked sync stations music</string>
+    <string name="aa_kw_stats">stats.fm weekly monthly yearly all time radio listening scrobble listenbrainz last.fm import spotify history takeout backup profile</string>
+    <string name="aa_kw_live_radio">live radio tab radio tab hide radio show radio bottom nav tab bar custom stream hls m3u8 http url mp3 aac</string>
     <string name="aa_radio_cover_keywords">radio cover station art missing logo favicon</string>
+    <string name="episode_play_next">Play next</string>
+    <string name="episode_playing_next">Playing next</string>
+    <string name="aa_notify_summary_title">%1$d new uploads</string>
+    <string name="aa_notify_episode_title">New episode from %1$s</string>
 
     <!-- Profile Listening Stats, Imports & Scrobbling -->
     <string name="aa_profile_stats_title">Listening Stats</string>

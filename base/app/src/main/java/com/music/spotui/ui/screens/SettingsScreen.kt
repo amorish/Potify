@@ -1011,7 +1011,7 @@ fun SettingsScreen(
                     title = stringResource(R.string.settings_star_repo_title),
                     detail = stringResource(R.string.settings_star_repo_detail),
                     onClick = {
-                        val repoUrl = app.myspoti.engine.BuildConfig.PROJECT_URL.ifBlank { "https://github.com/jasonbburks/Potify" }
+                        val repoUrl = app.myspoti.engine.BuildConfig.PROJECT_URL.ifBlank { "https://github.com/jasonbburks/Audioaura" }
                         runCatching {
                             ctx.startActivity(
                                 android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(repoUrl))

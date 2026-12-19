@@ -190,4 +190,50 @@ class EpisodeListQueueTest {
         )
         assertFalse(EpisodeListQueue.active)
     }
+
+    @Test fun startFromIndexExcludesPlayedAndSupportsManualPlayNextAndAddToQueue() {
+        val started = mutableListOf<String>()
+        EpisodeListQueue.playStarter = { arg, _ -> started += arg }
+
+        val mixed = listOf(
+            episode(0),
+            episode(1),
+            episode(2).copy(played = true),
+            episode(3),
+            episode(4),
+        )
+
+        // Start from index 1: queues ep1 immediately, then ep3 and ep4 (excluding played ep2).
+        EpisodeListQueue.start(
+            episodes = mixed,
+            startIndex = 1,
+            contextName = "New episodes",
+            excludePlayed = { it.played },
+        )
+        assertEquals(listOf("episode:ep1"), started)
+        assertEquals(
+            listOf("episode:ep3", "episode:ep4"),
+            EpisodeListQueue.currentPlan()?.upcoming()?.map { it.url },
+        )
+
+        // Manual Play Next inserts right after ep1 without dropping ep3 or ep4.
+        val nextManual = episode(99)
+        assertTrue(EpisodeListQueue.playNext(nextManual))
+        assertEquals(
+            listOf("episode:ep99", "episode:ep3", "episode:ep4"),
+            EpisodeListQueue.currentPlan()?.upcoming()?.map { it.url },
+        )
+
+        // Manual Add to Queue appends after ep4 without reordering earlier entries.
+        val tailManual = episode(100)
+        assertTrue(EpisodeListQueue.enqueue(tailManual))
+        assertEquals(
+            listOf("episode:ep99", "episode:ep3", "episode:ep4", "episode:ep100"),
+            EpisodeListQueue.currentPlan()?.upcoming()?.map { it.url },
+        )
+        assertEquals(
+            listOf("Episode 99", "Episode 3", "Episode 4", "Episode 100"),
+            SongPlayer.engineQueue.value.nextUp.map { it.song.title },
+        )
+    }
 }

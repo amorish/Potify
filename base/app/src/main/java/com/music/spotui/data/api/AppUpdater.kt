@@ -82,28 +82,17 @@ object AppUpdater {
         }
     }
 
-    @Suppress("DEPRECATION")
     private fun verifyApkSignature(context: Context, apk: File): Boolean = runCatching {
         val pm = context.packageManager
-        val flags = if (Build.VERSION.SDK_INT >= 28) {
-            android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES
-        } else {
-            android.content.pm.PackageManager.GET_SIGNATURES
-        }
+        val flags = android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES
         val archived = pm.getPackageArchiveInfo(apk.absolutePath, flags) ?: return false
         if (archived.packageName != context.packageName) return false
         val installed = pm.getPackageInfo(context.packageName, flags)
         fun sha256(bytes: ByteArray): String = java.security.MessageDigest.getInstance("SHA-256")
             .digest(bytes).joinToString("") { "%02x".format(it) }
-        if (Build.VERSION.SDK_INT >= 28) {
-            val archSigs = archived.signingInfo?.apkContentsSigners?.map { sha256(it.toByteArray()) }?.toSet().orEmpty()
-            val instSigs = installed.signingInfo?.signingCertificateHistory?.map { sha256(it.toByteArray()) }?.toSet().orEmpty()
-            archSigs.isNotEmpty() && archSigs.any { it in instSigs }
-        } else {
-            val archSigs = archived.signatures?.map { sha256(it.toByteArray()) }?.toSet().orEmpty()
-            val instSigs = installed.signatures?.map { sha256(it.toByteArray()) }?.toSet().orEmpty()
-            archSigs.isNotEmpty() && archSigs.any { it in instSigs }
-        }
+        val archSigs = archived.signingInfo?.apkContentsSigners?.map { sha256(it.toByteArray()) }?.toSet().orEmpty()
+        val instSigs = installed.signingInfo?.signingCertificateHistory?.map { sha256(it.toByteArray()) }?.toSet().orEmpty()
+        archSigs.isNotEmpty() && archSigs.any { it in instSigs }
     }.getOrDefault(false)
 
     fun reset() { _state.value = State.Idle }

@@ -41,7 +41,8 @@ class AudioauraFilterPrefsTest {
         AudioauraFilterPrefs.setHomeFilter(ctx, AudioauraFilterPrefs.HomeFilter.RADIO)
         AudioauraFilterPrefs.setShowLiveRadioTab(ctx, false)
         assertFalse(AudioauraFilterPrefs.showLiveRadioTab)
-        assertFalse(RadioFeaturePref.showInLibrary)
+        // Hiding the bottom tab leaves Library's Radio shortcut intact for fallback reachability.
+        assertTrue(RadioFeaturePref.showInLibrary)
         assertEquals(AudioauraFilterPrefs.HomeFilter.NONE, AudioauraFilterPrefs.homeFilter)
 
         // Restore defaults so sibling tests sharing this Robolectric JVM start clean.

@@ -3120,6 +3120,14 @@ object SongPlayer {
         command { api.player.addToQueue(listOf("spotify:$url")) }
     }
 
+    /** "Play next" for a podcast episode model, preserving active [EpisodeListQueue]. */
+    fun playNextEpisode(episode: SongsModel) {
+        Haptics.confirm()
+        if (EpisodeListQueue.active && EpisodeListQueue.playNext(episode)) return
+        if (!episode.url.startsWith("episode:") && !episode.url.startsWith("chapter:")) return
+        command { api.player.playNext(listOf("spotify:${episode.url}")) }
+    }
+
     /** "Add to queue" for a podcast episode model, preserving active [EpisodeListQueue]. */
     fun addEpisodeToQueue(episode: SongsModel) {
         Haptics.confirm()

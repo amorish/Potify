@@ -33,7 +33,7 @@ object WikipediaArtistClient {
         val fetchedAtMs: Long = System.currentTimeMillis(),
     )
 
-    private const val USER_AGENT = "Audioaura/1.0 (https://github.com/jasonbburks/Potify; Android media player)"
+    private const val USER_AGENT = "Audioaura/1.0 (https://github.com/jasonbburks/Audioaura; Android media player)"
     private const val CACHE_FILE = "wikipedia_summaries.json"
     private const val MAX_DISK_ENTRIES = 120
     private val http by lazy {

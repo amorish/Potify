@@ -1,6 +1,6 @@
 # Fork notes
 
-**Audioaura** (`jasonbburks/Potify`, downstream GPL-3.0 fork) builds on [Potify](https://github.com/amorish/Potify), [Revera](https://github.com/caruno-git/Revera), [Orpheon](https://github.com/kota-zo/Orpheon), and [Myspoti](https://github.com/kota-zo/myspoti), keeping all upstream copyright and GPL-3.0 license notices (`LICENSE`, `AGENTS.md`, `THIRD_PARTY_NOTICES.md`).
+**Audioaura** (`jasonbburks/Audioaura`, downstream GPL-3.0 fork) builds on [Potify](https://github.com/amorish/Potify), [Revera](https://github.com/caruno-git/Revera), [Orpheon](https://github.com/kota-zo/Orpheon), and [Myspoti](https://github.com/kota-zo/myspoti), keeping all upstream copyright and GPL-3.0 license notices (`LICENSE`, `AGENTS.md`, `THIRD_PARTY_NOTICES.md`).
 
 Modifications in Audioaura:
 

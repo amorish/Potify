@@ -665,7 +665,7 @@ fun ContextScreen(navController: NavController, type: String, id: String) {
     val vm: ContextViewModel = viewModel(key = "$type:$id")
     // During composition, so a cached page is there for the very first frame;
     // LaunchedEffect ensures loading starts even if an initial composition pass is discarded.
-    remember(type, id) { vm.load(type, id) }
+    remember(type, id) { vm.load(type, id); true }
     LaunchedEffect(type, id) { vm.load(type, id) }
     val resp by vm.page.collectAsState()
     // The page fades in over its placeholder instead of replacing it in one frame.

@@ -29,7 +29,7 @@ val ABI_NAMES = mapOf("arm64-v8a" to "arm64", "armeabi-v7a" to "arm32")
  * instead of trying an APK it cannot install over itself.
  */
 val APK_NAME = "Potify"
-val projectUrl = "https://github.com/jasonbburks/Potify"
+val projectUrl = "https://github.com/jasonbburks/Audioaura"
 
 android {
     testOptions {

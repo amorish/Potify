@@ -11,14 +11,14 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/jasonbburks/Potify/releases/latest"><img src="https://raw.githubusercontent.com/rubenpgrady/get-it-on-github/refs/heads/main/get-it-on-github.png" height="54" alt="Get it on GitHub" /></a>
-  <a href="https://apps.obtainium.imranr.dev/redirect?r=obtainium%3A%2F%2Fadd%2Fhttps%3A%2F%2Fgithub.com%2Fjasonbburks%2FPotify"><img src="https://raw.githubusercontent.com/ImranR98/Obtainium/refs/heads/main/assets/graphics/badge_obtainium.png" height="54" alt="Get it on Obtainium" /></a>
+  <a href="https://github.com/jasonbburks/Audioaura/releases/latest"><img src="https://raw.githubusercontent.com/rubenpgrady/get-it-on-github/refs/heads/main/get-it-on-github.png" height="54" alt="Get it on GitHub" /></a>
+  <a href="https://apps.obtainium.imranr.dev/redirect?r=obtainium%3A%2F%2Fadd%2Fhttps%3A%2F%2Fgithub.com%2Fjasonbburks%2FAudioaura"><img src="https://raw.githubusercontent.com/ImranR98/Obtainium/refs/heads/main/assets/graphics/badge_obtainium.png" height="54" alt="Get it on Obtainium" /></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/jasonbburks/Potify/releases"><img src="https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fjasonbburks%2FPotify%2Fbadges%2Fdownloads.json&style=flat-square" alt="Total Downloads" /></a>
-  <a href="https://github.com/jasonbburks/Potify/releases/latest"><img src="https://img.shields.io/github/v/release/jasonbburks/Potify?style=flat-square&color=1ED760&label=Release" alt="Latest Release" /></a>
-  <a href="LICENSE"><img src="https://img.shields.io/github/license/jasonbburks/Potify?style=flat-square" alt="License: GPL-3.0" /></a>
+  <a href="https://github.com/jasonbburks/Audioaura/releases"><img src="https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fjasonbburks%2FAudioaura%2Fbadges%2Fdownloads.json&style=flat-square" alt="Total Downloads" /></a>
+  <a href="https://github.com/jasonbburks/Audioaura/releases/latest"><img src="https://img.shields.io/github/v/release/jasonbburks/Audioaura?style=flat-square&color=1ED760&label=Release" alt="Latest Release" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/jasonbburks/Audioaura?style=flat-square" alt="License: GPL-3.0" /></a>
   <img src="https://img.shields.io/badge/Android-10%2B-3DDC84?style=flat-square&logo=android&logoColor=white" alt="Android 10+" />
 </p>
 
@@ -42,11 +42,11 @@
 
 ## Star History
 
-<a href="https://star-history.com/#jasonbburks/Potify&Date">
+<a href="https://star-history.com/#jasonbburks/Audioaura&Date">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=jasonbburks/Potify&type=Date&theme=dark" />
-    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=jasonbburks/Potify&type=Date" />
-    <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=jasonbburks/Potify&type=Date" />
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=jasonbburks/Audioaura&type=Date&theme=dark" />
+    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=jasonbburks/Audioaura&type=Date" />
+    <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=jasonbburks/Audioaura&type=Date" />
   </picture>
 </a>
 
@@ -67,12 +67,12 @@
 
 | Architecture | Direct Download |
 | :--- | :--- |
-| **ARMv8 (`arm64-v8a`)** | [`Potify-Debug-arm64.apk`](https://github.com/jasonbburks/Potify/releases/download/nightly/Potify-Debug-arm64.apk) |
-| **ARMv7 (`armeabi-v7a`)** | [`Potify-Debug-arm32.apk`](https://github.com/jasonbburks/Potify/releases/download/nightly/Potify-Debug-arm32.apk) |
-| **Universal** | [`Potify-Debug-universal.apk`](https://github.com/jasonbburks/Potify/releases/download/nightly/Potify-Debug-universal.apk) |
-| **Android TV** | [`Potify-Debug-TV.apk`](https://github.com/jasonbburks/Potify/releases/download/nightly/Potify-Debug-TV.apk) |
+| **ARMv8 (`arm64-v8a`)** | [`Potify-Debug-arm64.apk`](https://github.com/jasonbburks/Audioaura/releases/download/nightly/Potify-Debug-arm64.apk) |
+| **ARMv7 (`armeabi-v7a`)** | [`Potify-Debug-arm32.apk`](https://github.com/jasonbburks/Audioaura/releases/download/nightly/Potify-Debug-arm32.apk) |
+| **Universal** | [`Potify-Debug-universal.apk`](https://github.com/jasonbburks/Audioaura/releases/download/nightly/Potify-Debug-universal.apk) |
+| **Android TV** | [`Potify-Debug-TV.apk`](https://github.com/jasonbburks/Audioaura/releases/download/nightly/Potify-Debug-TV.apk) |
 
-1. Download the APK matching your device above (or browse all builds on [GitHub Releases](https://github.com/jasonbburks/Potify/releases)), or track this repository in **Obtainium**.
+1. Download the APK matching your device above (or browse all builds on [GitHub Releases](https://github.com/jasonbburks/Audioaura/releases)), or track this repository in **Obtainium**.
 2. Install on **Android 10+** and sign in with your Spotify account (or choose **No account** for offline/extension playback).
 3. Release builds check for in-app updates automatically and anytime inside **Settings -> About**.
 
