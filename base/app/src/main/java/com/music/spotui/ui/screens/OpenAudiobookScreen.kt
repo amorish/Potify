@@ -39,6 +39,7 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.DownloadDone
+import androidx.compose.material.icons.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.RestartAlt
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -180,6 +181,16 @@ fun OpenAudiobookScreen(navController: NavController, bookId: String) {
                         OpenAudiobookStore.deleteDownloaded(context, currentBook.id)
                         reload()
                     }
+                }
+                val clipboard = androidx.compose.ui.platform.LocalClipboard.current
+                val coroutineScope = rememberCoroutineScope()
+                LocalSheetOptionRow(Icons.Outlined.OpenInNew, "Open in Libby") {
+                    menu = false
+                    com.music.spotui.util.LibraryHandoff.openLibby(context, clipboard, coroutineScope, currentBook.title, currentBook.author)
+                }
+                LocalSheetOptionRow(Icons.Outlined.OpenInNew, "Open in Hoopla") {
+                    menu = false
+                    com.music.spotui.util.LibraryHandoff.openHoopla(context, clipboard, coroutineScope, currentBook.title, currentBook.author)
                 }
             }
         }
@@ -638,6 +649,32 @@ fun AudiobookAlternativesSheet(
                 }
                 IconButton(onClick = onDismiss) {
                     Icon(Icons.Outlined.Close, contentDescription = null, tint = AppMuted)
+                }
+            }
+
+            val clipboard = androidx.compose.ui.platform.LocalClipboard.current
+            val coroutineScope = rememberCoroutineScope()
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp),
+            ) {
+                OutlinedButton(
+                    onClick = {
+                        onDismiss()
+                        com.music.spotui.util.LibraryHandoff.openLibby(context, clipboard, coroutineScope, title, author)
+                    },
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text("Open in Libby", maxLines = 1)
+                }
+                OutlinedButton(
+                    onClick = {
+                        onDismiss()
+                        com.music.spotui.util.LibraryHandoff.openHoopla(context, clipboard, coroutineScope, title, author)
+                    },
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text("Open in Hoopla", maxLines = 1)
                 }
             }
 

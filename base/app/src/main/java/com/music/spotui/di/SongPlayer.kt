@@ -3121,11 +3121,17 @@ object SongPlayer {
     }
 
     /** "Play next" for a podcast episode model, preserving active [EpisodeListQueue]. */
-    fun playNextEpisode(episode: SongsModel) {
+    fun playNextEpisode(episode: SongsModel): Boolean {
+        if (episode.url.isBlank()) return false
+        val uri = EpisodeListQueue.spotifyUriOf(episode)
+        if (!uri.startsWith("spotify:episode:") && !uri.startsWith("spotify:chapter:")) return false
+        if (EpisodeListQueue.active && EpisodeListQueue.playNext(episode)) {
+            Haptics.confirm()
+            return true
+        }
         Haptics.confirm()
-        if (EpisodeListQueue.active && EpisodeListQueue.playNext(episode)) return
-        if (!episode.url.startsWith("episode:") && !episode.url.startsWith("chapter:")) return
-        command { api.player.playNext(listOf("spotify:${episode.url}")) }
+        command { api.player.playNext(listOf(uri)) }
+        return true
     }
 
     /** "Add to queue" for a podcast episode model, preserving active [EpisodeListQueue]. */

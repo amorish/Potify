@@ -82,6 +82,23 @@ object AppUpdater {
         }
     }
 
+    internal fun verifySignatures(
+        archMulti: Boolean,
+        archCurrent: Set<String>,
+        archHistory: List<String>,
+        instMulti: Boolean,
+        instCurrent: Set<String>,
+    ): Boolean {
+        if (archMulti != instMulti) return false
+        if (archMulti) {
+            return archCurrent == instCurrent
+        }
+        val archSig = archCurrent.firstOrNull() ?: return false
+        val instSig = instCurrent.firstOrNull() ?: return false
+        val history = if (archHistory.isEmpty()) listOf(archSig) else archHistory
+        return archSig == instSig || instSig in history
+    }
+
     private fun verifyApkSignature(context: Context, apk: File): Boolean = runCatching {
         val pm = context.packageManager
         val flags = android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES
@@ -90,9 +107,20 @@ object AppUpdater {
         val installed = pm.getPackageInfo(context.packageName, flags)
         fun sha256(bytes: ByteArray): String = java.security.MessageDigest.getInstance("SHA-256")
             .digest(bytes).joinToString("") { "%02x".format(it) }
-        val archSigs = archived.signingInfo?.apkContentsSigners?.map { sha256(it.toByteArray()) }?.toSet().orEmpty()
-        val instSigs = installed.signingInfo?.signingCertificateHistory?.map { sha256(it.toByteArray()) }?.toSet().orEmpty()
-        archSigs.isNotEmpty() && archSigs.any { it in instSigs }
+        val archSi = archived.signingInfo
+        val instSi = installed.signingInfo
+        val archMulti = archSi?.hasMultipleSigners() == true
+        val instMulti = instSi?.hasMultipleSigners() == true
+        val archSigs = archSi?.apkContentsSigners?.map { sha256(it.toByteArray()) }?.toSet().orEmpty()
+        val instSigs = instSi?.apkContentsSigners?.map { sha256(it.toByteArray()) }?.toSet().orEmpty()
+        val archHistory = archSi?.signingCertificateHistory?.map { sha256(it.toByteArray()) }.orEmpty()
+        verifySignatures(
+            archMulti = archMulti,
+            archCurrent = archSigs,
+            archHistory = archHistory,
+            instMulti = instMulti,
+            instCurrent = instSigs,
+        )
     }.getOrDefault(false)
 
     fun reset() { _state.value = State.Idle }

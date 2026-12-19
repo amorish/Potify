@@ -902,6 +902,22 @@ internal fun libraryEntryHasMenu(entry: LibraryEntry): Boolean =
 @OptIn(ExperimentalGlideComposeApi::class)
 @Composable
 fun LibraryEntryCover(entry: LibraryEntry, modifier: Modifier) {
+    val radioStation = when {
+        entry.spotifyId.startsWith("radio:") -> {
+            val uuid = entry.spotifyId.removePrefix("radio:")
+            com.music.spotui.radio.RadioFavoritesStore.favorites[uuid]?.station
+        }
+        else -> null
+    }
+    if (radioStation != null) {
+        com.music.spotui.radio.ui.RadioStationCover(
+            station = radioStation,
+            compact = true,
+            modifier = modifier,
+        )
+        return
+    }
+
     val drawn = when {
         entry.spotifyId == Api.HomeCache.DOWNLOADS_ID -> R.drawable.downloads_cover
         entry.spotifyId == Api.HomeCache.LOCAL_FILES_ID || entry.spotifyId.startsWith(LOCAL_PLAYLIST_PREFIX) -> R.drawable.local_files_cover

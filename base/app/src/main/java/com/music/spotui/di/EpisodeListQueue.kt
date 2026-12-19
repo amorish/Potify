@@ -116,12 +116,13 @@ object EpisodeListQueue {
         excludePlayed: ((SongsModel) -> Boolean)? = null,
     ) {
         val picked = episodes.getOrNull(startIndex) ?: return
-        val playable = episodes.filter { item ->
+        val playable = episodes.filterIndexed { idx, item ->
             item.url.isNotBlank() &&
-                (excludePlayed == null || item.url == picked.url || !excludePlayed(item))
+                (excludePlayed == null || idx == startIndex || !excludePlayed(item))
         }
         if (playable.isEmpty()) return
-        val resolvedStart = playable.indexOfFirst { it.url == picked.url }.let {
+        val pickedArg = playArgOf(picked)
+        val resolvedStart = playable.indexOfFirst { playArgOf(it) == pickedArg }.let {
             if (it >= 0) it else playable.indexOfFirst { item -> item.id == picked.id }.coerceAtLeast(0)
         }
         MixedPlaylistQueue.clear()

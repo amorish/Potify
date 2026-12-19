@@ -17,6 +17,7 @@ coroutines = "1.11.0"
 composeMultiplatform = "1.12.2"
 # Media3, as :app already ships it (its raw coordinates there); :engine-android uses this ref.
 media3 = "1.8.0"
+browser = "1.8.0"
 junit = "5.13.4"
 
 [libraries]
@@ -24,6 +25,7 @@ androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = 
 androidx-appcompat = { group = "androidx.appcompat", name = "appcompat", version.ref = "appcompat" }
 material = { group = "com.google.android.material", name = "material", version.ref = "material" }
 androidx-webkit = { group = "androidx.webkit", name = "webkit", version.ref = "webkit" }
+androidx-browser = { group = "androidx.browser", name = "browser", version.ref = "browser" }
 androidx-media = { group = "androidx.media", name = "media", version.ref = "media" }
 
 # Jetpack Compose

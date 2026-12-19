@@ -210,8 +210,9 @@ fun EpisodeOptionsSheet(
                 }
             }
             SheetAction(Icons.AutoMirrored.Outlined.PlaylistPlay, stringResource(R.string.episode_play_next)) {
-                SongPlayer.playNextEpisode(song)
-                Toast.makeText(context, context.getString(R.string.episode_playing_next), Toast.LENGTH_SHORT).show()
+                if (SongPlayer.playNextEpisode(song)) {
+                    Toast.makeText(context, context.getString(R.string.episode_playing_next), Toast.LENGTH_SHORT).show()
+                }
                 onDismiss()
             }
             SheetAction(Icons.AutoMirrored.Outlined.QueueMusic, stringResource(R.string.episode_add_queue)) {

@@ -236,4 +236,24 @@ class EpisodeListQueueTest {
             SongPlayer.engineQueue.value.nextUp.map { it.song.title },
         )
     }
+
+    @Test fun duplicateFinishedEpisodeUrlsAndNormalizedUrlMatchingWork() {
+        val started = mutableListOf<String>()
+        EpisodeListQueue.playStarter = { arg, _ -> started += arg }
+
+        val list = listOf(
+            episode(1).copy(url = "spotify:episode:ep1", played = true),
+            episode(1).copy(url = "episode:ep1", played = true),
+            episode(2).copy(url = "episode:ep2"),
+        )
+
+        EpisodeListQueue.start(
+            episodes = list,
+            startIndex = 2,
+            contextName = "Normalized",
+            excludePlayed = { it.played },
+        )
+        assertEquals(listOf("episode:ep2"), started)
+        assertEquals("episode:ep2", EpisodeListQueue.currentPlan()?.current()?.url)
+    }
 }
