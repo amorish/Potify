@@ -2,6 +2,13 @@
 
 Each release on GitHub shows its section below. The app shows it too when it offers the update. Every detail: [docs/CHANGELOG-full.md](docs/CHANGELOG-full.md).
 
+## 1.4.7
+
+- **Profile Listening Stats & Unified Ledger**: Added a compact **Listening Stats** snapshot card on your Profile screen, a local-first SQLite ledger (`All Sources`, `Week` / `Month` / `Year` / `All Time`), source breakdowns covering Spotify, YouTube / YouTube Music, Live Radio, Podcasts, Audiobooks, and Local / Offline, plus **Settings > Listening Stats & Scrobbling** with Spotify Extended Streaming History (`.json`/`.zip`) import, Google Takeout YouTube Music import, and lossless JSON backup export/restore.
+- **Opt-In Scrobbling (ListenBrainz & Last.fm)**: Added encrypted credential storage backed by Android Keystore AES-256-GCM, ListenBrainz API v1 (`submission_client = "Audioaura"`), Last.fm API 2.0, and an offline retry queue (excluding radio, podcasts, and audiobooks).
+- **Android Auto Media3 `MediaLibraryService`**: Migrated `PlaybackService` to a single exported Media3 `MediaLibraryService` (retaining legacy `MediaBrowserService` compatibility), exposing 4 root tabs (`Quick Picks`, alphabetical `Playlists`, `Albums`, and configurable 4th tab defaulting to `Offline`), dynamic context-aware transport buttons (Music / Podcasts & Audiobooks / Live Radio), audio-only enforcement while connected, multi-source voice search, and square `512×512` generated radio covers served via read-only path-validated `ArtworkProvider`.
+- **Audioaura Theme Engine, Navigation & Radio**: Added **Tidal Dark** default, **Classic Spotify Dark**, restrained **Liquid Glass** (with Glass Tint slider and thermal throttling), **Custom 1–3 Color Theme Builder**, single-row pill filters with tucked `[sliders]` source filter sheet, custom MP3/AAC/HLS/HTTP radio streams, deterministic generated radio covers, YouTube track stations, `Art | Behind | Video` Now Playing mode switcher, Wikipedia artist cards, independent Audiobook vs. Podcast speeds, unified Audiobooks chip, and per-chip sorting.
+
 ## 1.4.6
 
 - **Audioaura Rebrand**: Rebranded all user-facing names, labels, localized strings, settings/about pages, share cards, notifications, diagnostic reports, public download/audiobook folders, and repository documentation from Potify to **Audioaura** while preserving package IDs (`app.potify.dev`) and GPL-3.0 upstream credits.
