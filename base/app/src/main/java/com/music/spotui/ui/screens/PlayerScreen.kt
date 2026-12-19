@@ -161,6 +161,12 @@ fun PlayerScreen(navController: NavController) {
     var mediaMode by remember(songId) { mutableStateOf(com.music.spotui.ui.components.NowPlayingMediaMode.ART) }
     // A Live Radio station has no lyrics and no queue: their entry points are off while it plays.
     val radioActive = com.music.spotui.radio.RadioPlayer.isActive()
+    LaunchedEffect(radioActive) {
+        if (radioActive) {
+            showLyrics = false
+            creditsFlipped = false
+        }
+    }
     val isAudiobookNow = SongPlayer.nowPlaying.value.uri.startsWith("spotify:chapter:") ||
         SongPlayer.nowPlaying.value.uri.startsWith("spotify:audiobook:") ||
         com.music.spotui.di.LocalPlayer.contextUri.startsWith(com.music.spotui.data.local.LocalAudiobookProgress.CONTEXT_PREFIX)
@@ -834,9 +840,9 @@ fun PlayerScreen(navController: NavController) {
                     artist = outgoing?.artist ?: songSinger,
                     onPersonTap = { person ->
                         creditsFlipped = false
+                        com.music.spotui.ui.viewmodel.SearchViewModel.requestQuery(person)
                         com.music.spotui.ui.navigation.PlayerSheet.close()
                         navController.navigate(Routes.Search.route) { launchSingleTop = true }
-                        android.widget.Toast.makeText(context, person, android.widget.Toast.LENGTH_SHORT).show()
                     },
                     onClose = { creditsFlipped = false },
                     modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 12.dp),
@@ -1137,9 +1143,9 @@ fun PlayerScreen(navController: NavController) {
                 album = playerViewModel.currentSongAlbum.value,
                 durationMs = mv.duration(),
                 onCreditTap = { person ->
+                    com.music.spotui.ui.viewmodel.SearchViewModel.requestQuery(person)
                     com.music.spotui.ui.navigation.PlayerSheet.close()
                     navController.navigate(Routes.Search.route) { launchSingleTop = true }
-                    android.widget.Toast.makeText(context, person, android.widget.Toast.LENGTH_SHORT).show()
                 },
             )
         }

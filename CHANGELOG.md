@@ -2,6 +2,13 @@
 
 Each release on GitHub shows its section below. The app shows it too when it offers the update. Every detail: [docs/CHANGELOG-full.md](docs/CHANGELOG-full.md).
 
+## 1.5.2
+
+- **Tier 4 Features & Settings Polish**: Centralized local audiobook detection in `SpokenWordClassifier`, added disk caching + `LIVE`/`CACHED`/`OFFLINE` badges and optional Keystore-encrypted BYO Genius token support for **About This Song** (with keyless fallback and Wikipedia REST v1 song summaries), wired hyperlinked Credits to Search and auto-dismissed sticky Lyrics on Live Radio.
+- **Themes, Icons & Liquid Glass**: Added 3-way `AMOLED Dark | Dark | Light` polarity in `Settings > Appearance & Themes` (auto-disabling AMOLED on Light/Dark), descriptive color-role labels (**Primary Accent**, **Surface / Card Base**, **Highlight / Ambient Glow**), **Tidal Dark** and **Spotify Dark** presets, 4 additional monochrome-capable adaptive launcher icon aliases (`Blue`, `Orange`, `Pink`, `Purple`) inside Themes, and cosmetic HTML-aligned Liquid Glass capsule chrome (preserving thermal cool-down).
+- **Audiobooks, Settings Reorganization & Automix Safety**: Added inline speed, sleep timer, and bookmark controls to `OpenAudiobookScreen` and `LocalAudiobookScreen` plus chapter-load retry fallback; reordered Settings categories with `AnimatedVisibility` collapsible dropdowns when OFF (ListenBrainz, Last.fm, Genius token, SponsorBlock, Liquid Glass, Custom Builder); enforced strict spoken-word/audiobook/radio bypass in `LocalPlayer` crossfade & AutoMix and added an optional Spotify native Automix intent handoff.
+- **Now Playing, Notification & Widget Fixes**: Fixed `PlaybackService` so active queued tracks publish full `NowPlayingInfo` metadata (duration, album, `content://` artwork URI, normalized `Covers.large` `artworkData`), never fall back to stale queue row `0` when `QueueSync` returns `NONE`, and dispatch Media3 state/layout updates safely on the main looper. Added `content://`, `file://`, `spotify:image:`, and `spotify:mosaic:` cover resolution in `NowPlayingWidget`, and fixed `MiniPlayer` remote-ad label and Live Radio/ad progress bar display.
+
 ## 1.5.1
 
 - **YouTube 24/7 Live Stations**: Integrated live YouTube streams and playlists directly into Live Radio (`youtube.com/live/...`, `watch?v=...`, `youtu.be/...`, and playlist imports that filter out VODs, ended broadcasts, and duplicates), persisting only canonical `ytlive://<videoId>` identifiers, resolving ephemeral HLS/DASH manifests on demand, adding `YT LIVE` badges, canonical YouTube share links, Art/Video toggle, favorites, and DASH/YT LIVE entries in Radio Stats for Nerds.

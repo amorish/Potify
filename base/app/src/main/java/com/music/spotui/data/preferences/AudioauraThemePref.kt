@@ -22,6 +22,7 @@ import kotlin.math.pow
  */
 object AudioauraThemePref {
     enum class Mode { TIDAL_DARK, SPOTIFY_DARK, LIQUID_GLASS, CUSTOM }
+    enum class Polarity { AMOLED_DARK, DARK, LIGHT }
 
     data class Tokens(
         val background: Long,
@@ -38,10 +39,14 @@ object AudioauraThemePref {
     private const val PREF = "audioaura_theme_prefs"
     private const val K_MODE = "mode"
     private const val K_DARK = "dark_mode"
+    private const val K_POLARITY = "polarity"
     private const val K_GLASS_TINT = "glass_tint"
     private const val K_CUSTOM_COUNT = "custom_count"
     private const val K_COLOR_PREFIX = "custom_color_"
     private const val K_SCRIM_DIM = "behind_video_scrim_dim"
+
+    val PRESET_TIDAL_DARK = listOf("#FFFFFF", "#131316", "#38BDF8")
+    val PRESET_SPOTIFY_DARK = listOf("#1ED760", "#181818", "#53E88B")
 
     const val DEFAULT_GLASS_TINT = 0.74f
     const val MIN_GLASS_TINT = 0.35f
@@ -101,6 +106,9 @@ object AudioauraThemePref {
     var darkMode by mutableStateOf(true)
         private set
 
+    var polarity by mutableStateOf(Polarity.DARK)
+        private set
+
     var glassTint by mutableFloatStateOf(DEFAULT_GLASS_TINT)
         private set
 
@@ -122,6 +130,11 @@ object AudioauraThemePref {
         val p = prefs(appContext) ?: return
         mode = p.getString(K_MODE, null)?.let { raw -> runCatching { Mode.valueOf(raw) }.getOrNull() } ?: Mode.TIDAL_DARK
         darkMode = p.getBoolean(K_DARK, true)
+        polarity = p.getString(K_POLARITY, null)?.let { raw -> runCatching { Polarity.valueOf(raw) }.getOrNull() }
+            ?: if (!darkMode) Polarity.LIGHT
+            else if (runCatching { app.myspoti.power.EnergySettings.oledBlack }.getOrDefault(false)) Polarity.AMOLED_DARK
+            else Polarity.DARK
+        if (polarity == Polarity.LIGHT) darkMode = false
         glassTint = p.getFloat(K_GLASS_TINT, DEFAULT_GLASS_TINT).coerceIn(MIN_GLASS_TINT, MAX_GLASS_TINT)
         behindVideoScrimDim = p.getFloat(K_SCRIM_DIM, DEFAULT_SCRIM_DIM).coerceIn(0.25f, 0.90f)
         customColorCount = p.getInt(K_CUSTOM_COUNT, 1).coerceIn(1, 3)
@@ -141,10 +154,32 @@ object AudioauraThemePref {
         prefs(context)?.edit()?.putString(K_MODE, newMode.name)?.apply()
     }
 
-    fun setDarkMode(context: Context, dark: Boolean) {
+    fun setPolarity(context: Context, newPolarity: Polarity) {
         ensureLoaded()
-        darkMode = dark
-        prefs(context)?.edit()?.putBoolean(K_DARK, dark)?.apply()
+        polarity = newPolarity
+        darkMode = newPolarity != Polarity.LIGHT
+        prefs(context)?.edit()
+            ?.putString(K_POLARITY, newPolarity.name)
+            ?.putBoolean(K_DARK, darkMode)
+            ?.apply()
+        // Auto-disable AMOLED when switching to Light or standard Dark.
+        runCatching { app.myspoti.power.EnergySettings.setBlackBackground(newPolarity == Polarity.AMOLED_DARK) }
+    }
+
+    fun setDarkMode(context: Context, dark: Boolean) {
+        setPolarity(context, if (dark) Polarity.DARK else Polarity.LIGHT)
+    }
+
+    fun applyPreset(context: Context, presetColors: List<String>) {
+        ensureLoaded()
+        val normalized = (0 until 3).map { idx ->
+            normalizeHex(presetColors.getOrNull(idx)) ?: DEFAULT_COLORS[idx]
+        }
+        customColorCount = 3
+        customHexColors = normalized
+        val editor = prefs(context)?.edit()?.putInt(K_CUSTOM_COUNT, 3)
+        normalized.forEachIndexed { idx, hex -> editor?.putString("$K_COLOR_PREFIX$idx", hex) }
+        editor?.apply()
     }
 
     fun setGlassTint(context: Context, value: Float) {
@@ -215,7 +250,8 @@ object AudioauraThemePref {
         val tertiary = colors.getOrNull(2)?.let { it or 0xFF000000L }
 
         val seedBase = secondary ?: primary
-        val accentRaw = tertiary ?: primary
+        val accentRaw = primary
+        val glow = tertiary ?: primary
 
         val bg = if (dark) {
             mix(0xFF09090BL, seedBase, if (secondary != null) 0.14f else 0.08f)
@@ -223,7 +259,11 @@ object AudioauraThemePref {
             mix(0xFFF6F6F8L, seedBase, if (secondary != null) 0.10f else 0.05f)
         }
         val surface = if (dark) mix(bg, 0xFFFFFFFFL, 0.055f) else mix(bg, 0xFFFFFFFFL, 0.72f)
-        val elevated = if (dark) mix(bg, 0xFFFFFFFFL, 0.11f) else mix(bg, 0xFF000000L, 0.06f)
+        val elevated = if (dark) {
+            mix(mix(bg, 0xFFFFFFFFL, 0.10f), glow, if (tertiary != null) 0.12f else 0f)
+        } else {
+            mix(mix(bg, 0xFF000000L, 0.05f), glow, if (tertiary != null) 0.08f else 0f)
+        }
         val border = if (dark) 0x24FFFFFFL else 0x1F000000L
 
         val targetText = if (dark) 0xFFF7F7F9L else 0xFF101114L

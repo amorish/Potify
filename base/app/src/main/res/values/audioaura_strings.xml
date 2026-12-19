@@ -14,12 +14,18 @@
     <string name="aa_theme_glass_tint_detail">Adjust frosted chrome opacity (%1$d%%)</string>
     <string name="aa_theme_glass_throttled">Reduced automatically while Cool down when hot / saver is active</string>
     <string name="aa_theme_custom_builder">Custom Color Builder</string>
+    <string name="aa_theme_appearance_amoled">AMOLED Dark</string>
     <string name="aa_theme_appearance_dark">Dark</string>
     <string name="aa_theme_appearance_light">Light</string>
     <string name="aa_theme_color_count_1">1 color</string>
     <string name="aa_theme_color_count_2">2 colors</string>
     <string name="aa_theme_color_count_3">3 colors</string>
-    <string name="aa_theme_color_slot">Color %1$d</string>
+    <string name="aa_theme_role_primary">Primary Accent</string>
+    <string name="aa_theme_role_surface">Surface / Card Base</string>
+    <string name="aa_theme_role_highlight">Highlight / Ambient Glow</string>
+    <string name="aa_theme_presets_label">Presets</string>
+    <string name="aa_theme_preset_tidal">Tidal Dark</string>
+    <string name="aa_theme_preset_spotify">Spotify Dark</string>
     <string name="aa_theme_hex_label">Hex (#RRGGBB)</string>
     <string name="aa_theme_rgb_label">RGB (R, G, B)</string>
     <string name="aa_theme_apply">Apply</string>
@@ -251,4 +257,27 @@
     <string name="aa_yt_live_retry">Retry</string>
     <string name="aa_yt_live_added_favorite">Saved to Radio Favorites</string>
     <string name="aa_yt_live_no_results">No live YouTube broadcasts found</string>
+
+    <!-- App icon pack variants (#27) -->
+    <string name="app_icon_blue">Blue</string>
+    <string name="app_icon_orange">Orange</string>
+    <string name="app_icon_pink">Pink</string>
+    <string name="app_icon_purple">Purple</string>
+
+    <!-- Genius BYO token (#23, optional, encrypted via Keystore) -->
+    <string name="aa_genius_token_title">Genius API token (optional)</string>
+    <string name="aa_genius_token_hint">Leave blank for keyless fallback</string>
+    <string name="aa_genius_token_saved">Genius token saved</string>
+    <string name="aa_genius_token_cleared">Genius token cleared</string>
+
+    <!-- Audiobook inline controls (#29) -->
+    <string name="aa_book_add_bookmark">Bookmark</string>
+    <string name="aa_book_bookmark_added">Bookmark saved at %1$s</string>
+    <string name="aa_book_sleep_timer">Sleep</string>
+
+    <!-- Spotify Automix handoff (Automix) -->
+    <string name="aa_spotify_automix_handoff_title">Open in Spotify for native Automix</string>
+    <string name="aa_spotify_automix_handoff_detail">Spotify Web Player only supports volume fades; open eligible playlists in the Spotify app when installed</string>
+    <string name="aa_spotify_automix_handoff_missing">Spotify app is not installed on this device</string>
+    <string name="aa_kw_automix_handoff">automix crossfade spotify app remote handoff</string>
 </resources>

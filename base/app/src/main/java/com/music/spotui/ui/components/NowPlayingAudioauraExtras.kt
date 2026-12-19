@@ -481,10 +481,15 @@ fun NowPlayingInfoCards(
 ) {
     if (title.isBlank()) return
     val ctx = LocalContext.current
-    val meaning = remember(trackId) { GeniusMeaning.currentFor(trackId) }
-    val wikiSongUrl by produceState<String?>(null, title, artist) {
-        value = withContext(Dispatchers.IO) { WikipediaArtistClient.fetchSongUrl(title, artist) }
+    val cachedGenius = remember(ctx, title, artist) { GeniusMeaning.cachedResult(ctx, title, artist) }
+    val meaning = remember(trackId, cachedGenius) { GeniusMeaning.currentFor(trackId) ?: cachedGenius?.meaning }
+    val geniusFreshness = remember(trackId, title, artist, meaning) {
+        if (meaning != null) GeniusMeaning.freshnessFor(title, artist) ?: GeniusMeaning.Freshness.CACHED else null
     }
+    val songWiki by produceState<WikipediaArtistClient.WikiSummary?>(null, title, artist) {
+        value = WikipediaArtistClient.fetchSongSummary(ctx, title, artist)
+    }
+    val wikiSongUrl = songWiki?.pageUrl?.takeIf { it.isNotBlank() }
     var wikiRetryTick by remember(artist) { mutableStateOf(0) }
     val artistWiki by produceState<WikipediaArtistClient.WikiSummary?>(
         initialValue = WikipediaArtistClient.cached(ctx, artist),
@@ -499,7 +504,7 @@ fun NowPlayingInfoCards(
         verticalArrangement = Arrangement.spacedBy(12.dp),
         modifier = modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
     ) {
-        // About This Song card
+        // About This Song card (Genius backstory/annotations + Wikipedia REST v1 song summary)
         Column(
             verticalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier
@@ -509,21 +514,77 @@ fun NowPlayingInfoCards(
                 .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(14.dp))
                 .padding(14.dp),
         ) {
-            Text(stringResource(R.string.aa_np_about_song), color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    stringResource(R.string.aa_np_about_song),
+                    color = Color.White,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.weight(1f),
+                )
+                val songBadge = when {
+                    geniusFreshness == GeniusMeaning.Freshness.LIVE || songWiki?.source == WikipediaArtistClient.Source.LIVE ->
+                        stringResource(R.string.aa_np_wiki_live) to Color(0xFF86EFAC)
+                    geniusFreshness == GeniusMeaning.Freshness.CACHED || songWiki?.source == WikipediaArtistClient.Source.CACHED ->
+                        stringResource(R.string.aa_np_wiki_cached) to Color(0xFFFCD34D)
+                    else -> stringResource(R.string.aa_np_wiki_offline) to Color.White.copy(alpha = 0.7f)
+                }
+                if (meaning != null || songWiki != null) {
+                    Text(
+                        text = songBadge.first.uppercase(),
+                        color = songBadge.second,
+                        fontSize = 9.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(Color.White.copy(alpha = 0.08f))
+                            .padding(horizontal = 8.dp, vertical = 3.dp),
+                    )
+                }
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                 if (album.isNotBlank()) MetaCell(stringResource(R.string.aa_np_meta_album), album, Modifier.weight(1f))
                 if (durationMs > 0L) MetaCell(stringResource(R.string.aa_np_meta_duration), formatMmSs(durationMs), Modifier.weight(0.55f))
             }
-            meaning?.about?.takeIf { it.isNotBlank() }?.let { aboutText ->
+            val songStory = meaning?.about?.takeIf { it.isNotBlank() } ?: songWiki?.extract?.takeIf { it.isNotBlank() }
+            if (songStory != null) {
                 Text(stringResource(R.string.aa_np_song_story), color = Color.White.copy(alpha = 0.6f), fontSize = 11.sp, fontWeight = FontWeight.Bold)
                 Text(
-                    text = aboutText,
+                    text = songStory,
                     color = Color.White.copy(alpha = 0.88f),
                     fontSize = 12.5.sp,
                     lineHeight = 18.sp,
                     maxLines = 4,
                     overflow = TextOverflow.Ellipsis,
                 )
+            }
+            val topNote = meaning?.notes?.maxByOrNull { it.votes }
+            if (topNote != null) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color.White.copy(alpha = 0.06f))
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                ) {
+                    Text(
+                        text = "\"${topNote.fragment}\"",
+                        color = Color.White.copy(alpha = 0.72f),
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = topNote.explanation,
+                        color = Color.White.copy(alpha = 0.86f),
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
             wikiSongUrl?.let { url ->
                 Row(

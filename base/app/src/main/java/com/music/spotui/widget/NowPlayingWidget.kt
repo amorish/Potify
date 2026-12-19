@@ -112,7 +112,7 @@ class NowPlayingWidget : AppWidgetProvider() {
             render(app, manager, ids)
             if (!coverUrl.isNullOrBlank() && coverUrl != this.coverUrl) {
                 io.launch {
-                    val raw = fetchBitmap(coverUrl) ?: return@launch
+                    val raw = fetchBitmap(app, coverUrl) ?: return@launch
                     val rounded = roundSquareBitmap(raw, COVER_PX, 16f)
                     val extracted = extractCardTint(raw)
                     if (raw !== rounded) raw.recycle()
@@ -154,7 +154,7 @@ class NowPlayingWidget : AppWidgetProvider() {
                     if (item.uri == LIKED_SONGS_URI || item.coverUrl.isBlank()) continue
                     val key = bitmapCacheKey(item)
                     if (!tileBitmaps.containsKey(key)) {
-                        fetchBitmap(item.coverUrl)?.let { raw ->
+                        fetchBitmap(app, item.coverUrl)?.let { raw ->
                             tileBitmaps[key] = if (item.isArtist) {
                                 circleBitmap(raw, TILE_PX)
                             } else {
@@ -372,9 +372,20 @@ class NowPlayingWidget : AppWidgetProvider() {
             }
         }
 
-        private fun fetchBitmap(url: String): Bitmap? = runCatching {
-            http.newCall(Request.Builder().url(url).build()).execute().use { r ->
-                if (!r.isSuccessful) null else BitmapFactory.decodeStream(r.body.byteStream())
+        internal fun resolveCoverUrl(url: String): String = when {
+            url.startsWith("spotify:image:") -> "https://i.scdn.co/image/" + url.removePrefix("spotify:image:")
+            url.startsWith("spotify:mosaic:") -> "https://mosaic.scdn.co/640/" + url.removePrefix("spotify:mosaic:").split(':').joinToString("")
+            else -> url
+        }
+
+        private fun fetchBitmap(context: Context, url: String): Bitmap? = runCatching {
+            val resolved = resolveCoverUrl(url)
+            if (resolved.startsWith("http://") || resolved.startsWith("https://")) {
+                http.newCall(Request.Builder().url(resolved).build()).execute().use { r ->
+                    if (!r.isSuccessful) null else BitmapFactory.decodeStream(r.body.byteStream())
+                }
+            } else {
+                context.contentResolver.openInputStream(Uri.parse(resolved))?.use { BitmapFactory.decodeStream(it) }
             }
         }.getOrNull()
 

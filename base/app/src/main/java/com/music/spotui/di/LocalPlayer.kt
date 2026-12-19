@@ -980,9 +980,27 @@ object LocalPlayer {
         if (com.music.spotui.automix.AutoMix.pairReason.value != r) com.music.spotui.automix.AutoMix.pairReason.value = r
     }
 
-    /** A podcast episode or an audiobook at either end, with "Mix podcasts" off: the two are not mixed. */
+    /** Radio and audiobooks always bypass AutoMix; podcasts follow "Mix podcasts". */
+    private fun alwaysBypassMix(t: LocalTrack?): Boolean = t != null && (
+        t.isRadio ||
+            t.isAudiobook ||
+            com.music.spotui.data.local.SpokenWordClassifier.isRadio(uri = t.uri.toString(), isRadioFlag = t.isRadio) ||
+            com.music.spotui.data.local.SpokenWordClassifier.isAudiobook(uri = t.uri.toString(), isAudiobookFlag = t.isAudiobook)
+        )
+
     private fun spoken(a: LocalTrack?, b: LocalTrack?): Boolean =
-        !com.music.spotui.automix.AutoMix.mixPodcasts && (a?.speech == true || b?.speech == true)
+        alwaysBypassMix(a) || alwaysBypassMix(b) ||
+            (!com.music.spotui.automix.AutoMix.mixPodcasts && (a?.speech == true || b?.speech == true))
+
+    /** Pure helper: crossfade strictly bypasses podcasts, audiobooks, and live radio. */
+    internal fun shouldBypassCrossfade(track: LocalTrack?): Boolean = track != null && (
+        track.isRadio ||
+            track.isAudiobook ||
+            track.speech ||
+            com.music.spotui.data.local.SpokenWordClassifier.isRadio(uri = track.uri.toString(), isRadioFlag = track.isRadio) ||
+            com.music.spotui.data.local.SpokenWordClassifier.isAudiobook(uri = track.uri.toString(), isAudiobookFlag = track.isAudiobook) ||
+            com.music.spotui.data.local.SpokenWordClassifier.isPodcast(uri = track.uri.toString(), speechFlag = track.speech)
+        )
 
     /** The plan for this pair: the analysed one, else (once the end is near) a fade on the songs' lengths. */
     private fun planFor(p: ExoPlayer, next: Int, nextId: String): app.myspoti.automix.MixPlan? {
@@ -1785,9 +1803,14 @@ object LocalPlayer {
         }
     }
 
-    private fun canFade(p: ExoPlayer): Boolean =
-        CrossfadePref.seconds > 0 && !LocalRepeat.loopsSong(repeat, p.mediaItemCount) && p.nextMediaItemIndex != C.INDEX_UNSET &&
-            p.currentMediaItem != null && p.playWhenReady && !CastPlayback.active
+    private fun canFade(p: ExoPlayer): Boolean {
+        val next = p.nextMediaItemIndex
+        val curTrack = tracks.getOrNull(p.currentMediaItemIndex)
+        val nextTrack = tracks.getOrNull(next)
+        return CrossfadePref.seconds > 0 && !LocalRepeat.loopsSong(repeat, p.mediaItemCount) && next != C.INDEX_UNSET &&
+            p.currentMediaItem != null && p.playWhenReady && !CastPlayback.active &&
+            !shouldBypassCrossfade(curTrack) && !shouldBypassCrossfade(nextTrack)
+    }
 
     /** How long a crossfade's copy of the song may take to be ready, on Wi-Fi and on a metered network. */
     private const val FADE_READY_MS = 1_500L

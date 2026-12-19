@@ -13,6 +13,7 @@ import com.music.spotui.ui.components.pressable
 import androidx.compose.ui.res.stringResource
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -619,19 +620,25 @@ private fun LibraryChipRow(
             .padding(16.dp, 0.dp, 16.dp, 6.dp),
     ) {
         com.music.spotui.ui.components.SourceFilterButton(onClick = onOpenFilters)
+        val glass = com.music.spotui.data.preferences.AudioauraThemePref.isLiquidGlassActive
         if (hasActive) {
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .size(32.dp)
-                    .clip(CircleShape)
-                    .background(tone(0xFF2A2A2A))
+                    .then(
+                        if (glass) with(com.music.spotui.ui.components.LiquidGlassNavHolder) {
+                            Modifier.clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.09f))
+                                .border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape)
+                        } else Modifier.clip(CircleShape).background(tone(0xFF2A2A2A)),
+                    )
                     .clickable(onClick = onClear),
             ) {
                 Icon(
                     imageVector = androidx.compose.material.icons.Icons.Default.Close,
                     contentDescription = stringResource(R.string.aa_filter_clear),
-                    tint = AppText,
+                    tint = if (glass) Color.White else AppText,
                     modifier = Modifier.size(16.dp),
                 )
             }
@@ -640,13 +647,27 @@ private fun LibraryChipRow(
             val on = chip == chosen
             Text(
                 stringResource(label),
-                color = if (on) com.music.spotui.ui.theme.AppOnAccent else AppText,
+                color = when {
+                    glass && on -> Color.White
+                    glass -> Color.White.copy(alpha = 0.86f)
+                    on -> com.music.spotui.ui.theme.AppOnAccent
+                    else -> AppText
+                },
                 fontSize = 13.sp,
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = if (on) FontWeight.Bold else FontWeight.SemiBold,
                 maxLines = 1,
                 modifier = Modifier
                     .clip(RoundedCornerShape(50))
-                    .background(if (on) com.music.spotui.ui.theme.AppAccent else tone(0xFF2A2A2A))
+                    .then(
+                        if (glass) Modifier.background(
+                            brush = androidx.compose.ui.graphics.Brush.linearGradient(
+                                if (on) listOf(Color.White.copy(alpha = 0.28f), Color.White.copy(alpha = 0.14f))
+                                else listOf(Color.White.copy(alpha = 0.09f), Color.White.copy(alpha = 0.07f)),
+                            ),
+                            shape = RoundedCornerShape(50),
+                        ).border(1.dp, Color.White.copy(alpha = if (on) 0.42f else 0.14f), RoundedCornerShape(50))
+                        else Modifier.background(if (on) com.music.spotui.ui.theme.AppAccent else tone(0xFF2A2A2A)),
+                    )
                     .clickable { onTap(chip) }
                     .padding(horizontal = 14.dp, vertical = 7.dp),
             )

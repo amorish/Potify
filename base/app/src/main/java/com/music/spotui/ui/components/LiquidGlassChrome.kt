@@ -1,9 +1,11 @@
 package com.music.spotui.ui.components
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -16,9 +18,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.myspoti.power.EnergySettings
 import com.music.spotui.data.preferences.AudioauraThemePref
@@ -29,8 +36,8 @@ import com.music.spotui.ui.look.MeshPalette
 import com.music.spotui.ui.theme.AppBackground
 
 /**
- * Restrained Liquid Glass surface modifier for floating pills, mini-player capsule,
- * and modal sheet chrome. Uses crisp 1px specular border and obeys the Glass Tint slider.
+ * Liquid Glass surface modifier matching the HTML reference `.glass-chrome`:
+ * diagonal frosted sheen, crisp 1dp specular hairline border, obeying the Glass Tint slider.
  * Automatically reduces translucency overhead when thermal throttling / saver is active.
  */
 @Composable
@@ -41,17 +48,24 @@ fun Modifier.liquidGlassChrome(
 ): Modifier {
     if (!enabled) return this
     val energy by EnergySettings.state.collectAsState()
-    val tintAlpha = if (energy.policy.lowPower) {
+    val lowPower = energy.policy.lowPower
+    val tint = if (lowPower) {
         AudioauraThemePref.glassTint.coerceAtLeast(0.86f)
     } else {
         AudioauraThemePref.glassTint
     }
-    val fill = (baseTint ?: Color(0xFF14151B)).copy(alpha = tintAlpha)
-    val rimTop = Color.White.copy(alpha = if (energy.policy.lowPower) 0.14f else 0.24f)
-    val rimBottom = Color.White.copy(alpha = 0.06f)
+    val darkBase = (baseTint ?: Color(0xFF0E1218)).copy(alpha = (tint * 0.90f).coerceIn(0.35f, 0.96f))
+    val topSheen = Color.White.copy(alpha = (tint * if (lowPower) 0.14f else 0.24f).coerceIn(0.05f, 0.30f))
+    val rimTop = Color.White.copy(alpha = if (lowPower) 0.14f else 0.22f)
+    val rimBottom = Color.White.copy(alpha = if (lowPower) 0.04f else 0.06f)
     return this
         .clip(shape)
-        .background(fill)
+        .background(
+            brush = Brush.linearGradient(
+                colors = listOf(topSheen, darkBase),
+            ),
+            shape = shape,
+        )
         .border(
             width = 1.dp,
             brush = Brush.verticalGradient(listOf(rimTop, rimBottom)),
@@ -59,10 +73,70 @@ fun Modifier.liquidGlassChrome(
         )
 }
 
+/** Cosmetic Liquid Glass pill chrome matching HTML `.pill-active` / `.pill-inactive`. */
+@Composable
+fun Modifier.liquidGlassPill(
+    active: Boolean,
+    shape: Shape = RoundedCornerShape(50),
+    enabled: Boolean = AudioauraThemePref.isLiquidGlassActive,
+): Modifier {
+    if (!enabled) return this
+    val fill = if (active) {
+        Brush.linearGradient(
+            listOf(Color.White.copy(alpha = 0.28f), Color.White.copy(alpha = 0.14f)),
+        )
+    } else {
+        Brush.linearGradient(
+            listOf(Color.White.copy(alpha = 0.09f), Color.White.copy(alpha = 0.07f)),
+        )
+    }
+    val borderColor = Color.White.copy(alpha = if (active) 0.42f else 0.14f)
+    return this
+        .clip(shape)
+        .background(brush = fill, shape = shape)
+        .border(width = 1.dp, color = borderColor, shape = shape)
+}
+
 object LiquidGlassNavHolder {
     @Composable
     fun Modifier.glassNavPill(enabled: Boolean): Modifier =
         if (enabled) this.liquidGlassChrome(shape = RoundedCornerShape(30.dp), enabled = true) else this
+}
+
+/** Audioaura halo-wave emblem matching the HTML header mark (`#1DB954 → #38BDF8 → #A78BFA`). */
+@Composable
+fun AudioauraHaloMark(
+    modifier: Modifier = Modifier,
+    size: Dp = 20.dp,
+) {
+    Canvas(modifier = modifier.size(size)) {
+        val stroke = this.size.minDimension * 0.085f
+        val radius = (this.size.minDimension - stroke) / 2f
+        drawCircle(
+            brush = Brush.linearGradient(
+                listOf(Color(0xFF1DB954), Color(0xFF38BDF8), Color(0xFFA78BFA)),
+            ),
+            radius = radius,
+            style = Stroke(width = stroke),
+            alpha = 0.92f,
+        )
+        val w = this.size.width
+        val h = this.size.height
+        val wave = Path().apply {
+            moveTo(w * 0.31f, h * 0.50f)
+            lineTo(w * 0.36f, h * 0.50f)
+            lineTo(w * 0.42f, h * 0.35f)
+            lineTo(w * 0.50f, h * 0.65f)
+            lineTo(w * 0.57f, h * 0.44f)
+            lineTo(w * 0.62f, h * 0.50f)
+            lineTo(w * 0.69f, h * 0.50f)
+        }
+        drawPath(
+            path = wave,
+            color = Color.White,
+            style = Stroke(width = stroke * 0.92f, cap = StrokeCap.Round, join = StrokeJoin.Round),
+        )
+    }
 }
 
 /**
@@ -75,18 +149,18 @@ fun LiquidGlassBackdrop(modifier: Modifier = Modifier) {
     val energy by EnergySettings.state.collectAsState()
     val context = LocalContext.current
     val coverUri by Graph.currentSongState.coverUri
-    var primary by remember { mutableStateOf(Palette.cachedFirst(coverUri) ?: Color(0xFF1D2230)) }
-    var secondary by remember { mutableStateOf(Palette.cachedSecond(coverUri) ?: Color(0xFF0E1016)) }
+    var primary by remember { mutableStateOf(Palette.cachedFirst(coverUri) ?: Color(0xFF1A4B5C)) }
+    var secondary by remember { mutableStateOf(Palette.cachedSecond(coverUri) ?: Color(0xFF3B1D38)) }
 
     LaunchedEffect(coverUri) {
         if (coverUri.isBlank()) {
-            primary = Color(0xFF1D2230)
-            secondary = Color(0xFF0E1016)
+            primary = Color(0xFF1A4B5C)
+            secondary = Color(0xFF3B1D38)
             return@LaunchedEffect
         }
         val (first, second) = Palette.warm(context, coverUri)
-        primary = lerp(first, Color(0xFF090A0E), 0.42f)
-        secondary = lerp(second ?: first, Color(0xFF090A0E), 0.65f)
+        primary = lerp(first, Color(0xFF0A0C0F), 0.42f)
+        secondary = lerp(second ?: first, Color(0xFF0A0C0F), 0.62f)
     }
 
     if (energy.policy.lowPower) {
@@ -105,10 +179,10 @@ fun LiquidGlassBackdrop(modifier: Modifier = Modifier) {
         val meshPalette = remember(primary, secondary) {
             MeshPalette(
                 colors = listOf(
-                    Color(0xFF090A0E),
+                    Color(0xFF0A0C0F),
                     primary,
                     secondary,
-                    lerp(primary, Color(0xFF282B36), 0.45f),
+                    lerp(primary, Color(0xFF0F2922), 0.50f),
                 ),
             )
         }
@@ -122,7 +196,7 @@ fun LiquidGlassBackdrop(modifier: Modifier = Modifier) {
             Box(
                 Modifier
                     .fillMaxSize()
-                    .background(Color(0xFF090A0E).copy(alpha = 0.52f)),
+                    .background(Color(0xFF0A0C0F).copy(alpha = 0.50f)),
             )
         }
     }

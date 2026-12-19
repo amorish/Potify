@@ -28,6 +28,8 @@ object ScrobbleSecretStore {
     const val KEY_LASTFM_API_SECRET = "lastfm_api_secret"
     const val KEY_LASTFM_SESSION_KEY = "lastfm_session_key"
     const val KEY_LASTFM_USERNAME = "lastfm_username"
+    /** Optional user-supplied Genius API token (never hardcoded; keyless fallback when empty). */
+    const val KEY_GENIUS_TOKEN = "genius_api_token"
 
     interface SecretCipher {
         fun encrypt(plaintext: ByteArray): Pair<ByteArray, ByteArray>

@@ -14,7 +14,10 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -152,7 +155,7 @@ fun MainBottomNavigation(navController: NavHostController) {
                         modifier = Modifier
                             .fillMaxWidth()
                             .then(
-                                if (glass) Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                if (glass) Modifier.padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 10.dp)
                                 else Modifier
                             )
                             .height(NavBarHeight)
@@ -160,7 +163,8 @@ fun MainBottomNavigation(navController: NavHostController) {
                                 with(com.music.spotui.ui.components.LiquidGlassNavHolder) {
                                     Modifier.glassNavPill(glass)
                                 }
-                            ),
+                            )
+                            .then(if (glass) Modifier.padding(horizontal = 6.dp, vertical = 4.dp) else Modifier),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         TabItems.forEach { item ->
@@ -372,12 +376,23 @@ private fun RowScope.NavBarTab(
     selected: Boolean,
     onClick: () -> Unit,
 ) {
+    val glass = com.music.spotui.data.preferences.AudioauraThemePref.isLiquidGlassActive
     // Spotify's idle grey, lighter than Color.Gray which read as "disabled".
-    val tint = if (selected) AppText else AppMuted
+    val tint = if (selected) {
+        if (glass) Color.White else AppText
+    } else AppMuted
     Box(
         modifier = Modifier
             .weight(1f)
             .fillMaxHeight()
+            .then(
+                if (glass && selected) {
+                    Modifier
+                        .clip(RoundedCornerShape(24.dp))
+                        .background(Color.White.copy(alpha = 0.16f))
+                        .border(1.dp, Color.White.copy(alpha = 0.26f), RoundedCornerShape(24.dp))
+                } else Modifier,
+            )
             .semantics {
                 semanticsSelected = selected
             }

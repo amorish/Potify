@@ -541,6 +541,19 @@ class SearchViewModel constructor(
     }
 
     companion object {
+        @Volatile private var pendingQuery: String? = null
+
+        fun requestQuery(q: String) {
+            val clean = q.trim()
+            if (clean.isNotEmpty()) pendingQuery = clean
+        }
+
+        fun consumePendingQuery(): String? {
+            val q = pendingQuery
+            pendingQuery = null
+            return q
+        }
+
         private const val PREF_NAME = "myspoti_prefs"
         private const val PREF_KEY_SOURCE = "search_source"
         internal const val AUDIOBOOK_PAGE_LIMIT = 20

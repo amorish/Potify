@@ -30,6 +30,8 @@ import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.automirrored.outlined.PlaylistAddCheck
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.outlined.Bedtime
+import androidx.compose.material.icons.outlined.BookmarkAdd
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
@@ -639,6 +641,8 @@ fun LocalAudiobookScreen(navController: NavController, bookId: String) {
     val playingThisBook = playingLocal && LocalPlayer.contextUri == ctxUri
     val bufferingHere = playingThisBook && SongPlayer.isBuffering && !SongPlayer.adPlaying
     var menu by remember { mutableStateOf(false) }
+    var showSleep by remember { mutableStateOf(false) }
+    if (showSleep) com.music.spotui.ui.components.SleepTimerSheet { showSleep = false }
 
     if (menu && book != null) {
         val saved = LocalAudiobookProgress.progress[book.id]
@@ -765,6 +769,48 @@ fun LocalAudiobookScreen(navController: NavController, bookId: String) {
                                 modifier = Modifier.size(44.dp).clip(CircleShape).pressable { menu = true },
                             ) {
                                 Icon(Icons.Default.MoreVert, stringResource(R.string.content_description_context_menu), tint = AppText)
+                            }
+                        }
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
+                        ) {
+                            com.music.spotui.ui.components.SpokenSpeedChip(isAudiobook = true)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .background(tone(0xFF282828))
+                                    .clickable { showSleep = true }
+                                    .padding(horizontal = 11.dp, vertical = 5.dp),
+                            ) {
+                                Icon(Icons.Outlined.Bedtime, null, tint = AppText, modifier = Modifier.size(14.dp))
+                                Spacer(Modifier.width(5.dp))
+                                Text(stringResource(R.string.aa_book_sleep_timer), color = AppText, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                            if (book.chapters.isNotEmpty()) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(50))
+                                        .background(tone(0xFF282828))
+                                        .clickable {
+                                            val ch = book.chapters.getOrElse(resumeIdx) { book.chapters.first() }
+                                            val pos = if (playingThisBook) SongPlayer.getCurrentPosition().coerceAtLeast(0L) else resumePos
+                                            LocalAudiobookProgress.addBookmark(book.id, ch.uri.toString(), ch.title, pos)
+                                            android.widget.Toast.makeText(
+                                                context,
+                                                context.getString(R.string.aa_book_bookmark_added, formatClockTime(pos)),
+                                                android.widget.Toast.LENGTH_SHORT,
+                                            ).show()
+                                        }
+                                        .padding(horizontal = 11.dp, vertical = 5.dp),
+                                ) {
+                                    Icon(Icons.Outlined.BookmarkAdd, null, tint = AppAccent, modifier = Modifier.size(14.dp))
+                                    Spacer(Modifier.width(5.dp))
+                                    Text(stringResource(R.string.aa_book_add_bookmark), color = AppText, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                }
                             }
                         }
                     }

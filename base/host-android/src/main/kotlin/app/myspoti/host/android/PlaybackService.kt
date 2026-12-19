@@ -568,33 +568,45 @@ class PlaybackService : MediaLibraryService() {
                 info.buffering -> Player.STATE_BUFFERING
                 else -> Player.STATE_READY
             }
-            val playlist = if (isRadio || queue.isEmpty()) {
+            val matchedId = if (!isRadio && queue.isNotEmpty() && info != null) {
+                QueueSync.activeRow(queue, activeQueueId, info.title, info.artist)
+            } else {
+                QueueSync.NONE
+            }
+            val matchedIndex = if (matchedId != QueueSync.NONE) queue.indexOfFirst { it.id == matchedId } else -1
+
+            // Always render the active item from NowPlayingInfo (carrying duration, album, content:// URI,
+            // and embedded artwork bytes). If the queue lags metadata, never masquerade as queue row 0.
+            val playlist = if (isRadio || queue.isEmpty() || matchedIndex < 0) {
                 info?.let { listOf(buildPlaylistItem(it)) }.orEmpty()
             } else {
-                queue.map { entry ->
-                    MediaItemData.Builder(entry.id)
-                        .setMediaItem(
-                            MediaItem.Builder()
-                                .setMediaId(entry.id.toString())
-                                .setMediaMetadata(
-                                    MediaMetadata.Builder()
-                                        .setTitle(entry.title)
-                                        .setArtist(entry.artist)
-                                        .setArtworkUri(entry.iconUri?.let(Uri::parse))
-                                        .setIsBrowsable(false)
-                                        .setIsPlayable(true)
-                                        .build(),
-                                )
-                                .build(),
-                        )
-                        .build()
+                queue.mapIndexed { idx, entry ->
+                    if (idx == matchedIndex && info != null) {
+                        buildPlaylistItem(info, uidOverride = entry.id)
+                    } else {
+                        MediaItemData.Builder(entry.id)
+                            .setMediaItem(
+                                MediaItem.Builder()
+                                    .setMediaId(entry.id.toString())
+                                    .setMediaMetadata(
+                                        MediaMetadata.Builder()
+                                            .setTitle(entry.title)
+                                            .setArtist(entry.artist)
+                                            .setArtworkUri(entry.iconUri?.let(Uri::parse))
+                                            .setIsBrowsable(false)
+                                            .setIsPlayable(true)
+                                            .build(),
+                                    )
+                                    .build(),
+                            )
+                            .build()
+                    }
                 }
             }
-            val activeIndex = if (isRadio || queue.isEmpty()) {
-                if (playlist.isNotEmpty()) 0 else C.INDEX_UNSET
-            } else {
-                val matchedId = QueueSync.activeRow(queue, activeQueueId, info?.title.orEmpty(), info?.artist.orEmpty())
-                playlist.indexOfFirst { it.uid == matchedId }.takeIf { it >= 0 } ?: 0
+            val activeIndex = when {
+                playlist.isEmpty() -> C.INDEX_UNSET
+                matchedIndex >= 0 && !isRadio && queue.isNotEmpty() -> matchedIndex
+                else -> 0
             }
 
             val repeat = when (info?.repeatMode ?: 0) {
@@ -602,7 +614,7 @@ class PlaybackService : MediaLibraryService() {
                 1 -> Player.REPEAT_MODE_ALL
                 else -> Player.REPEAT_MODE_OFF
             }
-            val speed = if (isSpoken) (info?.speed ?: 1f).coerceIn(0.5f, 3.5f) else 1f
+            val speed = if (isSpoken) info.speed.coerceIn(0.5f, 3.5f) else 1f
             val basePos = info?.positionMs ?: 0L
             val snapshotAt = publishedAt
             val posSupplier = PositionSupplier {
@@ -639,21 +651,22 @@ class PlaybackService : MediaLibraryService() {
                 .build()
         }
 
-        private fun buildPlaylistItem(info: NowPlayingInfo): MediaItemData {
+        private fun buildPlaylistItem(info: NowPlayingInfo, uidOverride: Any? = null): MediaItemData {
+            val normalizedCover = info.coverUrl?.let(Covers::large)
             val md = MediaMetadata.Builder()
                 .setTitle(info.title)
                 .setArtist(info.artist)
                 .setAlbumTitle(info.album)
                 .setArtworkUri(info.coverUrl?.takeIf { it.startsWith("content://") }?.let(Uri::parse))
                 .setArtworkData(
-                    coverBytes.takeIf { info.coverUrl == lastCoverUrl && it != null },
+                    coverBytes.takeIf { normalizedCover == lastCoverUrl && it != null },
                     MediaMetadata.PICTURE_TYPE_FRONT_COVER,
                 )
                 .setIsBrowsable(false)
                 .setIsPlayable(true)
                 .build()
             val item = MediaItem.Builder()
-                .setMediaId(info.id.ifBlank { RESUME_ID })
+                .setMediaId(uidOverride?.toString() ?: info.id.ifBlank { RESUME_ID })
                 .setMediaMetadata(md)
                 .build()
             val durationUs = if (info.durationMs > 0L && info.mediaType != AutoMediaType.LIVE_RADIO) {
@@ -661,7 +674,7 @@ class PlaybackService : MediaLibraryService() {
             } else {
                 C.TIME_UNSET
             }
-            return MediaItemData.Builder(info.id.ifBlank { RESUME_ID })
+            return MediaItemData.Builder(uidOverride ?: info.id.ifBlank { RESUME_ID })
                 .setMediaItem(item)
                 .setDurationUs(durationUs)
                 .build()
@@ -1053,12 +1066,18 @@ class PlaybackService : MediaLibraryService() {
         }
     }
 
+    private fun runOnMain(block: () -> Unit) {
+        if (Looper.myLooper() == Looper.getMainLooper()) block() else handler.post(block)
+    }
+
     private fun setRemote(remote: Boolean, volume: Int) {
-        val changed = remote != playingRemote
-        playingRemote = remote
-        remoteVolume = volume.coerceIn(0, 100)
-        if (changed) updateLocks(current)
-        player.sync()
+        runOnMain {
+            val changed = remote != playingRemote
+            playingRemote = remote
+            remoteVolume = volume.coerceIn(0, 100)
+            if (changed) updateLocks(current)
+            player.sync()
+        }
     }
 
     private fun callerUidMatchesPackage(controller: MediaSession.ControllerInfo): Boolean {
@@ -1311,15 +1330,19 @@ class PlaybackService : MediaLibraryService() {
                 if (!info.positionJumpedFrom(shown, now - publishedAt)) return
                 published = info
                 publishedAt = now
-                svc.player.sync()
-                svc.updateLocks(info)
+                svc.runOnMain {
+                    svc.player.sync()
+                    svc.updateLocks(info)
+                }
                 return
             }
             published = info
             publishedAt = now
-            svc.apply(info)
-            svc.show(info)
-            if (info.makesSound && !svc.foreground) svc.ensureStarted()
+            svc.runOnMain {
+                svc.apply(info)
+                svc.show(info)
+                if (info.makesSound && !svc.foreground) svc.ensureStarted()
+            }
         }
 
         fun updateQueue(title: String?, items: List<QueueEntry>, activeId: Long?) {
@@ -1328,7 +1351,7 @@ class PlaybackService : MediaLibraryService() {
             queue = items
             queueTitle = title
             activeQueueId = active
-            instance?.player?.sync()
+            instance?.let { svc -> svc.runOnMain { svc.player.sync() } }
         }
 
         fun end() {
@@ -1338,11 +1361,13 @@ class PlaybackService : MediaLibraryService() {
             queueTitle = null
             activeQueueId = -1L
             instance?.let { svc ->
-                svc.handler.removeCallbacksAndMessages(null)
-                ServiceCompat.stopForeground(svc, ServiceCompat.STOP_FOREGROUND_REMOVE)
-                svc.foreground = false
-                svc.player.sync()
-                svc.stopSelf()
+                svc.runOnMain {
+                    svc.handler.removeCallbacksAndMessages(null)
+                    ServiceCompat.stopForeground(svc, ServiceCompat.STOP_FOREGROUND_REMOVE)
+                    svc.foreground = false
+                    svc.player.sync()
+                    svc.stopSelf()
+                }
             }
         }
 

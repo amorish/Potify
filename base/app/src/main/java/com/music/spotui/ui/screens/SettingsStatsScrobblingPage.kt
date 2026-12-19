@@ -3,6 +3,11 @@ package com.music.spotui.ui.screens
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -189,48 +194,54 @@ internal fun SettingsStatsScrobblingPage() {
             checked = ScrobbleManager.listenBrainzEnabled,
             onChecked = { ScrobbleManager.setListenBrainzEnabled(ctx, it) },
         )
-        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
-            OutlinedTextField(
-                value = lbTokenInput,
-                onValueChange = { lbTokenInput = it },
-                singleLine = true,
-                visualTransformation = PasswordVisualTransformation(),
-                label = { Text(stringResource(R.string.aa_scrobble_lb_token_hint)) },
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(
-                    enabled = !busy && lbTokenInput.isNotBlank(),
-                    colors = ButtonDefaults.buttonColors(containerColor = AppAccent, contentColor = AppOnAccent),
-                    shape = RoundedCornerShape(50),
-                    onClick = {
-                        busy = true
-                        val token = lbTokenInput.trim()
-                        scope.launch {
-                            val res = ScrobbleManager.validateListenBrainzToken(token)
-                            busy = false
-                            res.onSuccess { user ->
-                                ScrobbleSecretStore.put(ScrobbleSecretStore.KEY_LB_TOKEN, token)
-                                lbConfigured = true
-                                lbTokenInput = ""
-                                statusText = "ListenBrainz connected ($user)"
-                            }.onFailure {
-                                statusText = it.message ?: "ListenBrainz validation failed"
-                            }
-                        }
-                    },
-                ) { Text(stringResource(R.string.aa_scrobble_save_test)) }
-                if (lbConfigured) {
-                    OutlinedButton(
+        AnimatedVisibility(
+            visible = ScrobbleManager.listenBrainzEnabled,
+            enter = expandVertically() + fadeIn(),
+            exit = shrinkVertically() + fadeOut(),
+        ) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
+                OutlinedTextField(
+                    value = lbTokenInput,
+                    onValueChange = { lbTokenInput = it },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    label = { Text(stringResource(R.string.aa_scrobble_lb_token_hint)) },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        enabled = !busy && lbTokenInput.isNotBlank(),
+                        colors = ButtonDefaults.buttonColors(containerColor = AppAccent, contentColor = AppOnAccent),
                         shape = RoundedCornerShape(50),
                         onClick = {
-                            ScrobbleSecretStore.clear(ScrobbleSecretStore.KEY_LB_TOKEN)
-                            ScrobbleManager.setListenBrainzEnabled(ctx, false)
-                            lbConfigured = false
-                            statusText = "ListenBrainz token cleared"
+                            busy = true
+                            val token = lbTokenInput.trim()
+                            scope.launch {
+                                val res = ScrobbleManager.validateListenBrainzToken(token)
+                                busy = false
+                                res.onSuccess { user ->
+                                    ScrobbleSecretStore.put(ScrobbleSecretStore.KEY_LB_TOKEN, token)
+                                    lbConfigured = true
+                                    lbTokenInput = ""
+                                    statusText = "ListenBrainz connected ($user)"
+                                }.onFailure {
+                                    statusText = it.message ?: "ListenBrainz validation failed"
+                                }
+                            }
                         },
-                    ) { Text(stringResource(R.string.aa_scrobble_clear)) }
+                    ) { Text(stringResource(R.string.aa_scrobble_save_test)) }
+                    if (lbConfigured) {
+                        OutlinedButton(
+                            shape = RoundedCornerShape(50),
+                            onClick = {
+                                ScrobbleSecretStore.clear(ScrobbleSecretStore.KEY_LB_TOKEN)
+                                ScrobbleManager.setListenBrainzEnabled(ctx, false)
+                                lbConfigured = false
+                                statusText = "ListenBrainz token cleared"
+                            },
+                        ) { Text(stringResource(R.string.aa_scrobble_clear)) }
+                    }
                 }
             }
         }
@@ -244,78 +255,84 @@ internal fun SettingsStatsScrobblingPage() {
             checked = ScrobbleManager.lastFmEnabled,
             onChecked = { ScrobbleManager.setLastFmEnabled(ctx, it) },
         )
-        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
-            OutlinedTextField(
-                value = fmApiKey,
-                onValueChange = { fmApiKey = it },
-                singleLine = true,
-                label = { Text(stringResource(R.string.aa_scrobble_lastfm_key_hint)) },
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Spacer(Modifier.height(6.dp))
-            OutlinedTextField(
-                value = fmApiSecret,
-                onValueChange = { fmApiSecret = it },
-                singleLine = true,
-                visualTransformation = PasswordVisualTransformation(),
-                label = { Text(stringResource(R.string.aa_scrobble_lastfm_secret_hint)) },
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Spacer(Modifier.height(6.dp))
-            OutlinedTextField(
-                value = fmUser,
-                onValueChange = { fmUser = it },
-                singleLine = true,
-                label = { Text(stringResource(R.string.aa_scrobble_lastfm_user_hint)) },
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Spacer(Modifier.height(6.dp))
-            OutlinedTextField(
-                value = fmPass,
-                onValueChange = { fmPass = it },
-                singleLine = true,
-                visualTransformation = PasswordVisualTransformation(),
-                label = { Text(stringResource(R.string.aa_scrobble_lastfm_pass_hint)) },
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(
-                    enabled = !busy && fmApiKey.isNotBlank() && fmApiSecret.isNotBlank() && fmUser.isNotBlank() && fmPass.isNotBlank(),
-                    colors = ButtonDefaults.buttonColors(containerColor = AppAccent, contentColor = AppOnAccent),
-                    shape = RoundedCornerShape(50),
-                    onClick = {
-                        busy = true
-                        scope.launch {
-                            val res = ScrobbleManager.authenticateLastFm(fmApiKey, fmApiSecret, fmUser, fmPass)
-                            busy = false
-                            res.onSuccess { name ->
-                                fmConfigured = true
-                                fmUser = name
-                                fmApiKey = ""
-                                fmApiSecret = ""
-                                fmPass = ""
-                                statusText = "Last.fm connected ($name)"
-                            }.onFailure {
-                                statusText = it.message ?: "Last.fm auth failed"
-                            }
-                        }
-                    },
-                ) { Text(stringResource(R.string.aa_scrobble_sign_in)) }
-                if (fmConfigured) {
-                    OutlinedButton(
+        AnimatedVisibility(
+            visible = ScrobbleManager.lastFmEnabled,
+            enter = expandVertically() + fadeIn(),
+            exit = shrinkVertically() + fadeOut(),
+        ) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
+                OutlinedTextField(
+                    value = fmApiKey,
+                    onValueChange = { fmApiKey = it },
+                    singleLine = true,
+                    label = { Text(stringResource(R.string.aa_scrobble_lastfm_key_hint)) },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(6.dp))
+                OutlinedTextField(
+                    value = fmApiSecret,
+                    onValueChange = { fmApiSecret = it },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    label = { Text(stringResource(R.string.aa_scrobble_lastfm_secret_hint)) },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(6.dp))
+                OutlinedTextField(
+                    value = fmUser,
+                    onValueChange = { fmUser = it },
+                    singleLine = true,
+                    label = { Text(stringResource(R.string.aa_scrobble_lastfm_user_hint)) },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(6.dp))
+                OutlinedTextField(
+                    value = fmPass,
+                    onValueChange = { fmPass = it },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    label = { Text(stringResource(R.string.aa_scrobble_lastfm_pass_hint)) },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        enabled = !busy && fmApiKey.isNotBlank() && fmApiSecret.isNotBlank() && fmUser.isNotBlank() && fmPass.isNotBlank(),
+                        colors = ButtonDefaults.buttonColors(containerColor = AppAccent, contentColor = AppOnAccent),
                         shape = RoundedCornerShape(50),
                         onClick = {
-                            ScrobbleSecretStore.clear(ScrobbleSecretStore.KEY_LASTFM_API_KEY)
-                            ScrobbleSecretStore.clear(ScrobbleSecretStore.KEY_LASTFM_API_SECRET)
-                            ScrobbleSecretStore.clear(ScrobbleSecretStore.KEY_LASTFM_SESSION_KEY)
-                            ScrobbleSecretStore.clear(ScrobbleSecretStore.KEY_LASTFM_USERNAME)
-                            ScrobbleManager.setLastFmEnabled(ctx, false)
-                            fmConfigured = false
-                            fmUser = ""
-                            statusText = "Last.fm credentials cleared"
+                            busy = true
+                            scope.launch {
+                                val res = ScrobbleManager.authenticateLastFm(fmApiKey, fmApiSecret, fmUser, fmPass)
+                                busy = false
+                                res.onSuccess { name ->
+                                    fmConfigured = true
+                                    fmUser = name
+                                    fmApiKey = ""
+                                    fmApiSecret = ""
+                                    fmPass = ""
+                                    statusText = "Last.fm connected ($name)"
+                                }.onFailure {
+                                    statusText = it.message ?: "Last.fm auth failed"
+                                }
+                            }
                         },
-                    ) { Text(stringResource(R.string.aa_scrobble_clear)) }
+                    ) { Text(stringResource(R.string.aa_scrobble_sign_in)) }
+                    if (fmConfigured) {
+                        OutlinedButton(
+                            shape = RoundedCornerShape(50),
+                            onClick = {
+                                ScrobbleSecretStore.clear(ScrobbleSecretStore.KEY_LASTFM_API_KEY)
+                                ScrobbleSecretStore.clear(ScrobbleSecretStore.KEY_LASTFM_API_SECRET)
+                                ScrobbleSecretStore.clear(ScrobbleSecretStore.KEY_LASTFM_SESSION_KEY)
+                                ScrobbleSecretStore.clear(ScrobbleSecretStore.KEY_LASTFM_USERNAME)
+                                ScrobbleManager.setLastFmEnabled(ctx, false)
+                                fmConfigured = false
+                                fmUser = ""
+                                statusText = "Last.fm credentials cleared"
+                            },
+                        ) { Text(stringResource(R.string.aa_scrobble_clear)) }
+                    }
                 }
             }
         }

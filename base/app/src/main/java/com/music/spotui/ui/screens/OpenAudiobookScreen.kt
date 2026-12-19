@@ -33,7 +33,9 @@ import androidx.compose.material.icons.automirrored.outlined.PlaylistAddCheck
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.outlined.Bedtime
 import androidx.compose.material.icons.outlined.Bookmark
+import androidx.compose.material.icons.outlined.BookmarkAdd
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Delete
@@ -131,6 +133,8 @@ fun OpenAudiobookScreen(navController: NavController, bookId: String) {
     val playingThisBook = playingLocal && LocalPlayer.contextUri == ctxUri
     val bufferingHere = playingThisBook && SongPlayer.isBuffering && !SongPlayer.adPlaying
     var menu by remember { mutableStateOf(false) }
+    var showSleep by remember { mutableStateOf(false) }
+    if (showSleep) com.music.spotui.ui.components.SleepTimerSheet { showSleep = false }
 
     val downloadState = OpenAudiobookStore.states[bookId]
     val isDownloaded = OpenAudiobookStore.savedIds[bookId] == true ||
@@ -344,6 +348,51 @@ fun OpenAudiobookScreen(navController: NavController, bookId: String) {
                                 Icon(Icons.Default.MoreVert, stringResource(R.string.content_description_context_menu), tint = AppText)
                             }
                         }
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
+                        ) {
+                            com.music.spotui.ui.components.SpokenSpeedChip(isAudiobook = true)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .background(tone(0xFF282828))
+                                    .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(50))
+                                    .clickable { showSleep = true }
+                                    .padding(horizontal = 11.dp, vertical = 5.dp),
+                            ) {
+                                Icon(Icons.Outlined.Bedtime, null, tint = AppText, modifier = Modifier.size(14.dp))
+                                Spacer(Modifier.width(5.dp))
+                                Text(stringResource(R.string.aa_book_sleep_timer), color = AppText, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                            if (currentBook.chapters.isNotEmpty()) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(50))
+                                        .background(tone(0xFF282828))
+                                        .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(50))
+                                        .clickable {
+                                            val ch = currentBook.chapters.getOrElse(resumeIdx) { currentBook.chapters.first() }
+                                            val pos = if (playingThisBook) SongPlayer.getCurrentPosition().coerceAtLeast(0L) else resumePos
+                                            val uri = ch.localFilePath?.let { android.net.Uri.fromFile(java.io.File(it)).toString() } ?: ch.streamUrl
+                                            LocalAudiobookProgress.addBookmark(currentBook.id, uri, ch.title, pos)
+                                            android.widget.Toast.makeText(
+                                                context,
+                                                context.getString(R.string.aa_book_bookmark_added, formatClockTime(pos)),
+                                                android.widget.Toast.LENGTH_SHORT,
+                                            ).show()
+                                        }
+                                        .padding(horizontal = 11.dp, vertical = 5.dp),
+                                ) {
+                                    Icon(Icons.Outlined.BookmarkAdd, null, tint = AppAccent, modifier = Modifier.size(14.dp))
+                                    Spacer(Modifier.width(5.dp))
+                                    Text(stringResource(R.string.aa_book_add_bookmark), color = AppText, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                }
+                            }
+                        }
                         if (OpenAudiobookStore.canDownload(currentBook)) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
@@ -451,6 +500,33 @@ fun OpenAudiobookScreen(navController: NavController, bookId: String) {
 
                 if (loading && currentBook.chapters.isEmpty()) {
                     item(key = "loading-ch") { Loader() }
+                } else if (currentBook.chapters.isEmpty()) {
+                    item(key = "empty-ch-retry") {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 10.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(tone(0xFF1F1F24))
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.aa_chapters_load_error),
+                                color = AppMuted,
+                                fontSize = 13.sp,
+                                modifier = Modifier.weight(1f).padding(end = 10.dp),
+                            )
+                            Text(
+                                text = stringResource(R.string.aa_retry),
+                                color = AppAccent,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.pressable(0.92f) { reload() },
+                            )
+                        }
+                    }
                 } else if (currentBook.chapters.isNotEmpty()) {
                     item(key = "ch-hdr") {
                         Text(

@@ -26,6 +26,10 @@ object AppIconPref {
         DEFAULT(".ui.LauncherGreen", R.string.app_icon_default, R.drawable.ic_launcher_foreground, isVectorFg = true),
         OG(".ui.LauncherOg", R.string.app_icon_og, R.drawable.ic_icon_preview_og),
         MINIMALISTIC(".ui.LauncherMinimalistic", R.string.app_icon_minimalistic, R.drawable.ic_icon_preview_minimalistic),
+        BLUE(".ui.LauncherBlue", R.string.app_icon_blue, R.drawable.ic_launcher_foreground_blue, isVectorFg = true),
+        ORANGE(".ui.LauncherOrange", R.string.app_icon_orange, R.drawable.ic_launcher_foreground_orange, isVectorFg = true),
+        PINK(".ui.LauncherPink", R.string.app_icon_pink, R.drawable.ic_launcher_foreground_pink, isVectorFg = true),
+        PURPLE(".ui.LauncherPurple", R.string.app_icon_purple, R.drawable.ic_launcher_foreground_purple, isVectorFg = true),
     }
 
     private fun component(context: Context, variant: Variant): ComponentName =

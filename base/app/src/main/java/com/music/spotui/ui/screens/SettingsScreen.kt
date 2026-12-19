@@ -334,16 +334,22 @@ fun SettingsScreen(
                     onClick = { activeCategory = TAB_SOURCES },
                 )
                 SettingsCategoryRow(
+                    icon = Icons.Outlined.Brush,
+                    title = stringResource(R.string.settings_tab_appearance),
+                    subtitle = stringResource(R.string.settings_cat_appearance_summary),
+                    onClick = { activeCategory = TAB_LOOK },
+                )
+                SettingsCategoryRow(
                     icon = Icons.Outlined.PlayCircle,
                     title = stringResource(R.string.settings_section_playback),
                     subtitle = stringResource(R.string.settings_cat_playback_summary),
                     onClick = { activeCategory = 0 },
                 )
                 SettingsCategoryRow(
-                    icon = Icons.Outlined.Brush,
-                    title = stringResource(R.string.settings_tab_appearance),
-                    subtitle = stringResource(R.string.settings_cat_appearance_summary),
-                    onClick = { activeCategory = TAB_LOOK },
+                    iconRes = R.drawable.ic_library_big,
+                    title = stringResource(R.string.settings_section_library),
+                    subtitle = stringResource(R.string.settings_cat_library_summary),
+                    onClick = { activeCategory = TAB_LIBRARY },
                 )
                 SettingsCategoryRow(
                     icon = Icons.Outlined.Mic,
@@ -356,12 +362,6 @@ fun SettingsScreen(
                     title = stringResource(R.string.settings_section_downloads),
                     subtitle = stringResource(R.string.settings_cat_downloads_summary),
                     onClick = { activeCategory = TAB_DOWNLOADS },
-                )
-                SettingsCategoryRow(
-                    iconRes = R.drawable.ic_library_big,
-                    title = stringResource(R.string.settings_section_library),
-                    subtitle = stringResource(R.string.settings_cat_library_summary),
-                    onClick = { activeCategory = TAB_LIBRARY },
                 )
                 SettingsCategoryRow(
                     icon = Icons.AutoMirrored.Outlined.ShowChart,
@@ -751,6 +751,61 @@ fun SettingsScreen(
                         com.music.spotui.data.api.LyricsApi.bumpSources()
                     },
                 )
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = com.music.spotui.data.preferences.GeniusPref.on,
+                    enter = androidx.compose.animation.expandVertically() + androidx.compose.animation.fadeIn(),
+                    exit = androidx.compose.animation.shrinkVertically() + androidx.compose.animation.fadeOut(),
+                ) {
+                    var tokenInput by remember { mutableStateOf("") }
+                    var hasToken by remember {
+                        mutableStateOf(
+                            runCatching {
+                                com.music.spotui.data.scrobble.ScrobbleSecretStore.has(
+                                    com.music.spotui.data.scrobble.ScrobbleSecretStore.KEY_GENIUS_TOKEN,
+                                )
+                            }.getOrDefault(false),
+                        )
+                    }
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
+                        androidx.compose.material3.OutlinedTextField(
+                            value = tokenInput,
+                            onValueChange = { tokenInput = it },
+                            singleLine = true,
+                            visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                            label = { Text(stringResource(R.string.aa_genius_token_title)) },
+                            placeholder = { Text(stringResource(R.string.aa_genius_token_hint)) },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Row(
+                            horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.padding(top = 8.dp),
+                        ) {
+                            androidx.compose.material3.Button(
+                                enabled = tokenInput.isNotBlank(),
+                                onClick = {
+                                    com.music.spotui.data.scrobble.ScrobbleSecretStore.put(
+                                        com.music.spotui.data.scrobble.ScrobbleSecretStore.KEY_GENIUS_TOKEN,
+                                        tokenInput.trim(),
+                                    )
+                                    hasToken = true
+                                    tokenInput = ""
+                                    android.widget.Toast.makeText(ctx, R.string.aa_genius_token_saved, android.widget.Toast.LENGTH_SHORT).show()
+                                },
+                            ) { Text(stringResource(R.string.aa_theme_apply)) }
+                            if (hasToken) {
+                                androidx.compose.material3.OutlinedButton(
+                                    onClick = {
+                                        com.music.spotui.data.scrobble.ScrobbleSecretStore.clear(
+                                            com.music.spotui.data.scrobble.ScrobbleSecretStore.KEY_GENIUS_TOKEN,
+                                        )
+                                        hasToken = false
+                                        android.widget.Toast.makeText(ctx, R.string.aa_genius_token_cleared, android.widget.Toast.LENGTH_SHORT).show()
+                                    },
+                                ) { Text(stringResource(R.string.aa_scrobble_clear)) }
+                            }
+                        }
+                    }
+                }
                 SettingsCardDivider()
                 OptionRow(
                     label = stringResource(R.string.settings_lyrics_keep_awake_title),
@@ -847,13 +902,6 @@ fun SettingsScreen(
             if (tab == TAB_LOOK) {
             Section(R.string.settings_section_display)
             SettingsCard {
-                OptionRow(
-                    label = stringResource(R.string.settings_amoled_theme),
-                    detail = stringResource(R.string.settings_amoled_theme_subtitle),
-                    checked = energy.blackPreference,
-                    onChecked = app.myspoti.power.EnergySettings::setBlackBackground,
-                )
-                SettingsCardDivider()
                 OptionRow(
                     label = stringResource(R.string.settings_item_canvas_title),
                     detail = stringResource(if (energy.policy.saverEnabled) R.string.energy_saver_summary else R.string.video_settings_canvas_subtitle),
@@ -952,8 +1000,6 @@ fun SettingsScreen(
                 WallpaperLink(onOpen = { sub = SUB_WALLPAPER })
                 SettingsCardDivider()
                 ThemesLink(onOpen = { sub = SUB_THEMES })
-                SettingsCardDivider()
-                AppIconRow()
             }
             Section(R.string.settings_section_system_display)
             SettingsCard {
@@ -1462,6 +1508,26 @@ private fun TransitionsRow() {
         }
         Spacer(Modifier.height(14.dp))
         SettingsCard {
+            SettingsNavRow(
+                title = stringResource(R.string.aa_spotify_automix_handoff_title),
+                detail = stringResource(R.string.aa_spotify_automix_handoff_detail),
+                onClick = {
+                    val npUri = com.music.spotui.di.SongPlayer.nowPlaying.value.contextUri
+                        .ifBlank { com.music.spotui.di.SongPlayer.nowPlaying.value.uri }
+                    val intent = if (npUri.startsWith("spotify:")) {
+                        android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(npUri))
+                            .setPackage("com.spotify.music")
+                            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                    } else {
+                        ctx.packageManager.getLaunchIntentForPackage("com.spotify.music")
+                    }
+                    val ok = intent != null && runCatching { ctx.startActivity(intent) }.isSuccess
+                    if (!ok) {
+                        android.widget.Toast.makeText(ctx, R.string.aa_spotify_automix_handoff_missing, android.widget.Toast.LENGTH_SHORT).show()
+                    }
+                },
+            )
+            SettingsCardDivider()
             AutoMixDiagnosticsPanel()
             SettingsCardDivider()
             AutoMixCacheRow()
@@ -1669,7 +1735,7 @@ private fun LyricsAnimationRow() {
 }
 
 @Composable
-private fun AppIconRow() {
+internal fun AppIconRow() {
     val ctx = androidx.compose.ui.platform.LocalContext.current
     var selected by remember { mutableStateOf(com.music.spotui.data.preferences.AppIconPref.current(ctx)) }
     var restartPrompt by remember { mutableStateOf<com.music.spotui.data.preferences.AppIconPref.Variant?>(null) }

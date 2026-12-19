@@ -133,6 +133,11 @@ fun SumUpSearchScreen(
     val context = LocalContext.current
 
     val text = searchViewModel.query
+    LaunchedEffect(Unit) {
+        SearchViewModel.consumePendingQuery()?.let { pending ->
+            searchViewModel.search(pending)
+        }
+    }
     // Recents are the *items opened from results* (songs/artists/albums), not the
     // typed queries, and only appear once the user taps into the search bar.
     var searchFocused by remember { mutableStateOf(false) }

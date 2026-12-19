@@ -33,4 +33,20 @@ class NowPlayingWidgetTest {
             assertNotNull(inflated)
         }
     }
+
+    @Test
+    fun resolvesSpotifyAndLocalCoverUris() {
+        org.junit.Assert.assertEquals(
+            "https://i.scdn.co/image/abc123",
+            NowPlayingWidget.resolveCoverUrl("spotify:image:abc123"),
+        )
+        org.junit.Assert.assertEquals(
+            "https://mosaic.scdn.co/640/aabb",
+            NowPlayingWidget.resolveCoverUrl("spotify:mosaic:aa:bb"),
+        )
+        org.junit.Assert.assertEquals(
+            "content://media/external/audio/albumart/7",
+            NowPlayingWidget.resolveCoverUrl("content://media/external/audio/albumart/7"),
+        )
+    }
 }

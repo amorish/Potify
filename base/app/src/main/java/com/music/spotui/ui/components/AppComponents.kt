@@ -345,11 +345,11 @@ fun MiniPlayer() {
             }
             // Where the full player rises from and sinks back to.
             .onGloballyPositioned { com.music.spotui.ui.navigation.PlayerSheet.miniTop = it.boundsInWindow().top }
-            .padding(horizontal = 8.dp)
-            .clip(RoundedCornerShape(if (glass) 18.dp else 8.dp))
+            .padding(horizontal = if (glass) 12.dp else 8.dp)
+            .clip(RoundedCornerShape(if (glass) 26.dp else 8.dp))
             .then(
                 if (glass) Modifier.liquidGlassChrome(
-                    shape = RoundedCornerShape(18.dp),
+                    shape = RoundedCornerShape(26.dp),
                     baseTint = blend?.let { androidx.compose.ui.graphics.lerp(outgoingTint, animatedTint, it.progress()) } ?: animatedTint,
                     enabled = true,
                 )
@@ -385,7 +385,7 @@ fun MiniPlayer() {
                     label = "miniSong",
                 ) { m ->
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                    Box(Modifier.size(40.dp).clip(RoundedCornerShape(4.dp))) {
+                    Box(Modifier.size(40.dp).clip(RoundedCornerShape(if (glass) 8.dp else 4.dp))) {
                         GlideImage(
                             modifier = Modifier.size(40.dp),
                             model = m.cover,
@@ -400,13 +400,18 @@ fun MiniPlayer() {
                     val remote = SongPlayer.activeDevice.value
                     Column(modifier = Modifier.padding(start = 12.dp, end = 8.dp)
                         .graphicsLayer { alpha = if (page == 1) blend?.wordsAlpha() ?: 1f else 1f }) {
-                        if (remote == null) {
+                        if (adPlaying) {
                             Text(
-                                text = if (adPlaying) stringResource(R.string.ad_playing) else (m.title), color = Color.White, fontSize = 13.sp, lineHeight = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                text = stringResource(R.string.ad_playing), color = Color.White, fontSize = 13.sp, lineHeight = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                modifier = Modifier.titleMarquee(iterations = 1),
+                            )
+                        } else if (remote == null) {
+                            Text(
+                                text = m.title, color = Color.White, fontSize = 13.sp, lineHeight = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                                 // Once per song then rests: the mini player is always on screen.
                                 modifier = Modifier.titleMarquee(iterations = 1),
                             )
-                            if (!adPlaying) Text(
+                            Text(
                                 text = m.singer,
                                 color = Color.White.copy(alpha = 0.7f),
                                 fontSize = 13.sp,
@@ -487,11 +492,16 @@ fun MiniPlayer() {
                 .graphicsLayer()
         ) {
             frame.value
+            val isLiveOrAd = SongPlayer.adPlaying || com.music.spotui.radio.RadioPlayer.isActive()
             val o = blend?.takeIf { it.outgoingWords }
-            val dur = (o?.song?.durationMs ?: SongPlayer.getDuration()).toFloat()
+            val dur = if (isLiveOrAd) 0f else (o?.song?.durationMs ?: SongPlayer.getDuration()).toFloat()
             val p = if (dur > 0f) ((o?.positionMs() ?: SongPlayer.getCurrentPosition()) / dur).coerceIn(0f, 1f) else 0f
             drawRect(Color.White.copy(alpha = 0.25f))
-            drawRect(Color.White, size = size.copy(width = size.width * p))
+            if (isLiveOrAd && com.music.spotui.radio.RadioPlayer.isActive() && !SongPlayer.adPlaying) {
+                drawRect(Color(0xFFEF4444).copy(alpha = 0.85f), size = size)
+            } else {
+                drawRect(Color.White, size = size.copy(width = size.width * p))
+            }
         }
     }
 }

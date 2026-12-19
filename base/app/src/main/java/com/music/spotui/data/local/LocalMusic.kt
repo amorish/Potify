@@ -93,10 +93,6 @@ object LocalMusic {
     @Volatile private var cache: List<LocalTrack>? = null
     @Volatile private var safCache: Pair<String, List<LocalTrack>>? = null
 
-    private val audiobookPathRegex = Regex(
-        """(?i)(audiobooks?|audio ?books?|livres? audio|hörbücher|hörbuch|audiolibros?|audiolibri)"""
-    )
-
     private val audioExtensions = setOf(
         "mp3", "m4a", "m4b", "flac", "ogg", "opus", "wav", "aac", "wma", "alac", "aiff", "aif", "webm", "3gp", "amr",
     )
@@ -106,14 +102,8 @@ object LocalMusic {
         safCache = null
     }
 
-    internal fun isAudiobookFile(folder: String, fileName: String, isAudiobookFlag: Boolean): Boolean {
-        if (isAudiobookFlag) return true
-        if (fileName.endsWith(".m4b", ignoreCase = true)) return true
-        return folder.split('/').any { seg ->
-            val clean = seg.trim()
-            clean.isNotEmpty() && audiobookPathRegex.matches(clean)
-        }
-    }
+    internal fun isAudiobookFile(folder: String, fileName: String, isAudiobookFlag: Boolean): Boolean =
+        SpokenWordClassifier.isLocalAudiobook(folder, fileName, isAudiobookFlag)
 
     internal fun folderKeyOf(track: LocalTrack): String = track.folderKey.ifBlank { track.folder }
 

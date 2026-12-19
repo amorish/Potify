@@ -46,6 +46,19 @@ object SpokenWordClassifier {
     fun isAudiobook(entry: LibraryEntry): Boolean =
         isAudiobook(uri = entry.uri, spotifyId = entry.spotifyId)
 
+    private val localAudiobookPathRegex = Regex(
+        """(?i)(audiobooks?|audio ?books?|livres? audio|hörbücher|hörbuch|audiolibros?|audiolibri)"""
+    )
+
+    fun isLocalAudiobook(folder: String, fileName: String, isAudiobookFlag: Boolean = false): Boolean {
+        if (isAudiobookFlag) return true
+        if (fileName.endsWith(".m4b", ignoreCase = true)) return true
+        return folder.split('/').any { seg ->
+            val clean = seg.trim()
+            clean.isNotEmpty() && localAudiobookPathRegex.matches(clean)
+        }
+    }
+
     fun isAudiobook(song: SongsModel): Boolean =
         song.isChapter || isAudiobook(
             uri = song.url,

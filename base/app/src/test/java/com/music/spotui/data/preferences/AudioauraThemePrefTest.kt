@@ -66,4 +66,32 @@ class AudioauraThemePrefTest {
         assertEquals("#38BDF8", AudioauraThemePref.customHexColors[0])
         assertEquals("#0F172A", AudioauraThemePref.customHexColors[1])
     }
+
+    @Test
+    fun supportsThreeWayPolarityAndNamedPresets() {
+        val ctx = RuntimeEnvironment.getApplication()
+        ctx.getSharedPreferences("audioaura_theme_prefs", Context.MODE_PRIVATE).edit().clear().commit()
+        AudioauraThemePref.init(ctx)
+
+        AudioauraThemePref.setPolarity(ctx, AudioauraThemePref.Polarity.AMOLED_DARK)
+        assertEquals(AudioauraThemePref.Polarity.AMOLED_DARK, AudioauraThemePref.polarity)
+        assertTrue(AudioauraThemePref.darkMode)
+
+        AudioauraThemePref.setPolarity(ctx, AudioauraThemePref.Polarity.LIGHT)
+        assertEquals(AudioauraThemePref.Polarity.LIGHT, AudioauraThemePref.polarity)
+        assertFalse(AudioauraThemePref.darkMode)
+
+        AudioauraThemePref.applyPreset(ctx, AudioauraThemePref.PRESET_SPOTIFY_DARK)
+        assertEquals(3, AudioauraThemePref.customColorCount)
+        assertEquals("#1ED760", AudioauraThemePref.customHexColors[0])
+        assertEquals("#181818", AudioauraThemePref.customHexColors[1])
+        assertEquals("#53E88B", AudioauraThemePref.customHexColors[2])
+
+        val spotifyTokens = AudioauraThemePref.generatePalette(
+            AudioauraThemePref.PRESET_SPOTIFY_DARK.mapNotNull(AudioauraThemePref::parseHexArgb),
+            dark = true,
+        )
+        assertTrue(AudioauraThemePref.contrastRatio(spotifyTokens.text, spotifyTokens.background) >= 7.0)
+        assertTrue(AudioauraThemePref.contrastRatio(spotifyTokens.muted, spotifyTokens.background) >= 4.5)
+    }
 }

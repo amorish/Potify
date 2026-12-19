@@ -92,13 +92,37 @@ object WikipediaArtistClient {
     }
 
     /** Optional song article link lookup (non-blocking). */
-    suspend fun fetchSongUrl(songTitle: String, artistName: String): String? = withContext(Dispatchers.IO) {
+    suspend fun fetchSongUrl(songTitle: String, artistName: String): String? =
+        fetchSongSummary(null, songTitle, artistName)?.pageUrl?.takeIf { it.isNotBlank() }
+            ?: withContext(Dispatchers.IO) {
+                val cleanTitle = songTitle.trim()
+                if (cleanTitle.isBlank()) return@withContext null
+                searchFirstUrl("$cleanTitle $artistName song".trim())
+            }
+
+    /** Cached REST v1 summary for a song article (used in About This Song when Genius has no blurb). */
+    suspend fun fetchSongSummary(
+        context: Context?,
+        songTitle: String,
+        artistName: String,
+    ): WikiSummary? = withContext(Dispatchers.IO) {
         val cleanTitle = songTitle.trim()
         if (cleanTitle.isBlank()) return@withContext null
-        val direct = fetchSummary("$cleanTitle (song)", normalizeKey(cleanTitle))
-        if (direct != null && direct.pageUrl.isNotBlank()) return@withContext direct.pageUrl
-        val query = "$cleanTitle $artistName song".trim()
-        searchFirstUrl(query)
+        val key = normalizeKey("song:$cleanTitle:${artistName.substringBefore(',').trim()}")
+        if (context != null) ensureDiskLoaded(context)
+        memory[key]?.let { return@withContext it.copy(source = Source.CACHED) }
+        val found = fetchSummary("$cleanTitle (song)", key)
+            ?: fetchSummary("$cleanTitle (${artistName.substringBefore(',').trim()} song)", key)
+            ?: fetchSummary(cleanTitle, key)?.takeIf {
+                val d = it.description.lowercase()
+                d.contains("song") || d.contains("single") || d.contains("track") || d.contains("recording")
+            }
+        if (found != null) {
+            memory[key] = found
+            if (context != null) persistDisk(context)
+            return@withContext found
+        }
+        null
     }
 
     private fun fetchSummary(title: String, cacheKey: String): WikiSummary? = runCatching {

@@ -1,5 +1,10 @@
 package com.music.spotui.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -120,43 +125,91 @@ internal fun ThemesPage() {
         }
     }
 
-    if (activeMode == AudioauraThemePref.Mode.LIQUID_GLASS) {
-        Spacer(Modifier.height(8.dp))
-        SettingsCard {
-            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
-                val pct = (AudioauraThemePref.glassTint * 100f).roundToInt()
-                Text(
-                    text = stringResource(R.string.aa_theme_glass_tint),
-                    color = AppText,
-                    fontSize = 15.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Text(
-                    text = stringResource(R.string.aa_theme_glass_tint_detail, pct),
-                    color = AppMuted,
-                    fontSize = 12.5.sp,
-                    modifier = Modifier.padding(top = 2.dp),
-                )
-                Slider(
-                    value = AudioauraThemePref.glassTint,
-                    onValueChange = { AudioauraThemePref.setGlassTint(ctx, it) },
-                    valueRange = AudioauraThemePref.MIN_GLASS_TINT..AudioauraThemePref.MAX_GLASS_TINT,
-                    colors = SliderDefaults.colors(thumbColor = AppAccent, activeTrackColor = AppAccent),
-                )
-                if (energy.policy.lowPower) {
-                    Text(
-                        text = stringResource(R.string.aa_theme_glass_throttled),
-                        color = AppMuted,
-                        fontSize = 12.sp,
-                    )
+    SettingsCard {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+                text = stringResource(R.string.settings_amoled_theme),
+                color = AppText,
+                fontSize = 15.5.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+            val activePolarity = when {
+                !AudioauraThemePref.darkMode && activeMode == AudioauraThemePref.Mode.CUSTOM -> AudioauraThemePref.Polarity.LIGHT
+                energy.blackPreference -> AudioauraThemePref.Polarity.AMOLED_DARK
+                else -> AudioauraThemePref.Polarity.DARK
+            }
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            ) {
+                ChoicePill(stringResource(R.string.aa_theme_appearance_amoled), selected = activePolarity == AudioauraThemePref.Polarity.AMOLED_DARK) {
+                    AudioauraThemePref.setPolarity(ctx, AudioauraThemePref.Polarity.AMOLED_DARK)
+                }
+                ChoicePill(stringResource(R.string.aa_theme_appearance_dark), selected = activePolarity == AudioauraThemePref.Polarity.DARK) {
+                    AudioauraThemePref.setPolarity(ctx, AudioauraThemePref.Polarity.DARK)
+                }
+                ChoicePill(stringResource(R.string.aa_theme_appearance_light), selected = activePolarity == AudioauraThemePref.Polarity.LIGHT) {
+                    AudioauraThemePref.setMode(ctx, AudioauraThemePref.Mode.CUSTOM)
+                    AudioauraThemePref.setPolarity(ctx, AudioauraThemePref.Polarity.LIGHT)
                 }
             }
         }
     }
 
-    if (activeMode == AudioauraThemePref.Mode.CUSTOM) {
-        Section(R.string.aa_theme_custom_builder)
-        CustomColorBuilderCard()
+    AnimatedVisibility(
+        visible = activeMode == AudioauraThemePref.Mode.LIQUID_GLASS,
+        enter = expandVertically() + fadeIn(),
+        exit = shrinkVertically() + fadeOut(),
+    ) {
+        Column {
+            Spacer(Modifier.height(8.dp))
+            SettingsCard {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+                    val pct = (AudioauraThemePref.glassTint * 100f).roundToInt()
+                    Text(
+                        text = stringResource(R.string.aa_theme_glass_tint),
+                        color = AppText,
+                        fontSize = 15.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = stringResource(R.string.aa_theme_glass_tint_detail, pct),
+                        color = AppMuted,
+                        fontSize = 12.5.sp,
+                        modifier = Modifier.padding(top = 2.dp),
+                    )
+                    Slider(
+                        value = AudioauraThemePref.glassTint,
+                        onValueChange = { AudioauraThemePref.setGlassTint(ctx, it) },
+                        valueRange = AudioauraThemePref.MIN_GLASS_TINT..AudioauraThemePref.MAX_GLASS_TINT,
+                        colors = SliderDefaults.colors(thumbColor = AppAccent, activeTrackColor = AppAccent),
+                    )
+                    if (energy.policy.lowPower) {
+                        Text(
+                            text = stringResource(R.string.aa_theme_glass_throttled),
+                            color = AppMuted,
+                            fontSize = 12.sp,
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    AnimatedVisibility(
+        visible = activeMode == AudioauraThemePref.Mode.CUSTOM,
+        enter = expandVertically() + fadeIn(),
+        exit = shrinkVertically() + fadeOut(),
+    ) {
+        Column {
+            Section(R.string.aa_theme_custom_builder)
+            CustomColorBuilderCard()
+        }
+    }
+
+    Section(R.string.settings_app_icon_title)
+    SettingsCard {
+        AppIconRow()
     }
 
     Spacer(Modifier.height(8.dp))
@@ -253,13 +306,23 @@ private fun CustomColorBuilderCard() {
 
     SettingsCard {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            // Light / Dark polarity toggle
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                ChoicePill(stringResource(R.string.aa_theme_appearance_dark), selected = AudioauraThemePref.darkMode) {
-                    AudioauraThemePref.setDarkMode(ctx, true)
+            // Presets: Tidal Dark & Spotify Dark
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            ) {
+                Text(
+                    text = stringResource(R.string.aa_theme_presets_label),
+                    color = AppMuted,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                ChoicePill(stringResource(R.string.aa_theme_preset_tidal), selected = false) {
+                    AudioauraThemePref.applyPreset(ctx, AudioauraThemePref.PRESET_TIDAL_DARK)
                 }
-                ChoicePill(stringResource(R.string.aa_theme_appearance_light), selected = !AudioauraThemePref.darkMode) {
-                    AudioauraThemePref.setDarkMode(ctx, false)
+                ChoicePill(stringResource(R.string.aa_theme_preset_spotify), selected = false) {
+                    AudioauraThemePref.applyPreset(ctx, AudioauraThemePref.PRESET_SPOTIFY_DARK)
                 }
             }
             // 1 / 2 / 3 color count selector
@@ -275,8 +338,17 @@ private fun CustomColorBuilderCard() {
                     }
                 }
             }
-            // Active color slots
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            // Active color role slots (descriptive UI role titles instead of Color 1/2/3)
+            val roleLabels = listOf(
+                R.string.aa_theme_role_primary,
+                R.string.aa_theme_role_surface,
+                R.string.aa_theme_role_highlight,
+            )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            ) {
                 for (i in 0 until count) {
                     val slotHex = AudioauraThemePref.customHexColors[i]
                     val slotColor = Color(AudioauraThemePref.parseHexArgb(slotHex) ?: 0xFF38BDF8L)
@@ -292,7 +364,7 @@ private fun CustomColorBuilderCard() {
                     ) {
                         Box(Modifier.size(16.dp).clip(CircleShape).background(slotColor).border(1.dp, Color.White.copy(alpha = 0.25f), CircleShape))
                         Spacer(Modifier.width(6.dp))
-                        Text(stringResource(R.string.aa_theme_color_slot, i + 1), color = AppText, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        Text(stringResource(roleLabels[i]), color = AppText, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }

@@ -29,14 +29,43 @@ object GeniusMeaning {
         val isEmpty get() = about.isNullOrBlank() && notes.isEmpty()
     }
 
+    /** Freshness indicator for About This Song cards. */
+    enum class Freshness { LIVE, CACHED, OFFLINE }
+
+    data class MeaningResult(val meaning: Meaning, val freshness: Freshness)
+
     private const val BASE = "https://genius.com/api"
-    private const val KEEP = 12
+    private const val OFFICIAL_BASE = "https://api.genius.com"
+    private const val CACHE_FILE = "genius_meanings.json"
+    private const val KEEP = 24
     private val json = Json { ignoreUnknownKeys = true }
     private val http by lazy { OkHttpClient.Builder().callTimeout(12, TimeUnit.SECONDS).build() }
     /** title|artist → the meaning, or null when Genius has none (not asked again this session). */
     private val recent = java.util.Collections.synchronizedMap(object : LinkedHashMap<String, Meaning?>(KEEP, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Meaning?>?) = size > KEEP
     })
+    private val freshnessByKey = java.util.Collections.synchronizedMap(HashMap<String, Freshness>())
+    @Volatile private var diskLoaded = false
+    @Volatile private var appContext: android.content.Context? = null
+
+    fun init(context: android.content.Context) {
+        appContext = context.applicationContext
+        ensureDiskLoaded(appContext!!)
+    }
+
+    fun freshnessFor(title: String, artist: String): Freshness? = freshnessByKey[key(title, artist)]
+
+    fun cachedResult(context: android.content.Context?, title: String, artist: String): MeaningResult? {
+        if (context != null) ensureDiskLoaded(context)
+        val k = key(title, artist)
+        val m = recent[k] ?: return null
+        return MeaningResult(m, freshnessByKey[k] ?: Freshness.CACHED)
+    }
+
+    private fun byoToken(): String =
+        runCatching { com.music.spotui.data.scrobble.ScrobbleSecretStore.get(com.music.spotui.data.scrobble.ScrobbleSecretStore.KEY_GENIUS_TOKEN) }
+            .getOrDefault("")
+            .trim()
 
     fun cached(title: String, artist: String): Meaning? = recent[key(title, artist)]
 
@@ -56,13 +85,28 @@ object GeniusMeaning {
     /** null: no song on Genius matches, or it says nothing about it (or Genius is off). Throws when Genius can't be reached. */
     suspend fun find(title: String, artist: String): Meaning? = withContext(Dispatchers.IO) {
         if (off) return@withContext null
+        appContext?.let { ensureDiskLoaded(it) }
         val k = key(title, artist)
-        if (recent.containsKey(k)) return@withContext recent[k]
+        if (recent.containsKey(k)) {
+            if (recent[k] != null) freshnessByKey[k] = Freshness.CACHED
+            return@withContext recent[k]
+        }
         val cleanTitle = clean(title)
         val artists = artist.split(',', '&').map { norm(it) }.filter { it.isNotBlank() }
         val q = "$cleanTitle ${artist.substringBefore(',')}"
-        val hits = get("$BASE/search/song?per_page=5&q=${java.net.URLEncoder.encode(q, "UTF-8")}")
-            ?.obj("response")?.get("sections")?.jsonArray?.firstOrNull()?.jsonObject?.get("hits")?.jsonArray.orEmpty()
+        val token = byoToken()
+        val apiBase = if (token.isNotBlank()) OFFICIAL_BASE else BASE
+        val searchUrl = if (token.isNotBlank()) {
+            "$apiBase/search?per_page=5&q=${java.net.URLEncoder.encode(q, "UTF-8")}"
+        } else {
+            "$apiBase/search/song?per_page=5&q=${java.net.URLEncoder.encode(q, "UTF-8")}"
+        }
+        val searchObj = get(searchUrl, token)
+        val hits = if (token.isNotBlank()) {
+            searchObj?.obj("response")?.get("hits")?.jsonArray.orEmpty()
+        } else {
+            searchObj?.obj("response")?.get("sections")?.jsonArray?.firstOrNull()?.jsonObject?.get("hits")?.jsonArray.orEmpty()
+        }
         // The right song: one of its artists, and its title (without "feat." / "Remastered" asides).
         val song = hits.map { it.jsonObject.obj("result") }.firstOrNull { r ->
             r ?: return@firstOrNull false
@@ -97,6 +141,10 @@ object GeniusMeaning {
             )
         }.takeUnless { it.isEmpty }
         recent[k] = meaning
+        if (meaning != null) {
+            freshnessByKey[k] = Freshness.LIVE
+            appContext?.let { persistDisk(it) }
+        }
         meaning
     }
 
@@ -172,13 +220,96 @@ object GeniusMeaning {
         }
     }
 
-    private fun get(url: String): JsonObject? {
-        val req = Request.Builder().url(url)
+    private fun get(url: String, bearerToken: String = ""): JsonObject? {
+        val builder = Request.Builder().url(url)
             .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Mobile Safari/537.36")
-            .header("Accept", "application/json").build()
+            .header("Accept", "application/json")
+        if (bearerToken.isNotBlank() && url.startsWith(OFFICIAL_BASE)) {
+            builder.header("Authorization", "Bearer $bearerToken")
+        }
+        val req = builder.build()
         http.newCall(req).execute().use { r ->
             if (!r.isSuccessful) { if (r.code == 404) return null; error("Genius ${r.code}") }
             return json.parseToJsonElement(r.body.string()).jsonObject
+        }
+    }
+
+    internal fun encodeCacheJson(entries: Map<String, Meaning>): String {
+        val arr = org.json.JSONArray()
+        entries.forEach { (k, m) ->
+            val notes = org.json.JSONArray()
+            m.notes.take(12).forEach { n ->
+                notes.put(
+                    org.json.JSONObject()
+                        .put("f", n.fragment)
+                        .put("e", n.explanation)
+                        .put("v", n.votes)
+                        .put("u", n.url),
+                )
+            }
+            arr.put(
+                org.json.JSONObject()
+                    .put("k", k)
+                    .put("url", m.url)
+                    .put("title", m.title)
+                    .put("artist", m.artist)
+                    .put("about", m.about.orEmpty())
+                    .put("notes", notes),
+            )
+        }
+        return arr.toString()
+    }
+
+    internal fun decodeCacheJson(raw: String): Map<String, Meaning> {
+        if (raw.isBlank()) return emptyMap()
+        val arr = runCatching { org.json.JSONArray(raw) }.getOrNull() ?: return emptyMap()
+        val out = LinkedHashMap<String, Meaning>()
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val k = o.optString("k").takeIf { it.isNotBlank() } ?: continue
+            val notesArr = o.optJSONArray("notes") ?: org.json.JSONArray()
+            val notes = (0 until notesArr.length()).mapNotNull { j ->
+                val n = notesArr.optJSONObject(j) ?: return@mapNotNull null
+                val f = n.optString("f")
+                val e = n.optString("e")
+                if (f.isBlank() || e.isBlank()) null else Note(f, e, n.optInt("v", 0), n.optString("u"))
+            }
+            val about = o.optString("about").takeIf { it.isNotBlank() }
+            if (about != null || notes.isNotEmpty()) {
+                out[k] = Meaning(o.optString("url"), o.optString("title"), o.optString("artist"), about, notes)
+            }
+        }
+        return out
+    }
+
+    private fun ensureDiskLoaded(context: android.content.Context) {
+        if (appContext == null) appContext = context.applicationContext
+        if (diskLoaded) return
+        synchronized(this) {
+            if (diskLoaded) return
+            runCatching {
+                val f = java.io.File(context.cacheDir, CACHE_FILE)
+                if (f.isFile) {
+                    decodeCacheJson(f.readText()).forEach { (k, m) ->
+                        recent[k] = m
+                        freshnessByKey[k] = Freshness.CACHED
+                    }
+                }
+            }
+            diskLoaded = true
+        }
+    }
+
+    private fun persistDisk(context: android.content.Context) {
+        runCatching {
+            val snapshot = LinkedHashMap<String, Meaning>()
+            synchronized(recent) {
+                recent.entries.forEach { (k, m) -> if (m != null) snapshot[k] = m }
+            }
+            val f = java.io.File(context.cacheDir, CACHE_FILE)
+            val tmp = java.io.File(context.cacheDir, "$CACHE_FILE.tmp")
+            tmp.writeText(encodeCacheJson(snapshot))
+            java.nio.file.Files.move(tmp.toPath(), f.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
         }
     }
 
