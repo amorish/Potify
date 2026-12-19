@@ -49,9 +49,19 @@ object ListenLedgerDb {
     fun init(context: Context) {
         val ctx = context.applicationContext
         synchronized(lock) {
-            if (helper != null) return
+            if (helper != null && appContext === ctx) return
+            runCatching { helper?.close() }
             appContext = ctx
             helper = Helper(ctx)
+        }
+    }
+
+    internal fun resetForTest() {
+        synchronized(lock) {
+            runCatching { helper?.close() }
+            helper = null
+            appContext = null
+            activeAccount = "default"
         }
     }
 

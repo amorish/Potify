@@ -1,7 +1,7 @@
 package com.music.spotui.data.local
 
+import android.app.Application
 import android.content.Context
-import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
@@ -9,16 +9,24 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], application = Application::class)
 class ListenLedgerAndImportTest {
     private lateinit var ctx: Context
 
     @Before fun setUp() {
-        ctx = ApplicationProvider.getApplicationContext()
+        ctx = RuntimeEnvironment.getApplication()
+        ListenLedgerDb.resetForTest()
         ListenLedgerDb.init(ctx)
         ListenLedgerDb.setAccount("test_user")
         ListenLedgerDb.clearAll()
+    }
+
+    @org.junit.After fun tearDown() {
+        ListenLedgerDb.resetForTest()
     }
 
     @Test fun parseSpotifyHistoryFiltersShortAndClassifiesTypes() {

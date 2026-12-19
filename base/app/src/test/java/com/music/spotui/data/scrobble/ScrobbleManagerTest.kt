@@ -1,7 +1,7 @@
 package com.music.spotui.data.scrobble
 
+import android.app.Application
 import android.content.Context
-import androidx.test.core.app.ApplicationProvider
 import com.music.spotui.data.local.ListenHistory
 import org.json.JSONObject
 import org.junit.After
@@ -12,15 +12,18 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], application = Application::class)
 class ScrobbleManagerTest {
     @After fun tearDown() {
         ScrobbleSecretStore.resetCipher()
     }
 
     @Test fun secretStoreEncryptsWithoutPlaintextStorage() {
-        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val ctx = RuntimeEnvironment.getApplication()
         val prefs = ctx.getSharedPreferences("test_scrobble_secrets", Context.MODE_PRIVATE)
         prefs.edit().clear().commit()
         val fakeCipher = object : ScrobbleSecretStore.SecretCipher {

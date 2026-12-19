@@ -1,8 +1,7 @@
 package com.music.spotui.di
 
-import android.content.Context
+import android.app.Application
 import android.net.Uri
-import androidx.test.core.app.ApplicationProvider
 import app.myspoti.engine.BuildConfig
 import app.myspoti.host.android.AutoMediaType
 import app.myspoti.host.android.PlaybackService
@@ -15,11 +14,14 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], application = Application::class)
 class AndroidAutoMedia3Test {
     @Test fun rootTabsAlwaysExactFourAndDefaultOffline() {
-        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val ctx = RuntimeEnvironment.getApplication()
         AndroidAutoPrefs.setFourthTab(ctx, AndroidAutoPrefs.FourthTab.OFFLINE)
         assertEquals(
             listOf("quick_picks", "playlists", "albums", "offline"),
