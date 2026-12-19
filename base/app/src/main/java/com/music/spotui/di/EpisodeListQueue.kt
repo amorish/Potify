@@ -5,26 +5,40 @@ package com.music.spotui.di
 
 import com.music.spotui.data.entity.SongsModel
 
+internal class EpisodeQueueItem(
+    val uid: String,
+    val song: SongsModel,
+)
+
 internal class EpisodeQueuePlan(
     val contextUri: String,
     val contextName: String,
     episodes: List<SongsModel>,
     initialIndex: Int,
+    startUidCounter: Int = 1,
 ) {
-    private val entries = episodes.toMutableList()
+    private var nextUidCounter = startUidCounter.coerceAtLeast(1)
+    private val entries = episodes.map { song ->
+        EpisodeQueueItem(uid = "${EpisodeListQueue.UID_PREFIX}${nextUidCounter++}", song = song)
+    }.toMutableList()
 
     var index: Int = initialIndex.coerceIn(0, (entries.size - 1).coerceAtLeast(0))
         private set
 
-    fun items(): List<SongsModel> = entries.toList()
+    fun items(): List<SongsModel> = entries.map { it.song }
 
-    fun current(): SongsModel? = entries.getOrNull(index)
+    fun queueItems(): List<EpisodeQueueItem> = entries.toList()
 
-    fun prevSong(): SongsModel? = entries.getOrNull(index - 1)
+    fun current(): SongsModel? = entries.getOrNull(index)?.song
 
-    fun nextSong(): SongsModel? = entries.getOrNull(index + 1)
+    fun prevSong(): SongsModel? = entries.getOrNull(index - 1)?.song
+
+    fun nextSong(): SongsModel? = entries.getOrNull(index + 1)?.song
 
     fun upcoming(): List<SongsModel> =
+        if (index + 1 < entries.size) entries.subList(index + 1, entries.size).map { it.song } else emptyList()
+
+    fun upcomingEntries(): List<EpisodeQueueItem> =
         if (index + 1 < entries.size) entries.subList(index + 1, entries.size).toList() else emptyList()
 
     fun stepForward(repeatMode: Int): SongsModel? {
@@ -35,7 +49,7 @@ internal class EpisodeQueuePlan(
             else -> return null
         }
         index = next
-        return entries[index]
+        return entries[index].song
     }
 
     fun stepBackward(repeatMode: Int): SongsModel? {
@@ -46,13 +60,23 @@ internal class EpisodeQueuePlan(
             else -> return null
         }
         index = prev
-        return entries[index]
+        return entries[index].song
     }
 
     fun jumpTo(targetIndex: Int): SongsModel? {
         if (targetIndex !in entries.indices) return null
         index = targetIndex
-        return entries[index]
+        return entries[index].song
+    }
+
+    fun jumpToUid(uid: String): SongsModel? {
+        val targetIndex = entries.indexOfFirst { it.uid == uid }
+        if (targetIndex >= 0) {
+            index = targetIndex
+            return entries[index].song
+        }
+        val pos = uid.removePrefix(EpisodeListQueue.UID_PREFIX).toIntOrNull() ?: return null
+        return jumpTo(pos)
     }
 
     fun removeAt(targetIndex: Int): Boolean {
@@ -60,6 +84,17 @@ internal class EpisodeQueuePlan(
         entries.removeAt(targetIndex)
         if (targetIndex < index) index--
         return true
+    }
+
+    fun removeByUid(uid: String): Boolean {
+        val targetIndex = entries.indexOfFirst { it.uid == uid }
+        if (targetIndex >= 0 && targetIndex != index) {
+            entries.removeAt(targetIndex)
+            if (targetIndex < index) index--
+            return true
+        }
+        val pos = uid.removePrefix(EpisodeListQueue.UID_PREFIX).toIntOrNull() ?: return false
+        return removeAt(pos)
     }
 
     fun reorderUpcoming(fromIndex: Int, targetIndex: Int, after: Boolean): Boolean {
@@ -72,17 +107,30 @@ internal class EpisodeQueuePlan(
         return true
     }
 
+    fun reorderUpcomingByUid(itemUid: String, targetUid: String, after: Boolean): Boolean {
+        val fromIndex = entries.indexOfFirst { it.uid == itemUid }
+        val targetIndex = entries.indexOfFirst { it.uid == targetUid }
+        if (fromIndex > index && targetIndex > index && fromIndex != targetIndex) {
+            return reorderUpcoming(fromIndex, targetIndex, after)
+        }
+        val fromPos = itemUid.removePrefix(EpisodeListQueue.UID_PREFIX).toIntOrNull() ?: return false
+        val toPos = targetUid.removePrefix(EpisodeListQueue.UID_PREFIX).toIntOrNull() ?: return false
+        return reorderUpcoming(fromPos, toPos, after)
+    }
+
     fun insertNext(episode: SongsModel) {
+        val newItem = EpisodeQueueItem(uid = "${EpisodeListQueue.UID_PREFIX}${nextUidCounter++}", song = episode)
         if (entries.isEmpty()) {
-            entries.add(episode)
+            entries.add(newItem)
             index = 0
         } else {
-            entries.add((index + 1).coerceAtMost(entries.size), episode)
+            entries.add((index + 1).coerceAtMost(entries.size), newItem)
         }
     }
 
     fun append(episode: SongsModel) {
-        entries.add(episode)
+        val newItem = EpisodeQueueItem(uid = "${EpisodeListQueue.UID_PREFIX}${nextUidCounter++}", song = episode)
+        entries.add(newItem)
     }
 }
 
@@ -143,8 +191,8 @@ object EpisodeListQueue {
     fun toEngineQueue(): SongPlayer.EngineQueue? {
         val p = plan ?: return null
         val cur = p.current() ?: return null
-        val nextItems = p.upcoming().mapIndexed { offset, s ->
-            SongPlayer.QueueItem(s, spotifyUriOf(s), "$UID_PREFIX${p.index + 1 + offset}", "")
+        val nextItems = p.upcomingEntries().map { entry ->
+            SongPlayer.QueueItem(entry.song, spotifyUriOf(entry.song), entry.uid, "")
         }
         return SongPlayer.EngineQueue(
             current = cur,
@@ -180,8 +228,7 @@ object EpisodeListQueue {
     fun jumpToQueueItem(uid: String): Boolean {
         val p = plan ?: return false
         if (!uid.startsWith(UID_PREFIX)) return false
-        val target = uid.removePrefix(UID_PREFIX).toIntOrNull() ?: return false
-        if (p.jumpTo(target) == null) return false
+        if (p.jumpToUid(uid) == null) return false
         lastAdvancedKey = ""
         playCurrent(p)
         return true
@@ -190,8 +237,7 @@ object EpisodeListQueue {
     fun removeQueueItem(uid: String): Boolean {
         val p = plan ?: return false
         if (!uid.startsWith(UID_PREFIX)) return false
-        val target = uid.removePrefix(UID_PREFIX).toIntOrNull() ?: return false
-        if (!p.removeAt(target)) return false
+        if (!p.removeByUid(uid)) return false
         Graph.currentSongState.updateQueue(p.items())
         SongPlayer.publishEpisodeQueue()
         return true
@@ -200,9 +246,7 @@ object EpisodeListQueue {
     fun reorderQueueItem(itemUid: String, targetUid: String, after: Boolean): Boolean {
         val p = plan ?: return false
         if (!itemUid.startsWith(UID_PREFIX) || !targetUid.startsWith(UID_PREFIX)) return false
-        val from = itemUid.removePrefix(UID_PREFIX).toIntOrNull() ?: return false
-        val to = targetUid.removePrefix(UID_PREFIX).toIntOrNull() ?: return false
-        if (!p.reorderUpcoming(from, to, after)) return false
+        if (!p.reorderUpcomingByUid(itemUid, targetUid, after)) return false
         Graph.currentSongState.updateQueue(p.items())
         SongPlayer.publishEpisodeQueue()
         return true

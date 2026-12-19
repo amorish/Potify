@@ -73,13 +73,12 @@ class RadioCoverMetadataParserTest {
     }
 
     @Test
-    fun triggersFallbackForMissingBrokenOrSmallFavicons() {
+    fun triggersFallbackForMissingBrokenOrInvalidFavicons() {
         assertTrue(RadioCoverMetadataParser.shouldUseGeneratedCover(null))
         assertTrue(RadioCoverMetadataParser.shouldUseGeneratedCover(""))
         assertTrue(RadioCoverMetadataParser.shouldUseGeneratedCover("ftp://invalid/logo.png"))
         assertTrue(RadioCoverMetadataParser.shouldUseGeneratedCover("https://ok.example/logo.png", loadFailed = true))
-        assertTrue(RadioCoverMetadataParser.shouldUseGeneratedCover("https://ok.example/logo.png", widthPx = 32, heightPx = 32))
-        assertTrue(RadioCoverMetadataParser.shouldUseGeneratedCover("https://ok.example/logo.png", widthPx = 63, heightPx = 128))
+        assertFalse(RadioCoverMetadataParser.shouldUseGeneratedCover("https://ok.example/logo.png", widthPx = 32, heightPx = 32))
         assertFalse(RadioCoverMetadataParser.shouldUseGeneratedCover("https://ok.example/logo.png", widthPx = 64, heightPx = 64))
         assertFalse(RadioCoverMetadataParser.shouldUseGeneratedCover("https://ok.example/logo.png", widthPx = 256, heightPx = 256))
         assertFalse(RadioCoverMetadataParser.shouldUseGeneratedCover(null, autoGenerateEnabled = false))

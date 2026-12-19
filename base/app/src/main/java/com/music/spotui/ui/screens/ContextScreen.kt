@@ -840,8 +840,6 @@ private fun ContextContent(navController: NavController, vm: ContextViewModel, p
     val availableGenres = remember(all, genreState.byArtist) {
         if (p.type == "liked") com.music.spotui.ui.components.availableLikedGenres(all, genreState) else emptyList()
     }
-    val floatingFiltersVisible = p.type == "liked" && all.isNotEmpty() &&
-        (filterBarOpen || selectedGenre != null) && (availableGenres.isNotEmpty() || genreState.loading)
     val playTracks = remember(all, selectedGenre, genreState.byArtist) {
         if (p.type == "liked") com.music.spotui.data.api.LikedGenres.filter(all, selectedGenre, genreState.byArtist) else all
     }
@@ -1241,6 +1239,27 @@ private fun ContextContent(navController: NavController, vm: ContextViewModel, p
                                         onClick = { filterBarOpen = !filterBarOpen },
                                     )
                                 }
+                                if (filterBarOpen || selectedGenre != null) {
+                                    androidx.compose.animation.AnimatedVisibility(
+                                        visible = true,
+                                        enter = androidx.compose.animation.expandVertically() + androidx.compose.animation.fadeIn(),
+                                        exit = androidx.compose.animation.shrinkVertically() + androidx.compose.animation.fadeOut(),
+                                    ) {
+                                        com.music.spotui.ui.components.LikedGenreChips(
+                                            available = availableGenres,
+                                            loading = genreState.loading,
+                                            selected = selectedGenre,
+                                            onSelect = ::selectGenre,
+                                            onDismissBar = {
+                                                selectedGenre?.let { selectGenre(null) }
+                                                filterBarOpen = false
+                                            },
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(bottom = 8.dp),
+                                        )
+                                    }
+                                }
                             }
                         }
                     } else if (window.large) {
@@ -1345,23 +1364,8 @@ private fun ContextContent(navController: NavController, vm: ContextViewModel, p
             }
         }
         if (p.type == "album") item(key = "similar") { SimilarAlbums(navController, p.tracks.firstOrNull()?.spotifyTrackId.orEmpty(), p.uri) }
-        item { Spacer(Modifier.height(com.music.spotui.ui.components.bottomBarsSpace() + if (floatingFiltersVisible) 64.dp else 0.dp)) }
+        item { Spacer(Modifier.height(com.music.spotui.ui.components.bottomBarsSpace() + 16.dp)) }
     }
-    }
-    if (floatingFiltersVisible) {
-        com.music.spotui.ui.components.LikedGenreChips(
-            available = availableGenres,
-            loading = genreState.loading,
-            selected = selectedGenre,
-            onSelect = ::selectGenre,
-            onDismissBar = {
-                selectedGenre?.let { selectGenre(null) }
-                filterBarOpen = false
-            },
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(bottom = com.music.spotui.ui.components.bottomBarsSpace()),
-        )
     }
     com.music.spotui.ui.components.FastScrollbar(listState, Modifier.align(Alignment.CenterEnd))
     // As in the official app: once the header has mostly scrolled away, a bar in the page's colour

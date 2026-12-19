@@ -109,7 +109,7 @@ class EpisodeListQueueTest {
             eq.nextUp.map { it.uri },
         )
         assertEquals(
-            listOf("${EpisodeListQueue.UID_PREFIX}2", "${EpisodeListQueue.UID_PREFIX}3"),
+            listOf("${EpisodeListQueue.UID_PREFIX}3", "${EpisodeListQueue.UID_PREFIX}4"),
             eq.nextUp.map { it.uid },
         )
 
