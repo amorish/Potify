@@ -2,6 +2,12 @@
 
 Each release on GitHub shows its section below. The app shows it too when it offers the update. Every detail: [docs/CHANGELOG-full.md](docs/CHANGELOG-full.md).
 
+## 1.5.0
+
+- **Tier 2 Features & Live Radio**: Added Live Radio redirection, stable playback queue UIDs, deterministic generated radio covers, Libby/Hoopla audiobook handoff, and Liked Songs in-flow filters.
+- **Search & Component Updates**: Enhanced Search screen and UI components with refined multi-source filter chips and updated option sheets.
+- **Audiobooks & Track Stations**: Added unified Audiobooks library chip combining Spotify and local audiobooks, per-chip persistent sorting, chapter refusal handling, and YouTube track station controls.
+
 ## 1.4.7
 
 - **Profile Listening Stats & Unified Ledger**: Added a compact **Listening Stats** snapshot card on your Profile screen, a local-first SQLite ledger (`All Sources`, `Week` / `Month` / `Year` / `All Time`), source breakdowns covering Spotify, YouTube / YouTube Music, Live Radio, Podcasts, Audiobooks, and Local / Offline, plus **Settings > Listening Stats & Scrobbling** with Spotify Extended Streaming History (`.json`/`.zip`) import, Google Takeout YouTube Music import, and lossless JSON backup export/restore.
