@@ -226,11 +226,16 @@ internal val TabItems: List<Routes>
     }
 
 /** The tab shown (also on its sub-pages) and what a tap on a tab does; shared by the bar and the rail. */
+const val KEY_LIVE_RADIO_TAB_ORIGIN = "live_radio_tab_origin"
+
 private class TabNavigation(private val navController: NavHostController, private val state: androidx.compose.runtime.MutableState<String>, private val currentRoute: String?) {
     val selected: String get() = state.value
 
     fun open(item: Routes) {
         if (item.route == Routes.LiveRadio.route && !com.music.spotui.data.preferences.AudioauraFilterPrefs.showLiveRadioTab) return
+        if (item.route == Routes.LiveRadio.route) {
+            navController.currentBackStackEntry?.savedStateHandle?.set(KEY_LIVE_RADIO_TAB_ORIGIN, true)
+        }
         // Standard bottom-tab navigation: each tab keeps its
         // state (no reload, scroll kept) when you come back.
         if (item.route == state.value) {
@@ -263,30 +268,32 @@ internal fun shouldRedirectHiddenLiveRadio(
     radioTabVisible: Boolean,
     currentRoute: String?,
     hasPreviousBackStackEntry: Boolean,
+    isTabOrigin: Boolean = false,
 ): Boolean {
     if (radioTabVisible || currentRoute != Routes.LiveRadio.route) return false
-    // Redirect when the tab is hidden while actively viewing it, or if it is orphaned as the root.
+    // Redirect when the tab is hidden while actively viewing it, when opened as a root tab, or if it is orphaned.
     // Pushed opens from Settings / Library Radio pill / Search remain navigable while the tab is hidden.
-    return wasRadioTabVisible || !hasPreviousBackStackEntry
+    return isTabOrigin || wasRadioTabVisible || !hasPreviousBackStackEntry
 }
 
 @Composable
 private fun rememberTabNavigation(navController: NavHostController): TabNavigation {
     val navStack by navController.currentBackStackEntryAsState()
     val currentRoute = navStack?.destination?.route
+    val isTabOrigin = navStack?.savedStateHandle?.get<Boolean>(KEY_LIVE_RADIO_TAB_ORIGIN) == true
     val radioVisible = com.music.spotui.data.preferences.AudioauraFilterPrefs.showLiveRadioTab
     val wasRadioVisible = remember { androidx.compose.runtime.mutableStateOf(radioVisible) }
     // The tab the user is in, even on one of its sub-pages (album, artist…).
     val selectedTab = androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(Routes.Library.route) }
     val visibleRoutes = TabItems.map { it.route }
     if (currentRoute in visibleRoutes) selectedTab.value = currentRoute!!
-    androidx.compose.runtime.LaunchedEffect(radioVisible, currentRoute) {
+    androidx.compose.runtime.LaunchedEffect(radioVisible, currentRoute, isTabOrigin) {
         val prevVisible = wasRadioVisible.value
         wasRadioVisible.value = radioVisible
         val hasPrevious = navController.previousBackStackEntry != null
         val hasLibrary = runCatching { navController.graph.findNode(Routes.Library.route) != null }.getOrDefault(false)
         val fallback = fallbackTabRoute(hasLibrary)
-        if (shouldRedirectHiddenLiveRadio(prevVisible, radioVisible, currentRoute, hasPrevious)) {
+        if (shouldRedirectHiddenLiveRadio(prevVisible, radioVisible, currentRoute, hasPrevious, isTabOrigin)) {
             selectedTab.value = fallback
             runCatching {
                 navController.navigate(fallback) {

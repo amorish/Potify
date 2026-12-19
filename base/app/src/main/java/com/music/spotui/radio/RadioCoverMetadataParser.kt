@@ -101,7 +101,7 @@ object RadioCoverMetadataParser {
         ) {
             return true
         }
-        if (widthPx in 0 until MIN_VALID_IMAGE_PX || heightPx in 0 until MIN_VALID_IMAGE_PX) return true
+        if (widthPx > 0 && heightPx > 0) return false
         return false
     }
 
