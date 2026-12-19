@@ -2,6 +2,7 @@
 package com.music.spotui.data
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -256,6 +257,7 @@ object NewReleaseNotifier {
         return NotificationManagerCompat.from(context)
     }
 
+    @SuppressLint("MissingPermission")
     private fun showIndividual(context: Context, items: List<UploadItem>) {
         val compat = ensureChannelAndPermission(context) ?: return
         items.forEach { item ->
@@ -288,6 +290,7 @@ object NewReleaseNotifier {
         }
     }
 
+    @SuppressLint("MissingPermission")
     private fun showSummary(context: Context, batch: NotificationBatch.Summary) {
         val compat = ensureChannelAndPermission(context) ?: return
         val open = Intent().setClassName(context, "app.myspoti.MainActivity")

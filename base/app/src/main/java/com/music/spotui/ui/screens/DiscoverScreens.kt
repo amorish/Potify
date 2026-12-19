@@ -394,8 +394,9 @@ fun NewEpisodesScreen(
                                             com.music.spotui.data.preferences.PodcastPrefs.normalizedEpisodeUrl(cont.url)
                                     }
                                     if (idx >= 0) {
+                                        val mergedList = list.mapIndexed { i, item -> if (i == idx) cont else item }
                                         com.music.spotui.di.EpisodeListQueue.start(
-                                            list,
+                                            mergedList,
                                             idx,
                                             contextName = newEpisodesTitle,
                                             excludePlayed = { com.music.spotui.data.preferences.PodcastPrefs.isFinished(it) },

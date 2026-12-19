@@ -1,10 +1,5 @@
-# The Web Player page calls the host through this @JavascriptInterface on WebViews without
-# web message listeners (PlayerChannel.kt).
--keepclassmembers class app.myspoti.host.android.PlayerChannel {
-    @android.webkit.JavascriptInterface <methods>;
-}
-# The extension page's bridge (ExtensionPage.kt): the page's script calls it by method name.
--keepclassmembers class com.music.spotui.ui.screens.PageBridge {
+# WebViews and extension page bridges: preserve @JavascriptInterface methods.
+-keepclassmembers class * {
     @android.webkit.JavascriptInterface <methods>;
 }
 # Bundled resources read by name (bridge script, GraphQL operation table).
@@ -64,6 +59,7 @@
 -keep class org.schabi.newpipe.extractor.** { *; }
 -keep class org.mozilla.javascript.** { *; }
 -keep class org.mozilla.classfile.ClassFileWriter
+-dontwarn org.mozilla.classfile.ClassFileWriter
 -dontwarn org.mozilla.javascript.tools.**
 -dontwarn javax.script.**
 -dontwarn java.beans.**

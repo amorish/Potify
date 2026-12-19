@@ -553,10 +553,11 @@ fun LibraryScreen(navController: NavController) {
                 val podcasts = chip == com.music.spotui.data.local.LibraryChip.PODCASTS
                 val audiobooksChip = chip == com.music.spotui.data.local.LibraryChip.AUDIOBOOKS
                 val radioChip = chip == com.music.spotui.data.local.LibraryChip.RADIO
+                val showRadioEmpty = radioChip && filteredEntries.isEmpty() && searchQuery.isBlank() && !com.music.spotui.data.preferences.AudioauraFilterPrefs.hasActiveSourceFilter
                 val chipNote = when {
                     filteredEntries.isEmpty() && filteredArtists.isEmpty() && com.music.spotui.data.preferences.AudioauraFilterPrefs.hasActiveSourceFilter ->
                         stringResource(R.string.aa_filter_empty)
-                    radioChip && filteredEntries.isEmpty() && searchQuery.isBlank() ->
+                    showRadioEmpty ->
                         stringResource(R.string.live_radio_subtitle)
                     audiobooksChip && filteredEntries.isEmpty() && searchQuery.isBlank() && showsLoad !is Response.Loading ->
                         stringResource(R.string.library_audiobooks_empty)
@@ -567,10 +568,10 @@ fun LibraryScreen(navController: NavController) {
                 }
                 val chipRetry: (() -> Unit)? = when {
                     podcasts && showsLoad is Response.Error -> { { libraryViewModel.loadFollowedShows() } }
-                    radioChip && filteredEntries.isEmpty() && searchQuery.isBlank() -> { { navController.navigate(Routes.LiveRadio.route) } }
+                    showRadioEmpty -> { { navController.navigate(Routes.LiveRadio.route) } }
                     else -> null
                 }
-                val chipActionLabel = if (radioChip && filteredEntries.isEmpty() && searchQuery.isBlank()) R.string.aa_settings_open_live_radio else R.string.home_retry
+                val chipActionLabel = if (showRadioEmpty) R.string.aa_settings_open_live_radio else R.string.home_retry
                 if ((podcasts || (audiobooksChip && localAudiobookEntries.isEmpty())) && showsLoad is Response.Loading) LibrarySkeleton(PaddingValues(0.dp))
                 else if (gridView) LibraryGridScreen(PaddingValues(0.dp), filteredEntries, filteredArtists, navController,
                     reorderLevel = if (movable) LibraryOrder.ROOT else null, pinned = rootPinned,

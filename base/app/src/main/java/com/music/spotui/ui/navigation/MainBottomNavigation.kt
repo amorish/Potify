@@ -142,10 +142,10 @@ fun MainBottomNavigation(navController: NavHostController) {
 
 
                     Spacer(modifier = Modifier.height(4.dp))
-                    val tabs = rememberTabNavigation(navController)
-                    val isOffline = com.music.spotui.data.offline.OfflineStore.isOfflineNow
                     // Large windows and a phone on its side: the tabs are in the rail at the side (MainNavigationRail).
                     if (!com.music.spotui.ui.components.windowSize().navigationRail) {
+                    val tabs = rememberTabNavigation(navController)
+                    val isOffline = com.music.spotui.data.offline.OfflineStore.isOfflineNow
                     val glass = com.music.spotui.data.preferences.AudioauraThemePref.isLiquidGlassActive
                     // Official bar proportions: a 58 dp strip (or floating pill in Liquid Glass mode).
                     Row(

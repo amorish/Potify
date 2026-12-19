@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 package com.music.spotui.ui
 
+import android.annotation.SuppressLint
 import android.app.Application
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.background
@@ -248,14 +249,15 @@ abstract class AdaptiveScreenshotTest(private val size: String) {
     // ---- shells ----
 
     /** Classic: the rail on large windows and phones on their side, the bottom bar (mini player + tabs), the page capped as MyNavHost does. */
+    @SuppressLint("UnusedMaterial3ScaffoldPaddingParameter")
     @Composable
     private fun ClassicShell(route: String, capped: Boolean, page: @Composable (NavHostController) -> Unit) {
         val nav = rememberNavController()
         val large = windowSize().large
         Row(Modifier.fillMaxSize()) {
             if (windowSize().navigationRail) com.music.spotui.ui.navigation.MainNavigationRail(nav)
-            Scaffold(modifier = Modifier.weight(1f), bottomBar = { com.music.spotui.ui.navigation.MainBottomNavigation(nav) }) { innerPadding ->
-                NavHost(nav, startDestination = route, modifier = Modifier.padding(innerPadding)) {
+            Scaffold(modifier = Modifier.weight(1f), bottomBar = { com.music.spotui.ui.navigation.MainBottomNavigation(nav) }) { _ ->
+                NavHost(nav, startDestination = route) {
                     listOf(Routes.Home.route, Routes.Search.route, Routes.Library.route, "detail").forEach { r ->
                         composable(r) { CompositionLocalProvider(androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner provides rule.activity) {
                             Box(Modifier.fillMaxSize().background(Color(0xFF121212))) {

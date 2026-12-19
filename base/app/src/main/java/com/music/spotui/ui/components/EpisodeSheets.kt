@@ -209,7 +209,7 @@ fun EpisodeOptionsSheet(
                     onDismiss()
                 }
             }
-            SheetAction(Icons.AutoMirrored.Outlined.PlaylistPlay, stringResource(R.string.episode_play_next)) {
+            SheetAction(Icons.AutoMirrored.Outlined.PlaylistAdd, stringResource(R.string.episode_play_next)) {
                 if (SongPlayer.playNextEpisode(song)) {
                     Toast.makeText(context, context.getString(R.string.episode_playing_next), Toast.LENGTH_SHORT).show()
                 }

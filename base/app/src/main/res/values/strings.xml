@@ -97,7 +97,7 @@
     <string name="search_filter_videos" tools:ignore="MissingTranslation">Videos</string>
     <string name="youtube_video_subtitle" tools:ignore="MissingTranslation">YouTube Video</string>
     <string name="aa_youtube_station" tools:ignore="MissingTranslation">YouTube artist station</string>
-    <string name="search_source_both" tools:ignore="MissingTranslation">Both</string>
+    <string name="search_source_both" tools:ignore="MissingTranslation">All</string>
     <string name="search_source_spotify" tools:ignore="MissingTranslation">Spotify</string>
     <string name="search_source_youtube" tools:ignore="MissingTranslation">YouTube</string>
     <string name="search_source_radio" tools:ignore="MissingTranslation">Radio</string>

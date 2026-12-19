@@ -193,7 +193,7 @@ fun SumUpSearchScreen(
     val savedSpotifyBooks = remember(audiobookCatalog) { audiobookCatalog.filter { it.saved } }
     val catalogSpotifyBooks = remember(audiobookCatalog) { audiobookCatalog.filterNot { it.saved } }
     val mixed = remember(results, ytResults, source, filter) { mergeSearchRows(results, ytResults, source, filter) }
-    val ytSeeds = remember(recents, source) {
+    val ytSeeds = remember(source) {
         if (source == SearchSource.YouTube) {
             com.music.spotui.video.YouTubeStreamPlayback.recentStationSeeds(context)
         } else {
@@ -288,70 +288,7 @@ fun SumUpSearchScreen(
         }
 
         if (text.isBlank()) {
-            if (searchFocused && recents.isNotEmpty()) {
-                // ── Recent searches: the items the user opened (Spotify-style),
-                // shown only once the search bar is focused ──
-                item {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp, 16.dp, 16.dp, 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Text(
-                            stringResource(R.string.assisted_curation_search_search_history_title),
-                            color = AppText,
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.Bold,
-                        )
-                        Text(
-                            stringResource(R.string.chat_content_picker_clear_recent_searches),
-                            color = AppMuted,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.pressable(0.96f) {
-                                com.music.spotui.data.preferences.clearRecentItems(context)
-                                recents = emptyList()
-                                // Spotify's own list too, so other devices forget them as well.
-                                clearSpotifyRecents()
-                            },
-                        )
-                    }
-                }
-                items(recents.size) { i ->
-                    val item = recents[i]
-                    val row: @Composable () -> Unit = { RecentItemRow(
-                        item = item,
-                        onClick = {
-                            when (item.type) {
-                                "song" -> item.toSong()?.let { song ->
-                                    if (com.music.spotui.video.YouTubeStreamPlayback.isYouTubeUrl(song.url)) {
-                                        SongPlayer.playSong(song.url, context, songs = listOf(song), alone = true)
-                                        if (song.url.startsWith(com.music.spotui.video.YouTubeStreamPlayback.URL_VIDEO_PREFIX)) {
-                                            com.music.spotui.ui.navigation.PlayerSheet.show()
-                                        }
-                                    } else {
-                                        searchViewModel.startRadioFromSong(song)
-                                        SongPlayer.playSong(song.url, context, songs = listOf(song), alone = true)
-                                    }
-                                }
-                                "artist" -> navController.navigate(artistRoute(item.name, item.key.takeIf { it != item.name }.orEmpty()))
-                                "album" -> navController.navigate(albumRoute(item.name, item.singer, item.key.takeIf { it != item.name }.orEmpty()))
-                                "show" -> navController.navigate(showRoute(item.key, item.name))
-                                "playlist" -> navController.navigate(playlistRoute(item.key, item.name))
-                            }
-                        },
-                        onRemove = {
-                            com.music.spotui.data.preferences.removeRecentItem(context, item)
-                            recents = com.music.spotui.data.preferences.getRecentItems(context).filter { com.music.spotui.data.api.Features.PODCASTS || it.type != "show" }
-                        },
-                    ) }
-                    // A recent song slides into the queue like a result does.
-                    val song = item.toSong()
-                    if (song != null) com.music.spotui.ui.components.SwipeToQueue(song, content = row) else row()
-                }
-            } else if (source == SearchSource.YouTube || source == SearchSource.Radio || source == SearchSource.Audiobooks) {
+            if (source == SearchSource.YouTube || source == SearchSource.Radio || source == SearchSource.Audiobooks) {
                 if (ytSeeds.isNotEmpty()) {
                     item(key = "yt-station-seeds") {
                         YouTubeStationSeedsRow(
