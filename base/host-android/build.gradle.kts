@@ -26,6 +26,8 @@ dependencies {
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.webkit)
     implementation(libs.androidx.media)
+    api(libs.media3.session)
+    implementation(libs.coroutines.guava)
     implementation(libs.serialization.json)
     implementation(libs.okhttp)
     implementation(libs.okhttp.brotli)

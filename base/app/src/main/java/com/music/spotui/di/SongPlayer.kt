@@ -490,7 +490,50 @@ object SongPlayer {
         override fun playFromSearch(query: String) { scope.launch { AutoBrowser.playFromSearch(query) } }
         override fun setRemoteVolume(volume: Int) = SongPlayer.setRemoteVolume(volume)
         override fun setShuffle(on: Boolean) = SongPlayer.setShuffle(on)
+        override fun setRepeatMode(mode: Int) = SongPlayer.setRepeatMode(mode)
+        override fun toggleFavorite() {
+            if (!com.music.spotui.radio.RadioPlayer.setCurrentFavorite(
+                    !com.music.spotui.radio.RadioPlayer.likedOr(boundState?.likeState?.value ?: false),
+                )
+            ) {
+                SongPlayer.setLiked(!(boundState?.likeState?.value ?: false))
+            }
+            pushNotification(null, boundState?.likeState?.value ?: false)
+        }
         override fun setSpeed(speed: Float) = SongPlayer.setSpeed(speed.toDouble())
+        override fun cycleSpokenSpeed(isAudiobook: Boolean) {
+            val cur = com.music.spotui.ui.components.SpokenSpeedPrefs.get(isAudiobook)
+            val choices = com.music.spotui.ui.components.SpokenSpeedPrefs.CHOICES
+            val idx = choices.indexOfFirst { kotlin.math.abs(it - cur) < 0.03f }
+            val next = if (idx < 0) 1.0f else choices[(idx + 1) % choices.size]
+            com.music.spotui.ui.components.SpokenSpeedPrefs.set(Graph.app, isAudiobook, next)
+        }
+        override fun bookmark() {
+            val np = _nowPlaying.value
+            val bookId = when {
+                np.contextUri.startsWith(com.music.spotui.data.local.LocalAudiobookProgress.CONTEXT_PREFIX) ->
+                    np.contextUri.removePrefix(com.music.spotui.data.local.LocalAudiobookProgress.CONTEXT_PREFIX)
+                np.contextUri.startsWith("spotify:audiobook:") -> np.contextUri
+                else -> return
+            }
+            com.music.spotui.data.local.LocalAudiobookProgress.addBookmark(
+                bookId = bookId,
+                chapterUri = np.uri,
+                chapterTitle = boundState?.title?.value.orEmpty(),
+                positionMs = getCurrentPosition(),
+            )
+        }
+        override fun nextOrRetryRadio() {
+            if (com.music.spotui.radio.RadioPlayer.current() != null) {
+                com.music.spotui.radio.RadioPlayer.retryCurrent()
+            } else {
+                SongPlayer.next(by = "media session")
+            }
+        }
+        override fun onAutoConnectionChanged(connected: Boolean) {
+            com.music.spotui.data.preferences.AndroidAutoPrefs.setCarConnected(connected)
+            if (connected) com.music.spotui.video.MusicVideoController.setOn(false)
+        }
         override val isEpisode: Boolean get() = SongPlayer.isEpisode
         override fun skipBy(deltaMs: Long) {
             // Past the end of the episode a +15 s is the normal end: on to the next item.
@@ -750,29 +793,46 @@ object SongPlayer {
         val title = if (ad) Graph.app.getString(app.myspoti.engine.R.string.ad_playing) else song?.title ?: st?.title?.value.orEmpty()
         val artist = if (ad) "" else song?.singer ?: st?.singer?.value.orEmpty()
         val cover = if (ad) null else song?.coverUri ?: st?.coverUri?.value
+        val radioStation = com.music.spotui.radio.RadioPlayer.current()
+        val isRadioNow = radioStation != null
+        val isBookNow = !ad && !isRadioNow && isAudiobook
+        val autoMediaType = when {
+            isRadioNow -> app.myspoti.host.android.AutoMediaType.LIVE_RADIO
+            isBookNow -> app.myspoti.host.android.AutoMediaType.AUDIOBOOK
+            !ad && isEpisode -> app.myspoti.host.android.AutoMediaType.PODCAST
+            else -> app.myspoti.host.android.AutoMediaType.MUSIC
+        }
+        val autoCover = when {
+            radioStation != null -> ArtworkProvider.uriForRadioCover(radioStation).toString()
+            cover?.startsWith("https://") == true -> ArtworkProvider.uriFor(cover)?.toString() ?: cover
+            else -> cover
+        }
         PlaybackService.update(Graph.app, NowPlayingInfo(
             id = if (ad) "spotify:ad" else _nowPlaying.value.uri,
             title = title,
             artist = artist,
             album = if (ad) "" else song?.album ?: st?.album?.value.orEmpty(),
-            coverUrl = cover,
-            durationMs = if (ad) 0L else getDuration(),
-            positionMs = if (ad) 0L else getCurrentPosition(),
+            coverUrl = autoCover,
+            durationMs = if (ad || isRadioNow) 0L else getDuration(),
+            positionMs = if (ad || isRadioNow) 0L else getCurrentPosition(),
             playing = isPlaying() && !ad,
             buffering = isBuffering && !ad,
             liked = !ad && liked,
-            // The car and the lock screen flip what they read here: the local queue's own on an
-            // extension's song, or their shuffle button could only ever turn it on (reported).
             shuffle = isShuffleOn(),
             episode = !ad && isEpisode,
             streamed = streamedNow(),
             speed = when {
-                ad -> 1f
+                ad || isRadioNow -> 1f
+                isBookNow -> com.music.spotui.ui.components.SpokenSpeedPrefs.audiobookSpeed
+                !ad && isEpisode -> com.music.spotui.ui.components.SpokenSpeedPrefs.podcastSpeed
                 LocalPlayer.active.value && !routing -> LocalPlayer.rate()
-                isEpisode || (restoredLocal && restoredSpeech) -> _speed.value.toFloat().coerceIn(0.5f, 3.5f)
                 else -> 1f
             },
             speech = !ad && isSpeech,
+            mediaType = autoMediaType,
+            repeatMode = if (isRadioNow) 0 else _repeatMode.value,
+            isFavoriteStation = radioStation != null &&
+                com.music.spotui.radio.RadioFavoritesStore.isFavorite(radioStation.stationUuid),
         ))
         com.music.spotui.widget.NowPlayingWidget.show(Graph.app,
             title = title,
@@ -1075,7 +1135,10 @@ object SongPlayer {
         val lookups = app.myspoti.power.EnergySettings.state.value.policy.allowBackgroundLookups &&
             !com.music.spotui.data.api.AppHttp.isPowerSave(Graph.app)
         // Clip lookup only where it can pay off (and never while rapid-skip burst is still accumulating).
-        if (!isBuffering && playing && pendingSkips == 0 && mv.inForeground && (mv.wantVideo || mv.hasPlayerScreen) && song.spotifyTrackId.isNotBlank())
+        if (!isBuffering && playing && pendingSkips == 0 && mv.inForeground &&
+            !com.music.spotui.data.preferences.AndroidAutoPrefs.carConnected.value &&
+            (mv.wantVideo || mv.hasPlayerScreen) && song.spotifyTrackId.isNotBlank()
+        )
             com.music.spotui.video.MusicVideoController.prepare(song.spotifyTrackId, song.title, song.singer, durationMs)
         // Lyrics are warmed in the background too (the next song's are there when it starts), but not on a metered network.
         if (!isBuffering && playing && pendingSkips == 0 && lookups && (mv.inForeground || !com.music.spotui.data.DataSaver.metered)) {
@@ -4392,6 +4455,7 @@ object SongPlayer {
             }
             if (t.speech) _speed.value = LocalPlayer.rate().toDouble()
             if (ytVideoId.isNotBlank() && songChanged && com.music.spotui.video.MusicVideoController.inForeground &&
+                !com.music.spotui.data.preferences.AndroidAutoPrefs.carConnected.value &&
                 com.music.spotui.data.preferences.MusicVideoPref.on && !com.music.spotui.data.DataSaver.active
             ) {
                 com.music.spotui.video.MusicVideoController.prepareDirect(
@@ -4407,8 +4471,15 @@ object SongPlayer {
             if (songChanged) refreshCurrentLiked()
             com.music.spotui.extensions.Extensions.mirrorTick(isPlaying, uri)
             AccountSync.onLocal(t, isPlaying, pos, dur)
-            val source = if (t.uri.scheme == "file") com.music.spotui.data.local.ListenHistory.Source.DOWNLOAD
-                else com.music.spotui.data.local.ListenHistory.Source.LOCAL
+            val source = when {
+                t.isRadio -> com.music.spotui.data.local.ListenHistory.Source.RADIO
+                ytVideoId.isNotBlank() || com.music.spotui.video.YouTubeStreamPlayback.isVideoItem(t.uri) ->
+                    com.music.spotui.data.local.ListenHistory.Source.YOUTUBE
+                t.isAudiobook -> com.music.spotui.data.local.ListenHistory.Source.AUDIOBOOK
+                t.speech -> com.music.spotui.data.local.ListenHistory.Source.PODCAST
+                t.uri.scheme == "file" -> com.music.spotui.data.local.ListenHistory.Source.DOWNLOAD
+                else -> com.music.spotui.data.local.ListenHistory.Source.LOCAL
+            }
             trackListen("local:${t.id}", song, source, isPlaying)
             // An extension's stream, download, or local device track: kept as the latest session track
             // so offline notifications/restores never revert to an earlier Spotify track.

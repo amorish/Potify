@@ -3,123 +3,100 @@ package com.music.spotui.di
 import android.content.Context
 import android.net.Uri
 import android.os.Bundle
-import android.support.v4.media.MediaBrowserCompat.MediaItem
-import android.support.v4.media.MediaDescriptionCompat
+import androidx.core.net.toUri
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.session.MediaConstants
+import app.myspoti.api.MediaKind
+import app.myspoti.api.best
+import app.myspoti.api.groupRecents
 import app.myspoti.engine.R
 import app.myspoti.host.android.MyspotiRuntime
+import com.music.spotui.data.DataSaver
 import com.music.spotui.data.api.Response
 import com.music.spotui.data.entity.ContextPageModel
 import com.music.spotui.data.entity.HomeItem
 import com.music.spotui.data.entity.SongsModel
+import com.music.spotui.data.local.LocalLibrary
+import com.music.spotui.data.local.LocalMusic
 import com.music.spotui.data.offline.LocalPlayPlan
 import com.music.spotui.data.offline.OfflineCollections
 import com.music.spotui.data.offline.OfflineStore
 import com.music.spotui.data.offline.OfflineTrack
-import app.myspoti.api.MediaKind
-import app.myspoti.api.best
-import app.myspoti.api.groupRecents
-import com.music.spotui.data.DataSaver
+import com.music.spotui.data.preferences.AndroidAutoPrefs
+import com.music.spotui.radio.RadioCoverGenerator
+import com.music.spotui.radio.RadioCustomStreams
+import com.music.spotui.radio.RadioFavoritesStore
+import com.music.spotui.radio.RadioPlayer
+import com.music.spotui.radio.RadioStation
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
-/**
- * The hidden player did not come up in time (cold start, no network). The browse answer is
- * an empty folder then — MediaBrowserCompat has no error reply — and the log says why.
- */
 class AudioNotReady(what: String) : IllegalStateException("player not ready: $what")
 
 /**
- * Android Auto / media browser tree, built from the app's own data (not the web page).
+ * Android Auto Media3 browse & voice search tree.
  *
- * Root tabs (Auto allows four): Home (recently played, then the home feed's shelves, each a titled
- * group), Library (Liked Songs, playlists, albums, artists), Podcasts (New episodes, then the
- * followed shows), Downloads (served from the files, no network needed). Search answers songs,
- * playlists, albums, artists, podcasts and episodes as titled groups.
- * Tapping a song plays it in its context, the way the album / playlist screens do: a downloaded
- * song plays the local copy (see [playTrack]). "Start radio" items start Spotify's radio.
+ * Exposes **exact 4 root tabs** (defaulting to):
+ * 1. `quick_picks` (`Quick Picks` — 2×3 grid mixing Live Radio, Unified Audiobooks, New Episodes, Liked & Recents)
+ * 2. `playlists` (`Playlists` — alphabetical A–Z list)
+ * 3. `albums` (`Albums` — grid)
+ * 4. Configured 4th tab (`Settings > Android Auto`, default `offline` = `Offline` local downloads/files/audiobooks)
  *
- * Media ids: "home", "library", "podcasts", "downloads" (tabs); "liked", "playlists", "albums", "artists",
- * "dsongs", "newep" (lists); "pl:<id>", "al:<id>", "ar:<id>|<name>", "dl:<list uri>", "sh:<show id>" (contexts);
- * "t|<context uri>|<play key>" (a song), "d|<list uri or empty>|<track id>" (a downloaded song),
- * "radio|<seed uri>|<fallback song uri>" (start a radio).
+ * Legacy media IDs (`home`, `library`, `podcasts`, `downloads`) remain resolvable for compatibility.
+ * Every artwork URI uses `content://${applicationId}.artwork/...` or `android.resource://...` (never raw `https://`).
  */
+@UnstableApi
 object AutoBrowser {
     const val ROOT = "root"
     private const val TIMEOUT_MS = 15_000L
-    /**
-     * The most one folder lists. A library of thousands of liked songs, each with a cover the car
-     * fetches through [ArtworkProvider] (a binder thread held per image), is what froze Android
-     * Auto's screen; the car shows no more than a page of a list while driving anyway.
-     */
     private const val MAX_ITEMS = 300
-    /** Cold start: the car binds before the hidden Web Player is up; browse waits this long. */
     private const val READY_WAIT_MS = 25_000L
-    /** Home: how many recents, shelves and items per shelf (the car pages through a long tab slowly). */
-    private const val HOME_RECENTS = 8
-    private const val HOME_SHELVES = 6
-    private const val HOME_PER_SHELF = 10
+    private const val HOME_RECENTS = 6
+    private const val HOME_SHELVES = 4
+    private const val HOME_PER_SHELF = 6
+    private const val MAX_PAGES = 30
+    private const val FULL_LIST_MS = 120_000L
+    private const val LIKED_URI = "spotify:collection:tracks"
+    private const val SHOW = "show"
 
-    private const val STYLE_LIST = 1
-    private const val STYLE_GRID = 2
-    private const val KEY_BROWSABLE = "android.media.browse.CONTENT_STYLE_BROWSABLE_HINT"
-    private const val KEY_PLAYABLE = "android.media.browse.CONTENT_STYLE_PLAYABLE_HINT"
-    private const val KEY_GROUP = "android.media.browse.CONTENT_STYLE_GROUP_TITLE_HINT"
-
-    // Contexts recently listed, so a tap plays with the right queue: the last few only, in the order used.
     private val pages: MutableMap<String, ContextPageModel> = java.util.Collections.synchronizedMap(
         object : LinkedHashMap<String, ContextPageModel>(16, 0.75f, true) {
             override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ContextPageModel>) = size > MAX_PAGES
-        })
-    private const val MAX_PAGES = 30
-    /** How long a long list keeps coming in after its first page was shown ([contextPage]). */
-    private const val FULL_LIST_MS = 120_000L
-    private const val LIKED_URI = "spotify:collection:tracks"
-    /** [ContextPageModel.type] of a show's episodes listed here. */
-    private const val SHOW = "show"
-
+        },
+    )
     private val ytSearchItems = java.util.concurrent.ConcurrentHashMap<String, com.music.spotui.video.YouTubeTrackItem>()
+    private val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
 
-    /** The account signs out: nothing it listed stays for the next one. */
     fun clearSession() {
         pages.clear()
         ytSearchItems.clear()
     }
-    private val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
 
-    /**
-     * Browse for [parentId]. The tabs, the Library list and the Downloads answer at once (no
-     * session, no network); every other node needs the session, and waits for it instead of
-     * returning an empty list, which Android Auto keeps as the folder's content until it
-     * unsubscribes (issue #41, cold start).
-     */
     suspend fun children(context: Context, parentId: String): List<MediaItem> {
         when {
-            parentId == ROOT -> return listOfNotNull(
-                tab(context, "home", R.string.aa_home, "aa_ic_home", STYLE_GRID),
-                tab(context, "library", R.string.aa_library, "aa_ic_library", STYLE_LIST),
-                if (com.music.spotui.data.api.Features.PODCASTS) tab(context, "podcasts", R.string.recents_filter_podcasts, "aa_ic_podcasts", STYLE_LIST) else null,
-                tab(context, "downloads", R.string.aa_downloads, "aa_ic_downloads", STYLE_LIST),
-            )
+            parentId == ROOT -> return rootTabs(context)
+            parentId == "offline" || parentId == "downloads" -> return offlineTab(context)
+            parentId == "radio" -> return radioTab(context)
+            parentId == "audiobooks" -> return audiobooksTab(context)
             parentId == "library" -> return libraryTab(context)
-            parentId == "downloads" -> return downloadsTab(context)
             parentId == "dsongs" -> return downloadedSongs("")
             parentId.startsWith("dl:") -> return downloadedSongs(parentId.removePrefix("dl:"))
+            parentId == "lbooks" -> return localAudiobookItems(context)
+            parentId.startsWith("lbook:") -> return localBookChapters(context, parentId.removePrefix("lbook:"))
         }
-        // No connection: a downloaded list opens from its files, the web page is not needed.
         if (!OfflineStore.isOnline(context)) offlineContext(parentId)?.let { return it }
+        if (parentId == "quick_picks") {
+            return quickPicksTab(context)
+        }
         if (!awaitPlayer()) throw AudioNotReady("browse $parentId")
         return when {
             parentId == "home" -> homeTab(context)
-            parentId == "playlists" || parentId == "albums" -> {
-                val wantPlaylists = parentId == "playlists"
-                val entries = (firstResult { Graph.api.getLibrary() } ?: emptyList())
-                    .filter { it.isPlaylist == wantPlaylists && it.spotifyId != com.music.spotui.data.api.Api.HomeCache.LIKED_SONGS_ID }
-                entries.take(MAX_ITEMS).map { e ->
-                    browsable(if (wantPlaylists) "pl:${e.spotifyId}" else "al:${e.spotifyId}", e.name, art(e.coverUri), subtitle = e.subtitle)
-                }
-            }
+            parentId == "playlists" -> playlistsAlphabetical()
+            parentId == "albums" -> albumsList()
             parentId == "artists" -> Graph.api.getFollowedArtists().filter { it.id.isNotBlank() }.take(MAX_ITEMS).map { a ->
                 browsable("ar:${a.id}|${a.name}", a.name, art(a.coverUri))
             }
@@ -128,36 +105,172 @@ object AutoBrowser {
             parentId.startsWith("sh:") -> showEpisodes(parentId.removePrefix("sh:"))
             parentId.startsWith("ab:") -> bookChapters(parentId.removePrefix("ab:"))
             parentId == "liked" || parentId.startsWith("pl:") || parentId.startsWith("al:") -> tracksOf(context, contextPage(parentId))
-            parentId.startsWith("ar:") -> {
-                val (id, name) = parentId.removePrefix("ar:").split("|", limit = 2).let { it[0] to it.getOrElse(1) { "" } }
-                val overview = firstResult { Graph.api.getArtistOverview(name, id) }
-                val songs = context.getString(R.string.aa_songs)
-                val out = ArrayList<MediaItem>()
-                if (id.isNotBlank() && !id.contains(':')) {
-                    out += radioItem(context, "spotify:artist:$id", "", name)
-                }
-                if (name.isNotBlank() || id.isNotBlank()) {
-                    out += ytRadioItem(context, id, name)
-                }
-                if (overview != null) {
-                    out += overview.topTracks.map { playable("spotify:artist:$id", it.song, songs) }
-                    out += overview.popularReleases.filter { it.spotifyId.isNotBlank() }.take(12).map {
-                        browsable("al:${it.spotifyId}", it.name, art(it.coverUri), subtitle = it.year, group = context.getString(R.string.aa_albums))
-                    }
-                }
-                out
-            }
+            parentId.startsWith("ar:") -> artistFolder(context, parentId.removePrefix("ar:"))
             else -> emptyList()
         }
     }
 
-    // ── Tabs ──
+    suspend fun item(context: Context, mediaId: String): MediaItem? = when {
+        mediaId == ROOT -> browsable(ROOT, "Audioaura", null, grid = false)
+        mediaId.startsWith("rad|") -> {
+            val uuid = mediaId.removePrefix("rad|")
+            findRadioStation(uuid)?.let { radioStationItem(context, it, group = null) }
+        }
+        else -> null
+    }
 
-    private fun tab(context: Context, id: String, title: Int, icon: String, style: Int): MediaItem {
-        val d = MediaDescriptionCompat.Builder().setMediaId(id).setTitle(context.getString(title))
-            .setIconUri(Uri.parse("android.resource://${context.packageName}/drawable/$icon"))
-            .setExtras(hints(style, null)).build()
-        return MediaItem(d, MediaItem.FLAG_BROWSABLE)
+    // ── Exact 4 Root Tabs ──
+
+    private fun rootTabs(context: Context): List<MediaItem> {
+        val fourth = AndroidAutoPrefs.fourthTab
+        val fourthItem = when (fourth) {
+            AndroidAutoPrefs.FourthTab.OFFLINE ->
+                tab(context, "offline", R.string.aa_tab_offline, "aa_ic_downloads", grid = false)
+            AndroidAutoPrefs.FourthTab.RADIO ->
+                tab(context, "radio", R.string.aa_tab_radio, "aa_ic_radio", grid = true)
+            AndroidAutoPrefs.FourthTab.AUDIOBOOKS ->
+                tab(context, "audiobooks", R.string.aa_tab_audiobooks, "aa_ic_library", grid = true)
+            AndroidAutoPrefs.FourthTab.PODCASTS ->
+                tab(context, "podcasts", R.string.aa_tab_podcasts, "aa_ic_podcasts", grid = false)
+        }
+        return listOf(
+            tab(context, "quick_picks", R.string.aa_tab_quick_picks, "aa_ic_home", grid = true),
+            tab(context, "playlists", R.string.aa_playlists, "aa_ic_playlists", grid = false),
+            tab(context, "albums", R.string.aa_albums, "aa_ic_albums", grid = true),
+            fourthItem,
+        )
+    }
+
+    private fun tab(context: Context, id: String, title: Int, icon: String, grid: Boolean): MediaItem {
+        val style = if (grid) MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_GRID_ITEM
+        else MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_LIST_ITEM
+        val md = MediaMetadata.Builder()
+            .setTitle(context.getString(title))
+            .setArtworkUri(resource(context, icon))
+            .setIsBrowsable(true)
+            .setIsPlayable(false)
+            .setExtras(
+                Bundle().apply {
+                    putInt(MediaConstants.EXTRAS_KEY_CONTENT_STYLE_BROWSABLE, style)
+                    putInt(MediaConstants.EXTRAS_KEY_CONTENT_STYLE_PLAYABLE, style)
+                },
+            )
+            .build()
+        return MediaItem.Builder().setMediaId(id).setMediaMetadata(md).build()
+    }
+
+    // ── Quick Picks (2×3 playable/compact grid) ──
+
+    private suspend fun quickPicksTab(context: Context): List<MediaItem> = kotlinx.coroutines.coroutineScope {
+        val out = ArrayList<MediaItem>()
+        val qpGroup = context.getString(R.string.aa_group_quick_picks)
+
+        // Zero-latency tiles first (work even before Web Player comes up)
+        out += browsable("liked", context.getString(R.string.collection_liked_songs_title), resource(context, "aa_ic_liked"), grid = true, group = qpGroup)
+        if (AndroidAutoPrefs.includeRadioInQuickPicks) {
+            val stations = (RadioFavoritesStore.list() + RadioCustomStreams.list()).distinctBy { it.stationUuid }.take(2)
+            val radioGroup = context.getString(R.string.aa_group_live_radio)
+            stations.forEach { st ->
+                out += radioStationItem(context, st, group = radioGroup, grid = true)
+            }
+            if (stations.isEmpty()) {
+                out += browsable("radio", context.getString(R.string.aa_tab_radio), resource(context, "aa_ic_radio"), grid = true, group = radioGroup)
+            }
+        }
+        if (AndroidAutoPrefs.includeAudiobooksInQuickPicks) {
+            val books = localAudiobooks(context).take(2)
+            val booksGroup = context.getString(R.string.aa_group_audiobooks)
+            books.forEach { b ->
+                out += browsable("lbook:${b.id}", b.title, artLocal(b.artUri), subtitle = b.author, grid = true, group = booksGroup)
+            }
+        }
+        if (com.music.spotui.data.api.Features.PODCASTS) {
+            out += browsable("newep", context.getString(R.string.new_episodes_title), resource(context, "new_episodes_cover"), grid = true, group = qpGroup)
+        }
+        // Online recents / YT mixes if connected and player is ready
+        if (OfflineStore.isOnline(context) && awaitPlayer()) {
+            val recents = async { runCatching { recentItems(context) }.getOrDefault(emptyList()) }
+            val feed = async { runCatching { firstResult { Graph.api.getHomeFeed() } }.getOrNull() }
+            out += recents.await().take(HOME_RECENTS)
+            feed.await()?.sections?.take(HOME_SHELVES)?.forEach { section ->
+                val title = section.title.ifBlank { qpGroup }
+                section.items.mapNotNull { homeItem(it, title) }.take(HOME_PER_SHELF).let(out::addAll)
+            }
+        }
+        out
+    }
+
+    // ── Playlists (alphabetical A–Z list) & Albums (grid) ──
+
+    private suspend fun playlistsAlphabetical(): List<MediaItem> {
+        val entries = (firstResult { Graph.api.getLibrary() } ?: emptyList())
+            .filter { it.isPlaylist && it.spotifyId != com.music.spotui.data.api.Api.HomeCache.LIKED_SONGS_ID }
+            .sortedBy { it.name.lowercase() }
+        return entries.take(MAX_ITEMS).map { e ->
+            browsable("pl:${e.spotifyId}", e.name, art(e.coverUri), subtitle = e.subtitle, grid = false)
+        }
+    }
+
+    private suspend fun albumsList(): List<MediaItem> {
+        val entries = (firstResult { Graph.api.getLibrary() } ?: emptyList())
+            .filter { !it.isPlaylist && it.spotifyId != com.music.spotui.data.api.Api.HomeCache.LIKED_SONGS_ID }
+            .sortedBy { it.name.lowercase() }
+        return entries.take(MAX_ITEMS).map { e ->
+            browsable("al:${e.spotifyId}", e.name, art(e.coverUri), subtitle = e.subtitle, grid = true)
+        }
+    }
+
+    private suspend fun radioTab(context: Context): List<MediaItem> {
+        val out = ArrayList<MediaItem>()
+        val customs = RadioCustomStreams.list()
+        val favs = RadioFavoritesStore.list()
+        val customGroup = context.getString(R.string.aa_radio_custom_section)
+        val favGroup = context.getString(R.string.aa_group_live_radio)
+        customs.forEach { out += radioStationItem(context, it, group = customGroup, grid = true) }
+        favs.forEach { out += radioStationItem(context, it, group = favGroup, grid = true) }
+        return out
+    }
+
+    private suspend fun audiobooksTab(context: Context): List<MediaItem> {
+        val out = ArrayList<MediaItem>()
+        val localGroup = context.getString(R.string.aa_group_audiobooks)
+        out += localAudiobookItems(context, group = localGroup)
+        if (OfflineStore.isOnline(context) && awaitPlayer()) {
+            val entries = Graph.api.followedShows().getOrNull().orEmpty()
+                .filter { it.uri.startsWith("spotify:audiobook:") }
+            entries.take(MAX_ITEMS).forEach { e ->
+                val rawId = e.spotifyId.removePrefix(com.music.spotui.data.api.Api.SHOW_PREFIX)
+                out += browsable("ab:$rawId", e.name, art(e.coverUri), subtitle = e.subtitle, grid = true, group = localGroup)
+            }
+        }
+        return out
+    }
+
+    private suspend fun offlineTab(context: Context): List<MediaItem> {
+        val out = ArrayList<MediaItem>()
+        val songs = OfflineStore.list()
+        if (songs.isNotEmpty()) {
+            out += browsable(
+                "dsongs",
+                context.getString(R.string.aa_downloaded_songs),
+                downloadedCover(songs.first()),
+                subtitle = songs.size.toString(),
+                grid = false,
+            )
+        }
+        val books = localAudiobooks(context)
+        if (books.isNotEmpty()) {
+            val booksGroup = context.getString(R.string.aa_group_audiobooks)
+            books.take(MAX_ITEMS).forEach { b ->
+                out += browsable("lbook:${b.id}", b.title, artLocal(b.artUri), subtitle = b.author, grid = false, group = booksGroup)
+            }
+        }
+        val lists = context.getString(R.string.aa_downloaded_lists)
+        OfflineCollections.collections.values.sortedBy { it.name.lowercase() }.take(MAX_ITEMS).forEach { c ->
+            val first = c.trackIds.firstNotNullOfOrNull { OfflineStore.tracks[it] }
+            out += browsable("dl:${c.uri}", c.name, first?.let(::downloadedCover), group = lists)
+        }
+        return out
     }
 
     private fun libraryTab(context: Context): List<MediaItem> = buildList {
@@ -171,10 +284,6 @@ object AutoBrowser {
         add(browsable("artists", context.getString(R.string.aa_artists), resource(context, "aa_ic_artists"), grid = false))
     }
 
-    /**
-     * "New episodes" (the episodes not played yet of the followed shows), then the followed shows
-     * (the phone's Library > Podcasts). Spotify not answering is an error, not an empty tab.
-     */
     private suspend fun podcastsTab(context: Context): List<MediaItem> {
         val entries = Graph.api.followedShows().getOrElse { throw AudioNotReady("podcasts: ${it.message}") }
         val shows = context.getString(R.string.recents_filter_podcasts)
@@ -193,17 +302,20 @@ object AutoBrowser {
         }
     }
 
-    /** A show's latest episodes (the first page, newest first); a tap plays the episode in its show, as the show screen does. */
     private suspend fun showEpisodes(showId: String): List<MediaItem> {
         val episodes = firstResult { Graph.api.getShowEpisodes(showId) }.orEmpty()
         if (episodes.isEmpty()) return bookChapters(showId)
-        val page = ContextPageModel(uri = "spotify:show:$showId", type = SHOW, name = episodes.first().album,
-            coverUri = episodes.first().coverUri, tracks = episodes.take(MAX_ITEMS))
+        val page = ContextPageModel(
+            uri = "spotify:show:$showId",
+            type = SHOW,
+            name = episodes.first().album,
+            coverUri = episodes.first().coverUri,
+            tracks = episodes.take(MAX_ITEMS),
+        )
         pages[page.uri] = page
         return page.tracks.map { playable(page.uri, it) }
     }
 
-    /** An audiobook's chapters (played in its book context so Spotify accepts chapter playback). */
     private suspend fun bookChapters(bookId: String): List<MediaItem> {
         val showPage = firstResult { Graph.api.getShowPage("spotify:audiobook:$bookId") } ?: return emptyList()
         if (showPage.items.isEmpty()) return emptyList()
@@ -219,7 +331,51 @@ object AutoBrowser {
         return page.tracks.map { playable(page.uri, it) }
     }
 
-    /** Recently played, then the home feed's shelves (mixes, jump back in, …), each a titled group. */
+    private suspend fun localAudiobooks(context: Context): List<com.music.spotui.data.local.LocalAudiobook> {
+        if (!LocalMusic.hasPermission(context)) return emptyList()
+        val tracks = runCatching { LocalMusic.tracks(context, refresh = false) }.getOrDefault(emptyList())
+        return LocalLibrary.groupAudiobooks(
+            LocalLibrary.audiobookTracks(tracks),
+            context.getString(R.string.local_unknown_artist),
+        )
+    }
+
+    private suspend fun localAudiobookItems(context: Context, group: String? = null): List<MediaItem> =
+        localAudiobooks(context).take(MAX_ITEMS).map { b ->
+            browsable("lbook:${b.id}", b.title, artLocal(b.artUri), subtitle = b.author, grid = false, group = group)
+        }
+
+    private suspend fun localBookChapters(context: Context, bookId: String): List<MediaItem> {
+        val book = localAudiobooks(context).firstOrNull { it.id == bookId } ?: return emptyList()
+        return book.chapters.take(MAX_ITEMS).mapIndexed { idx, ch ->
+            val md = MediaMetadata.Builder()
+                .setTitle(ch.title)
+                .setArtist(ch.artist)
+                .setAlbumTitle(book.title)
+                .setArtworkUri(artLocal(ch.artUri))
+                .setIsBrowsable(false)
+                .setIsPlayable(true)
+                .build()
+            MediaItem.Builder().setMediaId("lbookplay|$bookId|$idx").setMediaMetadata(md).build()
+        }
+    }
+
+    private suspend fun artistFolder(context: Context, raw: String): List<MediaItem> {
+        val (id, name) = raw.split("|", limit = 2).let { it[0] to it.getOrElse(1) { "" } }
+        val overview = firstResult { Graph.api.getArtistOverview(name, id) }
+        val songs = context.getString(R.string.aa_songs)
+        val out = ArrayList<MediaItem>()
+        if (id.isNotBlank() && !id.contains(':')) out += radioItem(context, "spotify:artist:$id", "", name)
+        if (name.isNotBlank() || id.isNotBlank()) out += ytRadioItem(context, id, name)
+        if (overview != null) {
+            out += overview.topTracks.map { playable("spotify:artist:$id", it.song, songs) }
+            out += overview.popularReleases.filter { it.spotifyId.isNotBlank() }.take(12).map {
+                browsable("al:${it.spotifyId}", it.name, art(it.coverUri), subtitle = it.year, group = context.getString(R.string.aa_albums))
+            }
+        }
+        return out
+    }
+
     private suspend fun homeTab(context: Context): List<MediaItem> = kotlinx.coroutines.coroutineScope {
         val recents = async { runCatching { recentItems(context) }.getOrDefault(emptyList()) }
         val feed = async { runCatching { firstResult { Graph.api.getHomeFeed() } }.getOrNull() }
@@ -241,7 +397,6 @@ object AutoBrowser {
         else -> null
     }
 
-    /** The account's recents (all devices): playlists, albums, artists and Liked Songs, as a group. */
     private suspend fun recentItems(context: Context): List<MediaItem> {
         val entries = withTimeoutOrNull(TIMEOUT_MS) { MyspotiRuntime.api.recents.recentEntries(0, 50).items } ?: return emptyList()
         val title = context.getString(R.string.aa_recent)
@@ -253,7 +408,7 @@ object AutoBrowser {
                 c.kind == MediaKind.PLAYLIST -> "pl:$id"
                 c.kind == MediaKind.ALBUM -> "al:$id"
                 c.kind == MediaKind.ARTIST -> "ar:$id|${c.title}"
-                c.kind == MediaKind.COLLECTION && c.uri == "spotify:collection:tracks" -> "liked"
+                c.kind == MediaKind.COLLECTION && c.uri == LIKED_URI -> "liked"
                 else -> return@mapNotNull null
             }
             if (id.isBlank() || !seen.add(mediaId)) return@mapNotNull null
@@ -261,33 +416,19 @@ object AutoBrowser {
         }.take(HOME_RECENTS)
     }
 
-    // ── Downloads (from the files, no session) ──
-
-    private fun downloadsTab(context: Context): List<MediaItem> {
-        val out = ArrayList<MediaItem>()
-        val songs = OfflineStore.list()
-        if (songs.isNotEmpty()) out += browsable(
-            "dsongs", context.getString(R.string.aa_downloaded_songs), downloadedCover(context, songs.first()),
-            subtitle = songs.size.toString(), grid = false,
-        )
-        val lists = context.getString(R.string.aa_downloaded_lists)
-        OfflineCollections.collections.values.sortedBy { it.name.lowercase() }.take(MAX_ITEMS).forEach { c ->
-            val first = c.trackIds.firstNotNullOfOrNull { OfflineStore.tracks[it] }
-            out += browsable("dl:${c.uri}", c.name, first?.let { downloadedCover(context, it) }, group = lists)
-        }
-        return out
-    }
-
-    /** The downloaded songs of the list at [listUri] (all of them when empty), as local-play items. */
     private fun downloadedSongs(listUri: String): List<MediaItem> =
         downloadedIds(listUri).take(MAX_ITEMS).mapNotNull { OfflineStore.tracks[it] }.map { t ->
-            val d = MediaDescriptionCompat.Builder().setMediaId("d|$listUri|${t.trackId}")
-                .setTitle(t.title).setSubtitle(t.artist).setIconUri(ArtworkProvider.uriForDownloaded(t))
-                .setExtras(hints(STYLE_LIST, null)).build()
-            MediaItem(d, MediaItem.FLAG_PLAYABLE)
+            val md = MediaMetadata.Builder()
+                .setTitle(t.title)
+                .setArtist(t.artist)
+                .setArtworkUri(ArtworkProvider.uriForDownloaded(t))
+                .setIsBrowsable(false)
+                .setIsPlayable(true)
+                .setExtras(hints(MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_LIST_ITEM, null))
+                .build()
+            MediaItem.Builder().setMediaId("d|$listUri|${t.trackId}").setMediaMetadata(md).build()
         }
 
-    /** Track ids of the downloaded songs of a list in its order, or of every download (newest first). */
     private fun downloadedIds(listUri: String): List<String> {
         if (listUri.isBlank()) return OfflineStore.list().map { it.trackId }
         val c = OfflineCollections.collections[listUri] ?: return emptyList()
@@ -295,12 +436,11 @@ object AutoBrowser {
         return (ordered + c.trackIds).distinct().filter(OfflineStore::isDownloaded)
     }
 
-    private fun downloadedCover(context: Context, t: OfflineTrack): Uri? = ArtworkProvider.uriForDownloaded(t)
+    private fun downloadedCover(t: OfflineTrack): Uri? = ArtworkProvider.uriForDownloaded(t)
 
-    /** Offline, a downloaded list (or Liked Songs) opens from its stored page; null when it was never downloaded. */
     private fun offlineContext(parentId: String): List<MediaItem>? {
         val uri = when {
-            parentId == "liked" -> "spotify:collection:tracks"
+            parentId == "liked" -> LIKED_URI
             parentId.startsWith("pl:") -> "spotify:playlist:${parentId.removePrefix("pl:")}"
             parentId.startsWith("al:") -> "spotify:album:${parentId.removePrefix("al:")}"
             else -> return null
@@ -309,17 +449,61 @@ object AutoBrowser {
         return downloadedSongs(uri)
     }
 
-    // ── Search ──
+    // ── Search & Voice Queries ──
 
     suspend fun search(query: String): List<MediaItem> = kotlinx.coroutines.coroutineScope {
-        if (!awaitPlayer()) throw AudioNotReady("search")
+        val context = Graph.app
+        val qLower = query.trim().lowercase()
+        val out = ArrayList<MediaItem>()
+
+        // Always match saved/custom Live Radio + local audiobooks immediately (even offline)
+        val radioMatches = (RadioCustomStreams.list() + RadioFavoritesStore.list())
+            .distinctBy { it.stationUuid }
+            .filter {
+                it.name.lowercase().contains(qLower) || it.tags.any { tag -> tag.lowercase().contains(qLower) }
+            }
+            .take(5)
+        if (radioMatches.isNotEmpty()) {
+            val rGroup = context.getString(R.string.aa_group_live_radio)
+            radioMatches.forEach { out += radioStationItem(context, it, group = rGroup) }
+        }
+        val bookMatches = localAudiobooks(context)
+            .filter { it.title.lowercase().contains(qLower) || it.author.lowercase().contains(qLower) }
+            .take(5)
+        if (bookMatches.isNotEmpty()) {
+            val bGroup = context.getString(R.string.aa_group_audiobooks)
+            bookMatches.forEach { b ->
+                out += browsable("lbook:${b.id}", b.title, artLocal(b.artUri), subtitle = b.author, grid = false, group = bGroup)
+            }
+        }
+        val offlineMatches = OfflineStore.list()
+            .filter { it.title.lowercase().contains(qLower) || it.artist.lowercase().contains(qLower) }
+            .take(5)
+        if (offlineMatches.isNotEmpty() && !OfflineStore.isOnline(context)) {
+            val dlGroup = context.getString(R.string.aa_downloaded_songs)
+            offlineMatches.forEach { t ->
+                out += MediaItem.Builder()
+                    .setMediaId("d||${t.trackId}")
+                    .setMediaMetadata(
+                        MediaMetadata.Builder()
+                            .setTitle(t.title)
+                            .setArtist(t.artist)
+                            .setArtworkUri(ArtworkProvider.uriForDownloaded(t))
+                            .setIsBrowsable(false)
+                            .setIsPlayable(true)
+                            .setExtras(hints(MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_LIST_ITEM, dlGroup))
+                            .build(),
+                    )
+                    .build()
+            }
+            return@coroutineScope out
+        }
+
+        if (!awaitPlayer()) return@coroutineScope out
         val ytDeferred = async {
             runCatching { com.music.spotui.video.YtMusicArtistClient.searchVideos(query, 6) }.getOrDefault(emptyList())
         }
-        // The last answer: the music comes first, the podcasts and episodes in a second one.
         val r = lastResult { Graph.api.searchEverything(query) }
-        val context = Graph.app
-        val out = ArrayList<MediaItem>()
         if (r != null) {
             val songs = r.songs.take(10)
             songs.firstOrNull()?.let { out += radioItem(context, it.url, it.url, it.title) }
@@ -355,10 +539,14 @@ object AutoBrowser {
         out
     }
 
-    /** Voice search ("play X on Myspoti"): the best matching track. */
     suspend fun playFromSearch(query: String): Boolean {
-        // A cold start asks before the page is up: waiting gives the answer, returning at
-        // once would tell the driver nothing matched.
+        val qLower = query.trim().lowercase()
+        (RadioCustomStreams.list() + RadioFavoritesStore.list())
+            .firstOrNull { it.name.lowercase().contains(qLower) }
+            ?.let {
+                onMain { RadioPlayer.play(it) }
+                return true
+            }
         if (!awaitPlayer()) {
             android.util.Log.w("Audioaura", "voice search dropped: the player page is not ready")
             return false
@@ -381,7 +569,6 @@ object AutoBrowser {
         return true
     }
 
-    /** [MyspotiRuntime.api.ready], waited for (bounded) — the page loads after the car connects. */
     private suspend fun awaitPlayer(): Boolean =
         MyspotiRuntime.api.ready.value ||
             withTimeoutOrNull(READY_WAIT_MS) { MyspotiRuntime.api.ready.first { it } } != null
@@ -390,13 +577,31 @@ object AutoBrowser {
 
     fun play(mediaId: String) {
         val parts = mediaId.split("|", limit = 3)
-        if (parts.size < 3) return
         when (parts[0]) {
-            "t" -> playTrack(parts[1].ifBlank { null }, parts[2])
-            "d" -> playDownloaded(parts[1], parts[2])
-            "radio" -> startRadio(parts[1], parts[2])
-            "ytradio" -> com.music.spotui.video.YouTubeStreamPlayback.startArtistStation(parts[2], parts[1])
-            "ytvid" -> ytSearchItems[parts[1]]?.let { item ->
+            "rad" -> parts.getOrNull(1)?.let { uuid ->
+                findRadioStation(uuid)?.let { st -> onMain { RadioPlayer.play(st) } }
+            }
+            "lbookplay" -> if (parts.size >= 3) {
+                val bookId = parts[1]
+                val idx = parts[2].toIntOrNull() ?: 0
+                scope.launch {
+                    val book = localAudiobooks(Graph.app).firstOrNull { it.id == bookId } ?: return@launch
+                    onMain {
+                        LocalPlayer.play(
+                            book.chapters,
+                            idx.coerceIn(0, (book.chapters.size - 1).coerceAtLeast(0)),
+                            shuffle = false,
+                            context = book.title,
+                            contextUri = com.music.spotui.data.local.LocalAudiobookProgress.CONTEXT_PREFIX + book.id,
+                        )
+                    }
+                }
+            }
+            "t" -> if (parts.size >= 3) playTrack(parts[1].ifBlank { null }, parts[2])
+            "d" -> if (parts.size >= 3) playDownloaded(parts[1], parts[2])
+            "radio" -> if (parts.size >= 3) startRadio(parts[1], parts[2])
+            "ytradio" -> if (parts.size >= 3) com.music.spotui.video.YouTubeStreamPlayback.startArtistStation(parts[2], parts[1])
+            "ytvid" -> if (parts.size >= 2) ytSearchItems[parts[1]]?.let { item ->
                 com.music.spotui.video.YouTubeStreamPlayback.playSingle(
                     videoId = item.videoId,
                     title = item.title,
@@ -409,12 +614,16 @@ object AutoBrowser {
         }
     }
 
-    private fun onMain(block: () -> Unit) { android.os.Handler(android.os.Looper.getMainLooper()).post(block) }
+    private fun findRadioStation(uuid: String): RadioStation? =
+        RadioFavoritesStore.favorites[uuid]?.station
+            ?: RadioCustomStreams.list().firstOrNull { it.stationUuid == uuid }
+
+    private fun onMain(block: () -> Unit) {
+        android.os.Handler(android.os.Looper.getMainLooper()).post(block)
+    }
 
     private fun playTrack(contextUri: String?, key: String, reread: Boolean = true) {
         val page = contextUri?.let { pages[it] }
-        // A list the car showed before this process started (or one listed long ago): read again,
-        // so the song plays on in its list and not alone, then its radio (BUG-15).
         val node = contextUri?.takeIf { page == null && reread }?.let(::nodeOf)
         if (node != null) {
             scope.launch {
@@ -424,20 +633,29 @@ object AutoBrowser {
             return
         }
         val song = page?.tracks?.firstOrNull { it.url == key }
-        // A downloaded song plays its file, not the stream (the phone's rule, see LocalPlayPlan):
-        // offline or on the data saver the list's downloaded songs, online the whole list when it
-        // is all downloaded; a lone downloaded song (search) always.
         val store = OfflineStore
         val id = song?.spotifyTrackId?.ifBlank { null } ?: key.removePrefix("spotify:track:")
         val ids = if (page != null) LocalPlayPlan.localIds(
-            page.tracks.map { it.spotifyTrackId.ifBlank { it.url } }, id, page.complete,
-            offline = !store.isOnline(Graph.app), dataSaver = DataSaver.active, isDownloaded = store::isDownloaded,
+            page.tracks.map { it.spotifyTrackId.ifBlank { it.url } },
+            id,
+            page.complete,
+            offline = !store.isOnline(Graph.app),
+            dataSaver = DataSaver.active,
+            isDownloaded = store::isDownloaded,
         ) else if (store.isDownloaded(id)) listOf(id) else null
         if (ids != null) {
             val local = ids.mapNotNull { store.tracks[it] }
             val at = local.indexOfFirst { it.trackId == id }
             if (at >= 0) {
-                onMain { LocalPlayer.play(local.map(store::toLocalTrack), at, shuffle = Graph.currentSongState.shuffle.value, context = page?.name ?: local[at].title, contextUri = page?.uri.orEmpty()) }
+                onMain {
+                    LocalPlayer.play(
+                        local.map(store::toLocalTrack),
+                        at,
+                        shuffle = Graph.currentSongState.shuffle.value,
+                        context = page?.name ?: local[at].title,
+                        contextUri = page?.uri.orEmpty(),
+                    )
+                }
                 return
             }
         }
@@ -446,28 +664,27 @@ object AutoBrowser {
             SongPlayer.registerContextName(page.uri, page.name)
             if (page.type == "liked") SongPlayer.registerLikedSongs(page.tracks.map { it.url })
         }
-        // The list's songs: an audio-source extension then plays the list on from the song, as on
-        // the phone, instead of the song alone and its radio. Spotify plays the context anyway.
-        // A show's episodes play in the show, as on its screen: Spotify's queue, never the extensions'.
         SongPlayer.playSong(key, contextUri = contextUri, songs = page?.tracks?.takeIf { page.type != SHOW })
         song?.let { Graph.currentSongState.updateSongState(it.coverUri, it.title, it.singer, true, it.id, 0, it.album) }
     }
 
-    /** The Downloads tab: always the files, from the tapped song on. */
     private fun playDownloaded(listUri: String, trackId: String) {
         val store = OfflineStore
         val local = downloadedIds(listUri).mapNotNull { store.tracks[it] }
         val at = local.indexOfFirst { it.trackId == trackId }
         if (at < 0) return
         val name = OfflineCollections.collections[listUri]?.name ?: Graph.app.getString(R.string.aa_downloaded_songs)
-        onMain { LocalPlayer.play(local.map(store::toLocalTrack), at, shuffle = Graph.currentSongState.shuffle.value, context = name, contextUri = listUri) }
+        onMain {
+            LocalPlayer.play(
+                local.map(store::toLocalTrack),
+                at,
+                shuffle = Graph.currentSongState.shuffle.value,
+                context = name,
+                contextUri = listUri,
+            )
+        }
     }
 
-    /**
-     * "Start radio": Spotify's radio playlist for the song / artist / list (the phone's "Go to song
-     * radio" opens the same playlist), played from its first song. A list that has no radio of its
-     * own falls back to the radio of [fallbackSong].
-     */
     private fun startRadio(seed: String, fallbackSong: String) {
         scope.launch {
             val id = Graph.api.radioPlaylistId(seed)
@@ -479,29 +696,24 @@ object AutoBrowser {
         }
     }
 
-    // ── Items ──
-
     private fun tracksOf(context: Context, page: ContextPageModel?): List<MediaItem> {
         page ?: return emptyList()
         pages[page.uri] = page
         val first = page.tracks.firstOrNull()
         val songs = context.getString(R.string.aa_songs)
-        val radio = if (first == null) emptyList() else listOf(radioItem(context, page.uri.takeIf { page.type != "liked" } ?: first.url, first.url, page.name))
+        val radio = if (first == null) emptyList()
+        else listOf(radioItem(context, page.uri.takeIf { page.type != "liked" } ?: first.url, first.url, page.name))
         return radio + page.tracks.take(MAX_ITEMS).map { playable(page.uri, it, songs) }
     }
 
-    /** The last answer of [load] within [TIMEOUT_MS] (a flow that answers in steps); null when none came. */
     private suspend fun <T> lastResult(load: suspend () -> kotlinx.coroutines.flow.Flow<Response<T>>): T? {
         var last: T? = null
-        withTimeoutOrNull(TIMEOUT_MS) { load().collect { if (it is Response.Success) last = it.data } }
+        withTimeoutOrNull(TIMEOUT_MS) {
+            load().collect { if (it is Response.Success) last = it.data }
+        }
         return last
     }
 
-    /**
-     * The songs of a list node ("liked", "pl:<id>", "al:<id>"): its first answer, to show at once.
-     * A long playlist comes in steps; the rest keeps coming after, and the list kept for a tap
-     * ([pages]) grows with it, so the song tapped queues the whole list, not its first 100 songs.
-     */
     private suspend fun contextPage(node: String): ContextPageModel? {
         val load: suspend () -> kotlinx.coroutines.flow.Flow<Response<ContextPageModel>> = when {
             node == "liked" -> { { Graph.api.getLikedPage() } }
@@ -525,7 +737,6 @@ object AutoBrowser {
         return withTimeoutOrNull(TIMEOUT_MS) { first.await() }
     }
 
-    /** The list node of a context uri a song's media id names, to read it again ([contextPage]). */
     internal fun nodeOf(contextUri: String): String? = when {
         contextUri == LIKED_URI -> "liked"
         contextUri.startsWith("spotify:playlist:") -> "pl:" + contextUri.removePrefix("spotify:playlist:")
@@ -540,51 +751,99 @@ object AutoBrowser {
 
     private fun art(url: String?): Uri? = ArtworkProvider.uriFor(url)
 
-    private fun resource(context: Context, name: String): Uri = Uri.parse("android.resource://${context.packageName}/drawable/$name")
+    private fun artLocal(uri: Uri?): Uri? =
+        uri?.takeIf { it.scheme == "content" || it.scheme == "android.resource" }
+
+    private fun resource(context: Context, name: String): Uri =
+        "android.resource://${context.packageName}/drawable/$name".toUri()
 
     private fun hints(style: Int, group: String?) = Bundle().apply {
-        putInt(KEY_BROWSABLE, style)
-        putInt(KEY_PLAYABLE, STYLE_LIST)
-        if (group != null) putString(KEY_GROUP, group)
+        putInt(MediaConstants.EXTRAS_KEY_CONTENT_STYLE_BROWSABLE, style)
+        putInt(MediaConstants.EXTRAS_KEY_CONTENT_STYLE_PLAYABLE, MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_LIST_ITEM)
+        if (group != null) putString(MediaConstants.EXTRAS_KEY_CONTENT_STYLE_GROUP_TITLE, group)
     }
 
     private fun browsable(id: String, title: String, icon: Uri?, subtitle: String = "", grid: Boolean = true, group: String? = null): MediaItem {
-        val d = MediaDescriptionCompat.Builder().setMediaId(id).setTitle(title).setSubtitle(subtitle)
-            .setIconUri(icon).setExtras(hints(if (grid) STYLE_GRID else STYLE_LIST, group)).build()
-        return MediaItem(d, MediaItem.FLAG_BROWSABLE)
+        val style = if (grid) MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_GRID_ITEM
+        else MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_LIST_ITEM
+        val md = MediaMetadata.Builder()
+            .setTitle(title)
+            .setSubtitle(subtitle)
+            .setArtworkUri(icon)
+            .setIsBrowsable(true)
+            .setIsPlayable(false)
+            .setExtras(hints(style, group))
+            .build()
+        return MediaItem.Builder().setMediaId(id).setMediaMetadata(md).build()
     }
 
     private fun playable(contextUri: String, s: SongsModel, group: String? = null): MediaItem {
-        val d = MediaDescriptionCompat.Builder().setMediaId("t|$contextUri|${s.url}")
-            .setTitle(s.title).setSubtitle(s.singer).setIconUri(art(s.coverUri)).setExtras(hints(STYLE_LIST, group)).build()
-        return MediaItem(d, MediaItem.FLAG_PLAYABLE)
+        val md = MediaMetadata.Builder()
+            .setTitle(s.title)
+            .setArtist(s.singer)
+            .setArtworkUri(art(s.coverUri))
+            .setIsBrowsable(false)
+            .setIsPlayable(true)
+            .setExtras(hints(MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_LIST_ITEM, group))
+            .build()
+        return MediaItem.Builder().setMediaId("t|$contextUri|${s.url}").setMediaMetadata(md).build()
+    }
+
+    private fun radioStationItem(context: Context, station: RadioStation, group: String? = null, grid: Boolean = false): MediaItem {
+        val style = if (grid) MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_GRID_ITEM
+        else MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_LIST_ITEM
+        val md = MediaMetadata.Builder()
+            .setTitle(station.name)
+            .setArtist(station.tags.firstOrNull()?.ifBlank { null } ?: station.country)
+            .setArtworkUri(ArtworkProvider.uriForRadioCover(station))
+            .setIsBrowsable(false)
+            .setIsPlayable(true)
+            .setExtras(hints(style, group))
+            .build()
+        return MediaItem.Builder().setMediaId("rad|${station.stationUuid}").setMediaMetadata(md).build()
     }
 
     private fun radioItem(context: Context, seed: String, fallbackSong: String, name: String): MediaItem {
-        val d = MediaDescriptionCompat.Builder().setMediaId("radio|$seed|$fallbackSong")
-            .setTitle(context.getString(R.string.aa_start_radio)).setSubtitle(name)
-            .setIconUri(resource(context, "aa_ic_radio")).setExtras(hints(STYLE_LIST, null)).build()
-        return MediaItem(d, MediaItem.FLAG_PLAYABLE)
+        val md = MediaMetadata.Builder()
+            .setTitle(context.getString(R.string.aa_start_radio))
+            .setSubtitle(name)
+            .setArtworkUri(resource(context, "aa_ic_radio"))
+            .setIsBrowsable(false)
+            .setIsPlayable(true)
+            .setExtras(hints(MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_LIST_ITEM, null))
+            .build()
+        return MediaItem.Builder().setMediaId("radio|$seed|$fallbackSong").setMediaMetadata(md).build()
     }
 
     private fun ytRadioItem(context: Context, artistId: String, name: String): MediaItem {
-        val d = MediaDescriptionCompat.Builder().setMediaId("ytradio|$artistId|$name")
-            .setTitle(context.getString(R.string.aa_youtube_station)).setSubtitle(name)
-            .setIconUri(resource(context, "aa_ic_radio")).setExtras(hints(STYLE_LIST, null)).build()
-        return MediaItem(d, MediaItem.FLAG_PLAYABLE)
+        val md = MediaMetadata.Builder()
+            .setTitle(context.getString(R.string.aa_youtube_station))
+            .setSubtitle(name)
+            .setArtworkUri(resource(context, "aa_ic_radio"))
+            .setIsBrowsable(false)
+            .setIsPlayable(true)
+            .setExtras(hints(MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_LIST_ITEM, null))
+            .build()
+        return MediaItem.Builder().setMediaId("ytradio|$artistId|$name").setMediaMetadata(md).build()
     }
 
     private fun ytPlayable(item: com.music.spotui.video.YouTubeTrackItem, group: String): MediaItem {
-        val d = MediaDescriptionCompat.Builder().setMediaId("ytvid|${item.videoId}|")
-            .setTitle(item.title).setSubtitle(item.artist).setIconUri(art(item.thumbnailUrl))
-            .setExtras(hints(STYLE_LIST, group)).build()
-        return MediaItem(d, MediaItem.FLAG_PLAYABLE)
+        val md = MediaMetadata.Builder()
+            .setTitle(item.title)
+            .setArtist(item.artist)
+            .setArtworkUri(art(item.thumbnailUrl))
+            .setIsBrowsable(false)
+            .setIsPlayable(true)
+            .setExtras(hints(MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_LIST_ITEM, group))
+            .build()
+        return MediaItem.Builder().setMediaId("ytvid|${item.videoId}|").setMediaMetadata(md).build()
     }
 }
 
 /**
- * Cover art for Android Auto, which only shows local (content://) artwork: serves an
- * image from Spotify's or YouTube's image CDN through Glide's disk cache. Other hosts are refused.
+ * Local disk-cached artwork provider for Android Auto (`content://${applicationId}.artwork/...`).
+ * Serves square (`512×512`) generated radio covers (`/radio`), validated offline covers (`/cover`),
+ * and allowlisted Spotify/YouTube CDN images through Glide's disk cache (`/img`).
  */
 class ArtworkProvider : android.content.ContentProvider() {
     companion object {
@@ -595,26 +854,30 @@ class ArtworkProvider : android.content.ContentProvider() {
             "i.ytimg.com", "yt3.ggpht.com", "lh3.googleusercontent.com",
         )
 
-        /** A downloaded song's cover: its file (the car is offline), else the CDN image. */
-        fun uriForDownloaded(t: com.music.spotui.data.offline.OfflineTrack): Uri? {
-            if (t.cover.isNotBlank() && java.io.File(com.music.spotui.data.offline.OfflineStore.coverDir, t.cover).isFile)
-                return Uri.Builder().scheme("content").authority(AUTHORITY).appendPath("cover").appendQueryParameter("f", t.cover).build()
+        fun uriForDownloaded(t: OfflineTrack): Uri? {
+            if (t.cover.isNotBlank() && java.io.File(OfflineStore.coverDir, t.cover).isFile) {
+                return Uri.Builder().scheme("content").authority(AUTHORITY).appendPath("cover")
+                    .appendQueryParameter("f", t.cover).build()
+            }
             return uriFor(t.coverUrl)
         }
 
+        fun uriForRadioCover(station: RadioStation): Uri =
+            Uri.Builder()
+                .scheme("content")
+                .authority(AUTHORITY)
+                .appendPath("radio")
+                .appendQueryParameter("id", station.stationUuid)
+                .build()
+
         fun uriFor(url: String?): Uri? {
             if (url.isNullOrBlank() || !allowed(url)) return null
-            return Uri.Builder().scheme("content").authority(AUTHORITY).appendPath("img").appendQueryParameter("u", url).build()
+            return Uri.Builder().scheme("content").authority(AUTHORITY).appendPath("img")
+                .appendQueryParameter("u", url).build()
         }
 
-        /**
-         * Only https URLs on the CDN hosts: a `file:` URL whose authority happens to be
-         * an allowed host (`file://i.scdn.co/data/data/...`) must never reach Glide,
-         * which would open the local path and hand this app's private files to any caller
-         * (the provider is exported, for Android Auto).
-         */
         private fun allowed(url: String): Boolean {
-            val u = Uri.parse(url)
+            val u = url.toUri()
             return u.scheme == "https" && u.host in allowedHosts
         }
     }
@@ -623,20 +886,33 @@ class ArtworkProvider : android.content.ContentProvider() {
         if (mode != "r" && mode != "rt") {
             throw SecurityException("ArtworkProvider is read-only (mode=$mode)")
         }
-        // A downloaded song's cover: only a file that a download of the store names, validated inside coverDir.
+        val ctx = context ?: return null
+        // 1. Offline downloaded cover: validated strictly inside coverDir.
         uri.getQueryParameter("f")?.let { name ->
             if (name.contains('/') || name.contains('\\') || name.contains("..")) return null
-            val file = com.music.spotui.data.offline.OfflineStore.tracks.values.firstOrNull { it.cover == name }
-                ?.let(com.music.spotui.data.offline.OfflineStore::coverFile) ?: return null
-            val coverRoot = com.music.spotui.data.offline.OfflineStore.coverDir.canonicalFile
+            val file = OfflineStore.tracks.values.firstOrNull { it.cover == name }
+                ?.let(OfflineStore::coverFile) ?: return null
+            val coverRoot = OfflineStore.coverDir.canonicalFile
             val canonical = file.canonicalFile
             if (!canonical.isFile || !canonical.path.startsWith(coverRoot.path + java.io.File.separator)) return null
             return android.os.ParcelFileDescriptor.open(canonical, android.os.ParcelFileDescriptor.MODE_READ_ONLY)
         }
+        // 2. Deterministic 512×512 generated radio cover: validated strictly inside cacheDir/radio_covers.
+        if (uri.lastPathSegment == "radio") {
+            val id = uri.getQueryParameter("id")?.takeIf { it.isNotBlank() } ?: return null
+            val station = RadioFavoritesStore.favorites[id]?.station
+                ?: RadioCustomStreams.list().firstOrNull { it.stationUuid == id }
+                ?: return null
+            val rendered = runCatching { RadioCoverGenerator.getOrRenderFile(ctx, station, compact = false) }.getOrNull()
+                ?: return null
+            val root = java.io.File(ctx.cacheDir, "radio_covers").canonicalFile
+            val canonical = rendered.canonicalFile
+            if (!canonical.isFile || !canonical.path.startsWith(root.path + java.io.File.separator)) return null
+            return android.os.ParcelFileDescriptor.open(canonical, android.os.ParcelFileDescriptor.MODE_READ_ONLY)
+        }
+        // 3. Allowlisted HTTPS CDN image cached via Glide.
         val url = uri.getQueryParameter("u") ?: return null
         if (!allowed(url)) return null
-        val ctx = context ?: return null
-        // Bounded: a binder thread must not wait on the network forever.
         val file = runCatching {
             com.bumptech.glide.Glide.with(ctx).asFile().load(url).submit()
                 .get(15, java.util.concurrent.TimeUnit.SECONDS)
@@ -644,7 +920,7 @@ class ArtworkProvider : android.content.ContentProvider() {
         return android.os.ParcelFileDescriptor.open(file, android.os.ParcelFileDescriptor.MODE_READ_ONLY)
     }
 
-    override fun getType(uri: Uri) = "image/jpeg"
+    override fun getType(uri: Uri) = if (uri.lastPathSegment == "radio") "image/png" else "image/jpeg"
     override fun onCreate() = true
     override fun query(uri: Uri, p: Array<out String>?, s: String?, a: Array<out String>?, o: String?) = null
     override fun insert(uri: Uri, values: android.content.ContentValues?) = null

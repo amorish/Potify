@@ -32,12 +32,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.outlined.QueueMusic
+import androidx.compose.material.icons.automirrored.outlined.ShowChart
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Equalizer
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.outlined.AccountCircle
 import androidx.compose.material.icons.outlined.ArrowCircleDown
 import androidx.compose.material.icons.outlined.Brush
+import androidx.compose.material.icons.outlined.DirectionsCar
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.PlayCircle
@@ -107,6 +109,8 @@ fun SettingsScreen(
             5 to R.string.settings_tab_about,
             TAB_ACCOUNT to R.string.accounts_title,
             TAB_LIBRARY to R.string.settings_section_library,
+            TAB_STATS to R.string.aa_stats_settings_title,
+            TAB_ANDROID_AUTO to R.string.aa_settings_title,
         )
     }
     val headerTitleRes = when {
@@ -360,6 +364,18 @@ fun SettingsScreen(
                     onClick = { activeCategory = TAB_LIBRARY },
                 )
                 SettingsCategoryRow(
+                    icon = Icons.AutoMirrored.Outlined.ShowChart,
+                    title = stringResource(R.string.aa_stats_settings_title),
+                    subtitle = stringResource(R.string.aa_stats_settings_summary),
+                    onClick = { activeCategory = TAB_STATS },
+                )
+                SettingsCategoryRow(
+                    icon = Icons.Outlined.DirectionsCar,
+                    title = stringResource(R.string.aa_settings_title),
+                    subtitle = stringResource(R.string.aa_settings_summary),
+                    onClick = { activeCategory = TAB_ANDROID_AUTO },
+                )
+                SettingsCategoryRow(
                     icon = Icons.Outlined.Info,
                     title = stringResource(R.string.settings_tab_about),
                     subtitle = stringResource(R.string.settings_cat_about_summary, app.myspoti.engine.BuildConfig.VERSION_NAME),
@@ -374,6 +390,12 @@ fun SettingsScreen(
             val registry by com.music.spotui.extensions.Extensions.registry.collectAsStateWithLifecycle()
             // A source picked in the player for this session leads too ([com.music.spotui.extensions.SessionSource]).
             val session by com.music.spotui.extensions.Extensions.sessionSource.collectAsStateWithLifecycle()
+            if (tab == TAB_STATS) {
+                SettingsStatsScrobblingPage()
+            }
+            if (tab == TAB_ANDROID_AUTO) {
+                SettingsAndroidAutoPage()
+            }
             if (tab == 0) {
             Section(R.string.settings_section_playback)
             SettingsCard {
@@ -1241,6 +1263,8 @@ private const val TAB_DOWNLOADS = 3
 private const val TAB_LOOK = 4
 private const val TAB_ACCOUNT = 6
 private const val TAB_LIBRARY = 7
+private const val TAB_STATS = 8
+private const val TAB_ANDROID_AUTO = 9
 
 @Composable
 private fun SettingsCategoryRow(

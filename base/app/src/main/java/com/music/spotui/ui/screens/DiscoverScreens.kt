@@ -8,6 +8,7 @@ import com.music.spotui.ui.theme.AppMuted
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -28,11 +29,13 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -440,16 +443,38 @@ fun NewEpisodesScreen(
 @Composable
 fun RecapScreen(navController: NavController) {
     val context = LocalContext.current
-    val periods = listOf(R.string.recap_month to 30L, R.string.recap_year to 365L, R.string.recap_all to 36_500L)
-    var period by androidx.compose.runtime.saveable.rememberSaveable { mutableIntStateOf(0) }
+    val periods = listOf(
+        R.string.aa_stats_range_week to 7L,
+        R.string.recap_month to 30L,
+        R.string.recap_year to 365L,
+        R.string.recap_all to 36_500L,
+    )
+    val sourceFilters = listOf<Pair<Int, ListenHistory.Source?>>(
+        R.string.aa_stats_source_all to null,
+        R.string.aa_filter_spotify to ListenHistory.Source.SPOTIFY,
+        R.string.aa_filter_youtube to ListenHistory.Source.YOUTUBE,
+        R.string.aa_filter_radio to ListenHistory.Source.RADIO,
+        R.string.aa_stats_source_local to ListenHistory.Source.LOCAL,
+    )
+    var period by androidx.compose.runtime.saveable.rememberSaveable { mutableIntStateOf(1) }
+    var sourceFilterIdx by androidx.compose.runtime.saveable.rememberSaveable { mutableIntStateOf(0) }
     var tab by androidx.compose.runtime.saveable.rememberSaveable { mutableIntStateOf(0) }
     var showPhoneInfo by remember { mutableStateOf(false) }
 
-    val loaded by produceState<Pair<ListenHistory.Recap, List<ListenHistory.WeekSummary>>?>(null, period) {
+    val selectedSource = sourceFilters.getOrNull(sourceFilterIdx)?.second
+    val loaded by produceState<Pair<ListenHistory.Recap, List<ListenHistory.WeekSummary>>?>(null, period, sourceFilterIdx) {
         value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            val since = System.currentTimeMillis() - periods[period].second * 86_400_000L
-            val r = ListenHistory.recapBetween(since, limit = 50)
-            val weeks = ListenHistory.pastWeekSummaries(4)
+            val now = System.currentTimeMillis()
+            val since = if (period == periods.lastIndex) 0L else now - periods[period].second * 86_400_000L
+            val allRows = when (selectedSource) {
+                null -> ListenHistory.allUnified(sinceMs = since)
+                ListenHistory.Source.LOCAL -> ListenHistory.allUnified(sinceMs = since).filter {
+                    it.source == ListenHistory.Source.LOCAL || it.source == ListenHistory.Source.DOWNLOAD
+                }
+                else -> ListenHistory.allUnified(sinceMs = since, source = selectedSource)
+            }
+            val r = ListenHistory.recapBetweenFor(allRows, since, limit = 50)
+            val weeks = ListenHistory.pastWeekSummariesFor(allRows, 4, now)
             r to weeks
         }
     }
@@ -458,8 +483,9 @@ fun RecapScreen(navController: NavController) {
     val periodLabel = stringResource(periods[period].first)
     val periodPhrase = stringResource(
         when (period) {
-            0 -> R.string.stats_this_month_phrase
-            1 -> R.string.stats_this_year_phrase
+            0 -> R.string.stats_this_week_phrase
+            1 -> R.string.stats_this_month_phrase
+            2 -> R.string.stats_this_year_phrase
             else -> R.string.stats_all_time_phrase
         },
     )
@@ -543,15 +569,28 @@ fun RecapScreen(navController: NavController) {
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.align(Alignment.Center),
             )
-            IconButton(
-                onClick = {
-                    val text = StatsDrilldown.shareSummary.ifBlank { context.getString(R.string.recap_title) }
-                    val intent = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
-                    context.startActivity(Intent.createChooser(intent, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                },
-                modifier = Modifier.align(Alignment.CenterEnd),
-            ) {
-                Icon(Icons.Outlined.Share, stringResource(R.string.a11y_share), tint = AppText, modifier = Modifier.size(20.dp))
+            Row(modifier = Modifier.align(Alignment.CenterEnd), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(
+                    onClick = {
+                        navController.navigate(com.music.spotui.ui.navigation.settingsRoute(category = 8))
+                    },
+                ) {
+                    Icon(
+                        Icons.Outlined.Tune,
+                        stringResource(R.string.aa_stats_settings_title),
+                        tint = AppText,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+                IconButton(
+                    onClick = {
+                        val text = StatsDrilldown.shareSummary.ifBlank { context.getString(R.string.recap_title) }
+                        val intent = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
+                        context.startActivity(Intent.createChooser(intent, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    },
+                ) {
+                    Icon(Icons.Outlined.Share, stringResource(R.string.a11y_share), tint = AppText, modifier = Modifier.size(20.dp))
+                }
             }
         }
 
@@ -562,9 +601,22 @@ fun RecapScreen(navController: NavController) {
         } else {
             LazyColumn(contentPadding = PaddingValues(bottom = com.music.spotui.ui.components.bottomBarsSpace())) {
                 item {
-                    Row(Modifier.padding(16.dp, 12.dp, 16.dp, 0.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        Modifier.horizontalScroll(rememberScrollState()).padding(16.dp, 12.dp, 16.dp, 0.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
                         periods.forEachIndexed { i, (label, _) ->
                             StatsChip(stringResource(label), i == period) { period = i }
+                        }
+                    }
+                }
+                item {
+                    Row(
+                        Modifier.horizontalScroll(rememberScrollState()).padding(16.dp, 8.dp, 16.dp, 0.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        sourceFilters.forEachIndexed { i, (label, _) ->
+                            StatsChip(stringResource(label), i == sourceFilterIdx) { sourceFilterIdx = i }
                         }
                     }
                 }
@@ -588,13 +640,20 @@ fun RecapScreen(navController: NavController) {
                         }
                         Text(stringResource(R.string.recap_listens, recap.listens), color = Subtle, fontSize = 14.sp)
                         Spacer(Modifier.height(10.dp))
+                        val ytMin = src[ListenHistory.Source.YOUTUBE] ?: 0L
+                        val radioMin = src[ListenHistory.Source.RADIO] ?: 0L
+                        val baseSources = stringResource(
+                            R.string.recap_sources,
+                            src[ListenHistory.Source.SPOTIFY] ?: 0L,
+                            src[ListenHistory.Source.DOWNLOAD] ?: 0L,
+                            src[ListenHistory.Source.LOCAL] ?: 0L,
+                        )
                         Text(
-                            text = stringResource(
-                                R.string.recap_sources,
-                                src[ListenHistory.Source.SPOTIFY] ?: 0,
-                                src[ListenHistory.Source.DOWNLOAD] ?: 0,
-                                src[ListenHistory.Source.LOCAL] ?: 0,
-                            ),
+                            text = buildString {
+                                append(baseSources)
+                                if (ytMin > 0L) append(" • YouTube ${ytMin}m")
+                                if (radioMin > 0L) append(" • Radio ${radioMin}m")
+                            },
                             color = Subtle,
                             fontSize = 13.sp,
                         )
@@ -602,7 +661,7 @@ fun RecapScreen(navController: NavController) {
                 }
 
                 // Always show the bar chart matching img5 style (weekly / monthly / yearly by selected period).
-                item { PeriodMinutesChart(period = period) }
+                item { PeriodMinutesChart(period = (period - 1).coerceAtLeast(0)) }
 
                 if (recap.listens == 0) {
                     item {

@@ -27,6 +27,7 @@ object Graph {
         // The crossfade length (0 = off), in the player from the first song on.
         com.music.spotui.data.preferences.applyCrossfade(com.music.spotui.data.preferences.getCrossfadeSeconds(application))
         com.music.spotui.data.local.ListenHistory.init(application)
+        com.music.spotui.data.scrobble.ScrobbleManager.init(application)
         // Downloaded songs (private storage), and the downloads left unfinished last time.
         // Supporter thank-yous (accent colour) before any screen draws.
         com.music.spotui.data.api.SupportReminder.init(application)
@@ -46,6 +47,7 @@ object Graph {
         // Audioaura theme, filter, spoken speeds, and radio cover/stream stores.
         com.music.spotui.data.preferences.AudioauraThemePref.init(application)
         com.music.spotui.data.preferences.AudioauraFilterPrefs.init(application)
+        com.music.spotui.data.preferences.AndroidAutoPrefs.init(application)
         com.music.spotui.ui.components.SpokenSpeedPrefs.init(application)
         // Live Radio: its own setting, covers, favorites, and custom streams.
         com.music.spotui.radio.RadioFeaturePref.init(application)

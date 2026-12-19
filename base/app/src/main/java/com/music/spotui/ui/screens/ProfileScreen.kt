@@ -353,6 +353,16 @@ fun ProfileScreen(navController: NavController, userId: String, userName: String
                 }
             }
         }
+        if (me) {
+            item(key = "profile_listening_stats_card") {
+                com.music.spotui.ui.components.ProfileListeningStatsCard(
+                    onOpenStats = { navController.navigate(Routes.Recap.route) },
+                    onOpenStatsSettings = {
+                        navController.navigate(com.music.spotui.ui.navigation.settingsRoute(category = 8))
+                    },
+                )
+            }
+        }
         when {
             p == null && !failed -> item { com.music.spotui.ui.components.SkeletonList(count = 5) }
             p == null -> item {

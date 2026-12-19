@@ -36,9 +36,11 @@ class MyspotiApplication : Application() {
         // whose replays sent play commands that took over the Web Player.
         runCatching { java.io.File(filesDir, "wrapped_queue.json").delete() }
         PlaybackService.library = object : MediaLibrary {
-            override suspend fun children(context: Context, parentId: String): List<MediaBrowserCompat.MediaItem> =
+            override suspend fun children(context: Context, parentId: String): List<androidx.media3.common.MediaItem> =
                 AutoBrowser.children(context, parentId)
-            override suspend fun search(query: String): List<MediaBrowserCompat.MediaItem> = AutoBrowser.search(query)
+            override suspend fun item(context: Context, mediaId: String): androidx.media3.common.MediaItem? =
+                AutoBrowser.item(context, mediaId)
+            override suspend fun search(query: String): List<androidx.media3.common.MediaItem> = AutoBrowser.search(query)
         }
         // The report's header: the extensions installed, with their versions.
         app.myspoti.host.android.DiagnosticReport.headerExtras = {

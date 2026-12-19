@@ -10,7 +10,10 @@ import java.io.File
  * A listen counts after 30 s, like most services.
  */
 object ListenHistory {
-    enum class Source { SPOTIFY, DOWNLOAD, LOCAL }
+    enum class Source { SPOTIFY, YOUTUBE, RADIO, AUDIOBOOK, PODCAST, DOWNLOAD, LOCAL }
+
+    /** Optional listener notified after a qualified listen is recorded (used by ScrobbleManager). */
+    @Volatile var onListenRecorded: ((Listen) -> Unit)? = null
 
     data class Listen(
         val atMs: Long,
@@ -41,19 +44,38 @@ object ListenHistory {
 
     fun init(context: Context) {
         file = File(context.filesDir, "listen_history.jsonl")
+        ListenLedgerDb.init(context)
+        ListenLedgerDb.migrateLegacyIfNeeded { all() }
     }
 
     fun record(listen: Listen) {
         if (listen.playedMs < MIN_PLAYED_MS || listen.title.isBlank()) return
-        val f = file ?: return
-        val line = JSONObject()
-            .put("at", listen.atMs).put("key", listen.key).put("title", listen.title).put("artist", listen.artist)
-            .put("album", listen.album).put("cover", listen.cover).put("ms", listen.playedMs).put("src", listen.source.name)
-            .put("artists", org.json.JSONArray(listen.artists))
-            .toString()
-        synchronized(lock) {
-            f.appendText(line + "\n")
-            loaded?.let { loaded = it + listen }
+        val f = file
+        if (f != null) {
+            val line = JSONObject()
+                .put("at", listen.atMs).put("key", listen.key).put("title", listen.title).put("artist", listen.artist)
+                .put("album", listen.album).put("cover", listen.cover).put("ms", listen.playedMs).put("src", listen.source.name)
+                .put("artists", org.json.JSONArray(listen.artists))
+                .toString()
+            synchronized(lock) {
+                f.appendText(line + "\n")
+                loaded?.let { loaded = it + listen }
+            }
+        }
+        ListenLedgerDb.insert(listen)
+        onListenRecorded?.invoke(listen)
+    }
+
+    /** Unified read backed by the local SQLite ledger, falling back to legacy JSONL when uninitialized. */
+    fun allUnified(
+        sinceMs: Long = 0L,
+        untilMs: Long = Long.MAX_VALUE,
+        source: Source? = null,
+    ): List<Listen> {
+        val dbRows = ListenLedgerDb.query(sinceMs = sinceMs, untilMs = untilMs, source = source)
+        if (dbRows.isNotEmpty() || ListenLedgerDb.count() > 0) return dbRows
+        return all().filter {
+            it.atMs >= sinceMs && it.atMs < untilMs && (source == null || it.source == source)
         }
     }
 
@@ -77,7 +99,12 @@ object ListenHistory {
         list
     }
 
-    fun clear() = synchronized(lock) { loaded = null; file?.delete(); owner()?.delete() }
+    fun clear() = synchronized(lock) {
+        loaded = null
+        file?.delete()
+        owner()?.delete()
+        ListenLedgerDb.clearAccount()
+    }
 
     /*
      * The history belongs to the account it was heard on, as the downloads do (OfflineAccounts): on an
@@ -102,6 +129,7 @@ object ListenHistory {
         val owner = ownerKey() ?: key ?: "unclaimed-${System.currentTimeMillis()}"
         runCatching { if (f.exists()) moveInto(f, parked(owner)!!) }
         owner()?.delete()
+        ListenLedgerDb.setAccount("default")
         loaded = null
     }
 
@@ -109,13 +137,18 @@ object ListenHistory {
     fun claim(key: String) = synchronized(lock) {
         val f = file ?: return@synchronized
         val owner = ownerKey()
-        if (owner == key) return@synchronized
+        ListenLedgerDb.setAccount(key)
+        if (owner == key) {
+            ListenLedgerDb.migrateLegacyIfNeeded { all() }
+            return@synchronized
+        }
         runCatching {
             if (owner != null && f.exists()) moveInto(f, parked(owner)!!)
             parked(key)?.takeIf { it.exists() }?.let { moveInto(it, f) }
             owner()?.writeText(key)
         }
         loaded = null
+        ListenLedgerDb.migrateLegacyIfNeeded { all() }
     }
 
     /** The account [key] is removed from the phone: its history put aside goes with it. */

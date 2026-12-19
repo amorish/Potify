@@ -73,6 +73,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -440,8 +441,15 @@ fun PlayerScreen(navController: NavController) {
     val settled by com.music.spotui.ui.navigation.LocalPageSettled.current
     var mediaReady by remember { mutableStateOf(false) }
     LaunchedEffect(settled) { if (settled) mediaReady = true }
-    val showVideo = videoOn && mediaMode == com.music.spotui.ui.components.NowPlayingMediaMode.VIDEO && !showLyrics && !mv.fullscreen.value && mediaReady
-    val showBehindVideo = videoOn && mediaMode == com.music.spotui.ui.components.NowPlayingMediaMode.BEHIND && !showLyrics && !mv.fullscreen.value && mediaReady
+    val carConnected by com.music.spotui.data.preferences.AndroidAutoPrefs.carConnected.collectAsStateWithLifecycle()
+    LaunchedEffect(carConnected) {
+        if (carConnected && mediaMode != com.music.spotui.ui.components.NowPlayingMediaMode.ART) {
+            mediaMode = com.music.spotui.ui.components.NowPlayingMediaMode.ART
+            mv.setOn(false)
+        }
+    }
+    val showVideo = !carConnected && videoOn && mediaMode == com.music.spotui.ui.components.NowPlayingMediaMode.VIDEO && !showLyrics && !mv.fullscreen.value && mediaReady
+    val showBehindVideo = !carConnected && videoOn && mediaMode == com.music.spotui.ui.components.NowPlayingMediaMode.BEHIND && !showLyrics && !mv.fullscreen.value && mediaReady
     LaunchedEffect(songId, showVideo) {
         if (!showVideo && artworkPagerState.currentPage != 1) {
             artworkSwiped = false

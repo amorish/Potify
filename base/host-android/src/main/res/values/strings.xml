@@ -11,5 +11,13 @@
     <string name="msp_channel_playback">Playback</string>
     <string name="msp_back_15">Back 15 seconds</string>
     <string name="msp_forward_15">Forward 15 seconds</string>
+    <string name="msp_forward_30">Forward 30 seconds</string>
+    <string name="msp_repeat_off">Repeat off</string>
+    <string name="msp_repeat_all">Repeat all</string>
+    <string name="msp_repeat_one">Repeat one</string>
+    <string name="msp_bookmark">Bookmark</string>
+    <string name="msp_favorite_station">Favorite station</string>
+    <string name="msp_unfavorite_station">Remove favorite station</string>
+    <string name="msp_radio_retry">Next / Retry</string>
     <string name="msp_speed_action">Playback speed %1$s×</string>
 </resources>
