@@ -221,4 +221,34 @@
     <string name="aa_action_next_retry">Next / Retry</string>
     <string name="aa_action_favorite_station">Favorite station</string>
     <string name="aa_kw_android_auto">android auto car head unit quick picks offline tab fourth tab media3 voice search</string>
+
+    <!-- YouTube 24/7 Live Stations (#16) -->
+    <string name="aa_badge_yt_live">YT LIVE</string>
+    <string name="aa_yt_live_tab_stream">Stream URL</string>
+    <string name="aa_yt_live_tab_youtube">YouTube Live</string>
+    <string name="aa_yt_live_url_label">YouTube live or playlist URL</string>
+    <string name="aa_yt_live_url_hint">youtube.com/live/..., watch?v=..., youtu.be/..., or playlist</string>
+    <string name="aa_yt_live_name_optional">Station name (optional, auto-filled)</string>
+    <string name="aa_yt_live_check_and_save">Verify &amp; Save</string>
+    <string name="aa_yt_live_checking">Verifying live broadcast…</string>
+    <string name="aa_yt_live_saved">Saved YouTube Live station</string>
+    <string name="aa_yt_live_invalid_url">Enter a valid YouTube live stream or playlist URL</string>
+    <string name="aa_yt_live_not_live_vod">This URL is a regular video (VOD), not an active live broadcast.</string>
+    <string name="aa_yt_live_playlist_summary">Saved %1$d live station(s) · Skipped %2$d VOD, %3$d unavailable</string>
+    <string name="aa_yt_live_playlist_none">No active live streams found in playlist (skipped %1$d VOD, %2$d unavailable).</string>
+    <string name="aa_yt_live_status_ended">Stream ended</string>
+    <string name="aa_yt_live_error_expired">Stream link expired. Tap Retry to refresh.</string>
+    <string name="aa_yt_live_error_geo">This live broadcast is geo-blocked in your region.</string>
+    <string name="aa_yt_live_error_restricted">This broadcast is age- or member-restricted.</string>
+    <string name="aa_yt_live_error_offline">Offline — connect to the internet to play live stations.</string>
+    <string name="aa_yt_live_discovery_chip">Live Stations</string>
+    <string name="aa_yt_live_search_hint">Search 24/7 live stations (e.g. Billy Joel The Station)</string>
+    <string name="aa_yt_live_share_link">Share YouTube link</string>
+    <string name="aa_yt_live_star">Add to Favorites</string>
+    <string name="aa_yt_live_unstar">Remove from Favorites</string>
+    <string name="aa_yt_live_mode_art">Art</string>
+    <string name="aa_yt_live_mode_video">Video</string>
+    <string name="aa_yt_live_retry">Retry</string>
+    <string name="aa_yt_live_added_favorite">Saved to Radio Favorites</string>
+    <string name="aa_yt_live_no_results">No live YouTube broadcasts found</string>
 </resources>

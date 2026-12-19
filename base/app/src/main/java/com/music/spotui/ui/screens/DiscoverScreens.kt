@@ -478,24 +478,33 @@ fun RecapScreen(navController: NavController) {
     var showPhoneInfo by remember { mutableStateOf(false) }
 
     val selectedSource = sourceFilters.getOrNull(sourceFilterIdx)?.second
-    val loaded by produceState<Pair<ListenHistory.Recap, List<ListenHistory.WeekSummary>>?>(null, period, sourceFilterIdx) {
+    val loaded by produceState<Triple<ListenHistory.Recap, List<ListenHistory.WeekSummary>, Map<String, Int>>?>(null, period, sourceFilterIdx) {
         value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             val now = System.currentTimeMillis()
             val since = if (period == periods.lastIndex) 0L else now - periods[period].second * 86_400_000L
+            val fetchSince = if (period == periods.lastIndex) 0L else minOf(since, now - 35L * 86_400_000L)
             val allRows = when (selectedSource) {
-                null -> ListenHistory.allUnified(sinceMs = since)
-                ListenHistory.Source.LOCAL -> ListenHistory.allUnified(sinceMs = since).filter {
+                null -> ListenHistory.allUnified(sinceMs = fetchSince)
+                ListenHistory.Source.LOCAL -> ListenHistory.allUnified(sinceMs = fetchSince).filter {
                     it.source == ListenHistory.Source.LOCAL || it.source == ListenHistory.Source.DOWNLOAD
                 }
-                else -> ListenHistory.allUnified(sinceMs = since, source = selectedSource)
+                else -> ListenHistory.allUnified(sinceMs = fetchSince, source = selectedSource)
             }
             val r = ListenHistory.recapBetweenFor(allRows, since, limit = 50)
             val weeks = ListenHistory.pastWeekSummariesFor(allRows, 4, now)
-            r to weeks
+            val streaks = HashMap<String, Int>()
+            for (w in weeks) {
+                if (w.minutes <= 0L) continue
+                val wkTop = ListenHistory.recapBetweenFor(allRows, w.startMs, w.endMs + 1, 10).topArtists
+                for (artist in wkTop) {
+                    streaks[artist.name] = (streaks[artist.name] ?: 0) + 1
+                }
+            }
+            Triple(r, weeks, streaks)
         }
     }
     val recap = loaded?.first ?: ListenHistory.Recap(0, 0, emptyMap(), emptyList(), emptyList(), emptyList())
-    val pastWeeks = loaded?.second.orEmpty()
+    val artistStreaks = loaded?.third.orEmpty()
     val periodLabel = stringResource(periods[period].first)
     val periodPhrase = stringResource(
         when (period) {
@@ -512,10 +521,7 @@ fun RecapScreen(navController: NavController) {
         phraseText: String = periodPhrase,
     ) {
         val artistItems = data.topArtists.mapIndexed { idx, r ->
-            val streak = pastWeeks.count { w ->
-                w.topArtist?.name == r.name ||
-                    (w.minutes > 0 && ListenHistory.recapBetween(w.startMs, w.endMs + 1, 10).topArtists.any { it.name == r.name })
-            }
+            val streak = artistStreaks[r.name] ?: 0
             StatsArtistItem(
                 rank = idx + 1,
                 name = r.name,
@@ -737,6 +743,8 @@ fun RecapScreen(navController: NavController) {
                 phoneRanked(R.string.recap_top_tracks, recap.topTracks, drillMode = "songs")
                 phoneRanked(R.string.recap_top_artists, recap.topArtists, drillMode = "artists")
                 phoneRanked(R.string.recap_top_albums, recap.topAlbums)
+                phoneRanked(R.string.recap_top_podcasts, recap.topPodcasts)
+                phoneRanked(R.string.recap_top_radio_stations, recap.topRadioStations)
 
                 item {
                     Text(stringResource(R.string.recap_private_note), color = Color(0xFF7A7A7A), fontSize = 12.sp, modifier = Modifier.padding(16.dp, 24.dp))

@@ -490,17 +490,22 @@ fun LibraryScreen(navController: NavController) {
                     }
                 val unifiedAudiobooks = spotifyAudiobookEntries + localAudiobookEntries
 
-                val radioFavoriteEntries = com.music.spotui.radio.RadioFavoritesStore.list().map { st ->
-                    com.music.spotui.data.entity.LibraryEntry(
-                        spotifyId = "radio:${st.stationUuid}",
-                        name = st.name,
-                        subtitle = com.music.spotui.radio.ui.stationSubtitle(st),
-                        coverUri = st.favicon,
-                        isPlaylist = false,
-                        uri = "audioaura:radio:${st.stationUuid}",
-                        artists = st.country,
-                    )
-                }
+                val radioFavoriteEntries = (com.music.spotui.radio.RadioFavoritesStore.list() +
+                    com.music.spotui.radio.RadioCustomStreams.list())
+                    .distinctBy { it.stationUuid }
+                    .map { st ->
+                        val isYtLive = st.isYouTubeLive
+                        com.music.spotui.data.entity.LibraryEntry(
+                            spotifyId = if (isYtLive) st.stationUuid else "radio:${st.stationUuid}",
+                            name = st.name,
+                            subtitle = com.music.spotui.radio.ui.stationSubtitle(st),
+                            coverUri = st.favicon,
+                            isPlaylist = false,
+                            uri = if (isYtLive) com.music.spotui.radio.YouTubeLiveStations.canonicalUri(st.youtubeVideoId)
+                            else "audioaura:radio:${st.stationUuid}",
+                            artists = if (isYtLive) st.channelName else st.country,
+                        )
+                    }
                 // Read through the name, which redraws the screen once the account is known.
                 val myId = com.music.spotui.data.api.ProfileCache.name?.let { com.music.spotui.data.api.ProfileCache.id }
                 val (rawChipEntries, chipArtists) = com.music.spotui.data.local.LibraryChips.apply(
@@ -829,6 +834,9 @@ fun SumUpLibraryScreen(
                         if (entry.pinned) Icon(Icons.Default.PushPin, null, tint = com.music.spotui.ui.theme.AppAccent,
                             modifier = Modifier.size(12.dp))
                         val badgeKind = when {
+                            entry.uri.startsWith(com.music.spotui.radio.YouTubeLiveStations.STREAM_URI_PREFIX) ||
+                                entry.spotifyId.startsWith(com.music.spotui.radio.YouTubeLiveStations.ID_PREFIX) ->
+                                com.music.spotui.ui.components.BadgeKind.YT_LIVE
                             com.music.spotui.data.local.LibraryChips.isRadio(entry) -> com.music.spotui.ui.components.BadgeKind.LIVE_RADIO
                             entry.spotifyId == Api.HomeCache.LOCAL_FILES_ID ||
                                 entry.spotifyId.startsWith(LOCAL_PLAYLIST_PREFIX) ||
@@ -958,9 +966,11 @@ private fun openLibraryEntry(entry: LibraryEntry, navController: NavController) 
     else if (entry.spotifyId == Api.HomeCache.DOWNLOADS_ID) navController.navigate(Routes.Downloads.route)
     else if (entry.spotifyId == Api.HomeCache.LOCAL_FILES_ID) navController.navigate(Routes.LocalFiles.route)
     else if (entry.spotifyId == com.music.spotui.radio.RadioFeaturePref.LIBRARY_ENTRY_ID) navController.navigate(Routes.LiveRadio.route)
-    else if (entry.spotifyId.startsWith("radio:")) {
+    else if (entry.spotifyId.startsWith("radio:") || entry.spotifyId.startsWith(com.music.spotui.radio.YouTubeLiveStations.ID_PREFIX)) {
         val uuid = entry.spotifyId.removePrefix("radio:")
-        com.music.spotui.radio.RadioFavoritesStore.favorites[uuid]?.station?.let { com.music.spotui.radio.RadioPlayer.play(it) }
+        val station = com.music.spotui.radio.RadioFavoritesStore.favorites[uuid]?.station
+            ?: com.music.spotui.radio.RadioCustomStreams.list().firstOrNull { it.stationUuid == uuid }
+        station?.let { com.music.spotui.radio.RadioPlayer.play(it) }
             ?: navController.navigate(Routes.LiveRadio.route)
     }
     else if (entry.spotifyId == Api.HomeCache.LIKED_SONGS_ID) navController.navigate(Routes.Liked.route)

@@ -237,7 +237,7 @@ object AutoBrowser {
         out += localAudiobookItems(context, group = localGroup)
         if (OfflineStore.isOnline(context) && awaitPlayer()) {
             val entries = Graph.api.followedShows().getOrNull().orEmpty()
-                .filter { it.uri.startsWith("spotify:audiobook:") }
+                .filter { com.music.spotui.data.local.SpokenWordClassifier.isAudiobook(it) }
             entries.take(MAX_ITEMS).forEach { e ->
                 val rawId = e.spotifyId.removePrefix(com.music.spotui.data.api.Api.SHOW_PREFIX)
                 out += browsable("ab:$rawId", e.name, art(e.coverUri), subtitle = e.subtitle, grid = true, group = localGroup)
@@ -293,7 +293,7 @@ object AutoBrowser {
             when {
                 e.spotifyId == com.music.spotui.data.api.Api.NEW_EPISODES_ID ->
                     browsable("newep", e.name, art(e.coverUri), subtitle = e.subtitle, grid = false)
-                e.spotifyId.startsWith(showPrefix) && e.uri.startsWith("spotify:audiobook:") ->
+                e.spotifyId.startsWith(showPrefix) && com.music.spotui.data.local.SpokenWordClassifier.isAudiobook(e) ->
                     browsable("ab:" + e.spotifyId.removePrefix(showPrefix), e.name, art(e.coverUri), subtitle = e.subtitle, grid = false, group = books)
                 e.spotifyId.startsWith(showPrefix) ->
                     browsable("sh:" + e.spotifyId.removePrefix(showPrefix), e.name, art(e.coverUri), subtitle = e.subtitle, grid = false, group = shows)
@@ -897,15 +897,46 @@ class ArtworkProvider : android.content.ContentProvider() {
             if (!canonical.isFile || !canonical.path.startsWith(coverRoot.path + java.io.File.separator)) return null
             return android.os.ParcelFileDescriptor.open(canonical, android.os.ParcelFileDescriptor.MODE_READ_ONLY)
         }
-        // 2. Deterministic 512×512 generated radio cover: validated strictly inside cacheDir/radio_covers.
+        // 2. 512×512 radio cover: YT Live thumbnail (scaled to 512×512 PNG, rejecting tiny/broken) or generated cover.
         if (uri.lastPathSegment == "radio") {
             val id = uri.getQueryParameter("id")?.takeIf { it.isNotBlank() } ?: return null
             val station = RadioFavoritesStore.favorites[id]?.station
                 ?: RadioCustomStreams.list().firstOrNull { it.stationUuid == id }
                 ?: return null
+            val root = java.io.File(ctx.cacheDir, "radio_covers").apply { if (!exists()) mkdirs() }.canonicalFile
+            if (station.isYouTubeLive && station.favicon.isNotBlank() && allowed(station.favicon)) {
+                val ytFile = java.io.File(root, "yt_${station.youtubeVideoId}.png")
+                if (!ytFile.isFile || ytFile.length() == 0L) {
+                    runCatching {
+                        val bmp = com.bumptech.glide.Glide.with(ctx).asBitmap()
+                            .load(station.favicon.trim())
+                            .submit()
+                            .get(10, java.util.concurrent.TimeUnit.SECONDS)
+                        if (bmp.width >= com.music.spotui.radio.RadioCoverMetadataParser.MIN_VALID_IMAGE_PX &&
+                            bmp.height >= com.music.spotui.radio.RadioCoverMetadataParser.MIN_VALID_IMAGE_PX
+                        ) {
+                            val side = minOf(bmp.width, bmp.height)
+                            val x = (bmp.width - side) / 2
+                            val y = (bmp.height - side) / 2
+                            val sq = android.graphics.Bitmap.createBitmap(bmp, x, y, side, side)
+                            val scaled = if (side == 512) sq else android.graphics.Bitmap.createScaledBitmap(sq, 512, 512, true)
+                            java.io.FileOutputStream(ytFile).use { out ->
+                                scaled.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out)
+                            }
+                            if (scaled !== sq) scaled.recycle()
+                            if (sq !== bmp) sq.recycle()
+                        }
+                    }
+                }
+                if (ytFile.isFile && ytFile.length() > 0L) {
+                    val canonicalYt = ytFile.canonicalFile
+                    if (canonicalYt.path.startsWith(root.path + java.io.File.separator)) {
+                        return android.os.ParcelFileDescriptor.open(canonicalYt, android.os.ParcelFileDescriptor.MODE_READ_ONLY)
+                    }
+                }
+            }
             val rendered = runCatching { RadioCoverGenerator.getOrRenderFile(ctx, station, compact = false) }.getOrNull()
                 ?: return null
-            val root = java.io.File(ctx.cacheDir, "radio_covers").canonicalFile
             val canonical = rendered.canonicalFile
             if (!canonical.isFile || !canonical.path.startsWith(root.path + java.io.File.separator)) return null
             return android.os.ParcelFileDescriptor.open(canonical, android.os.ParcelFileDescriptor.MODE_READ_ONLY)

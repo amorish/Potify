@@ -13,15 +13,9 @@ object LibraryChips {
     /** Sentinel id prefix for local audiobook rows displayed inside the Audiobooks Library chip. */
     const val LOCAL_AUDIOBOOK_PREFIX = "local-audiobook-entry:"
 
-    fun isAudiobook(entry: LibraryEntry): Boolean =
-        entry.uri.startsWith("spotify:audiobook:") ||
-            entry.spotifyId.startsWith(LOCAL_AUDIOBOOK_PREFIX) ||
-            entry.uri.startsWith(LocalAudiobookProgress.CONTEXT_PREFIX)
+    fun isAudiobook(entry: LibraryEntry): Boolean = SpokenWordClassifier.isAudiobook(entry)
 
-    fun isRadio(entry: LibraryEntry): Boolean =
-        entry.spotifyId == com.music.spotui.radio.RadioFeaturePref.LIBRARY_ENTRY_ID ||
-            entry.spotifyId.startsWith("radio:") ||
-            entry.uri.startsWith("audioaura:radio:")
+    fun isRadio(entry: LibraryEntry): Boolean = SpokenWordClassifier.isRadio(entry)
 
     /** Filters backed by the selected account's implemented library reads. */
     fun supported(chip: LibraryChip, podcasts: Boolean): Boolean =

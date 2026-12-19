@@ -19,6 +19,9 @@ import java.util.concurrent.TimeUnit
  * API at https://api.radio-browser.info) describes it. Only the fields this module actually
  * shows are kept; the server sends many more.
  */
+/** Origin of a [RadioStation] entry persisted or displayed in Live Radio. */
+enum class RadioSource { RADIO_BROWSER, CUSTOM, YOUTUBE }
+
 data class RadioStation(
     val stationUuid: String,
     val name: String,
@@ -36,7 +39,23 @@ data class RadioStation(
     val lastCheckOk: Boolean,
     /** An HLS (.m3u8) stream: the player is told so, as its address does not always end in .m3u8. */
     val hls: Boolean = false,
-)
+    /** Station source: Radio Browser directory, user custom stream, or 24/7 YouTube Live broadcast. */
+    val source: RadioSource = RadioSource.RADIO_BROWSER,
+    /** Stable 11-char YouTube video ID for [RadioSource.YOUTUBE] stations (ephemeral manifest URLs are never persisted). */
+    val youtubeVideoId: String = "",
+    /** YouTube channel / broadcaster display name (empty for non-YouTube stations). */
+    val channelName: String = "",
+    /** Optional explicit ordering for custom / YouTube Live stations. */
+    val sortOrder: Int = 0,
+) {
+    /** True when this station represents a 24/7 YouTube Live broadcast rather than a static audio stream URL. */
+    val isYouTubeLive: Boolean
+        get() = source == RadioSource.YOUTUBE && youtubeVideoId.isNotBlank()
+
+    /** Canonical shareable link: `youtube.com/watch?v=<id>` for YT Live stations, otherwise [streamUrl]. */
+    val canonicalShareUrl: String
+        get() = if (isYouTubeLive) YouTubeLiveStations.canonicalWatchUrl(youtubeVideoId) else streamUrl
+}
 
 data class RadioTag(val name: String, val stationCount: Int)
 

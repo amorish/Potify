@@ -218,6 +218,8 @@
     <string name="recap_top_tracks">Top tracks</string>
     <string name="recap_top_artists">Top artists</string>
     <string name="recap_top_albums">Top albums</string>
+    <string name="recap_top_podcasts">Top podcasts</string>
+    <string name="recap_top_radio_stations">Top radio stations</string>
     <string name="recap_private_note">Counts everything played in Audioaura (Spotify, downloads, local files). It stays on this phone and is never sent to Spotify.</string>
     <string name="recap_detail">Your listening, downloads and local files included</string>
     <string name="track_credits">Info</string>

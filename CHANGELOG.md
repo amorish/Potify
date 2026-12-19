@@ -2,6 +2,13 @@
 
 Each release on GitHub shows its section below. The app shows it too when it offers the update. Every detail: [docs/CHANGELOG-full.md](docs/CHANGELOG-full.md).
 
+## 1.5.1
+
+- **YouTube 24/7 Live Stations**: Integrated live YouTube streams and playlists directly into Live Radio (`youtube.com/live/...`, `watch?v=...`, `youtu.be/...`, and playlist imports that filter out VODs, ended broadcasts, and duplicates), persisting only canonical `ytlive://<videoId>` identifiers, resolving ephemeral HLS/DASH manifests on demand, adding `YT LIVE` badges, canonical YouTube share links, Art/Video toggle, favorites, and DASH/YT LIVE entries in Radio Stats for Nerds.
+- **Spoken-Word Classification & Split Stats**: Added centralized `SpokenWordClassifier` keeping audiobooks, chapters, podcasts, radio, and music strictly separated across `Api`, `LibraryChips`, `EpisodeListQueue`, `AutoBrowser`, and `ListenLedgerDb`, with split **Top podcasts** and **Top radio stations** sections in Listening Stats.
+- **Unified Stats Ledger & Heartbeat Deduplication**: Fixed duplicate JSONL/scrobble writes from playback heartbeats by deduplicating active sessions in `ListenHistory.record()` and throttling `SongPlayer` mid-playback flushes to 30s intervals; switched charts, `SpotifyStatsTab`, weekly drilldowns, and `RecapScreen` streaks to `ListenLedgerDb` (`allUnified()`) off the main thread; excluded 24/7 Live Radio and YouTube Live broadcasts from scrobbling.
+- **Playback Speeds, Queues & Android Auto Consistency**: Restored `EqualizerPref.speed` for non-radio local music while pinning radio to `1.0x`, synchronized independent Audiobook and Podcast speeds across `EpisodeSheets`, `SpokenSpeedPrefs`, and Spotify playback, classified active YouTube livestreams and `LocalTrack.isRadio` as `AutoMediaType.LIVE_RADIO`, and prevented `EpisodeListQueue.start()` from redirecting to another episode when `startIndex` points to an audiobook.
+
 ## 1.5.0
 
 - **Tier 2 Features & Live Radio**: Added Live Radio redirection, stable playback queue UIDs, deterministic generated radio covers, Libby/Hoopla audiobook handoff, and Liked Songs in-flow filters.

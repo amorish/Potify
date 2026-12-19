@@ -228,7 +228,7 @@ internal fun SpotifyStatsTab(navController: NavController) {
                     )
                 }
             }.getOrDefault(emptyList())
-            val merged = ListenHistory.mergeWithRemote(ListenHistory.all(), remoteEntries, nowMs)
+            val merged = ListenHistory.mergeWithRemote(ListenHistory.allUnified(), remoteEntries, nowMs)
             val recap = ListenHistory.recapBetweenFor(merged, since, limit = 10)
             val weeks = ListenHistory.pastWeekSummariesFor(merged, 4, nowMs)
             Triple(recap.minutes, weeks, merged)
@@ -396,7 +396,7 @@ internal fun SpotifyStatsTab(navController: NavController) {
                                         Modifier.clickable {
                                             scope.launch {
                                                 val weekData = withContext(Dispatchers.IO) {
-                                                    val base = mergedListens.ifEmpty { ListenHistory.all() }
+                                                    val base = mergedListens.ifEmpty { ListenHistory.allUnified() }
                                                     ListenHistory.recapBetweenFor(base, wk.startMs, wk.endMs + 1, limit = 50)
                                                 }
                                                 StatsDrilldown.snapshot = StatsDetailSnapshot(

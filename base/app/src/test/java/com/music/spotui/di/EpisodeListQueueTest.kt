@@ -256,4 +256,28 @@ class EpisodeListQueueTest {
         assertEquals(listOf("episode:ep2"), started)
         assertEquals("episode:ep2", EpisodeListQueue.currentPlan()?.current()?.url)
     }
+
+    @Test fun audiobookAtStartIndexDoesNotPlayDifferentEpisode() {
+        val started = mutableListOf<String>()
+        EpisodeListQueue.playStarter = { arg, _ -> started += arg }
+
+        val bookChapter = episode(10).copy(url = "spotify:chapter:ch10")
+        val ep = episode(1).copy(url = "episode:ep1")
+
+        EpisodeListQueue.start(
+            episodes = listOf(bookChapter, ep),
+            startIndex = 0,
+            contextName = "Mixed",
+        )
+        assertTrue(started.isEmpty())
+        assertFalse(EpisodeListQueue.active)
+
+        EpisodeListQueue.start(
+            episodes = listOf(bookChapter, ep),
+            startIndex = 1,
+            contextName = "Mixed",
+        )
+        assertEquals(listOf("episode:ep1"), started)
+        assertEquals(1, EpisodeListQueue.currentPlan()?.items()?.size)
+    }
 }

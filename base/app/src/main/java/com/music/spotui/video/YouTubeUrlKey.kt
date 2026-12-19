@@ -23,6 +23,7 @@ internal object YouTubeUrlKey {
                     ids.singleOrNull()
                 }
                 uri.path.startsWith("/shorts/") -> uri.path.removePrefix("/shorts/").takeIf { '/' !in it }
+                uri.path.startsWith("/live/") -> uri.path.removePrefix("/live/").takeIf { '/' !in it }
                 uri.path.startsWith("/embed/") -> uri.path.removePrefix("/embed/").takeIf { '/' !in it }
                 else -> null
             }

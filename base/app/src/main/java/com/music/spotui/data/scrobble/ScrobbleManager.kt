@@ -127,6 +127,10 @@ object ScrobbleManager {
     ): Boolean {
         if (!lbOn && !fmOn) return false
         if (listen.playedMs < ListenHistory.MIN_PLAYED_MS || listen.title.isBlank() || listen.artist.isBlank()) return false
+        // Never scrobble 24/7 Live Radio or YouTube Live broadcasts (no reliable per-track ICY metadata).
+        if (listen.key.startsWith("audioaura:radio:") || listen.key.startsWith("ytlive:") || listen.key.startsWith("ytlive://")) {
+            return false
+        }
         return when (listen.source) {
             ListenHistory.Source.SPOTIFY -> true
             ListenHistory.Source.YOUTUBE -> allowYt

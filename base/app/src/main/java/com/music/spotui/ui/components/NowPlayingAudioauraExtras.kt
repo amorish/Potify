@@ -113,12 +113,17 @@ object SpokenSpeedPrefs {
 
     fun get(isAudiobook: Boolean): Float = if (isAudiobook) audiobookSpeed else podcastSpeed
 
-    fun set(context: Context, isAudiobook: Boolean, value: Float) {
+    fun persistOnly(context: Context, isAudiobook: Boolean, value: Float): Float {
         val clamped = value.coerceIn(0.5f, 3.5f)
         if (isAudiobook) audiobookSpeed = clamped else podcastSpeed = clamped
         context.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit()
             .putFloat(if (isAudiobook) K_AUDIOBOOK else K_PODCAST, clamped)
             .apply()
+        return clamped
+    }
+
+    fun set(context: Context, isAudiobook: Boolean, value: Float) {
+        val clamped = persistOnly(context, isAudiobook, value)
         SongPlayer.setSpeed(clamped.toDouble())
     }
 
@@ -222,6 +227,7 @@ fun SourceQualityChip(
     val npUri = SongPlayer.nowPlaying.value.uri
     val isYt = YouTubeStreamPlayback.isYouTubeUrl(npUri)
     val label = when {
+        radio != null && radio.isYouTubeLive -> "YT Live"
         radio != null && radio.hls && radio.bitrateKbps > 0 -> "HLS • ${radio.bitrateKbps}k"
         radio != null && radio.hls -> "HLS • Live"
         radio != null && radio.bitrateKbps > 0 -> "Live Radio • ${radio.bitrateKbps}k"

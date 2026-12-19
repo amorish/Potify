@@ -29,7 +29,9 @@ internal object RadioNerdStats {
         val main = RadioStreamInfo.main
         val latest = RadioStreamInfo.latest
         val manifest = LocalPlayer.currentManifest() as? androidx.media3.exoplayer.hls.HlsManifest
+        val dashManifest = LocalPlayer.currentManifest() as? androidx.media3.exoplayer.dash.manifest.DashManifest
         val hls = manifest != null
+        val dash = dashManifest != null
         val audio = LocalPlayer.currentTracks()?.groups
             ?.firstOrNull { it.type == C.TRACK_TYPE_AUDIO && it.isSelected }
             ?.let { g -> (0 until g.length).firstOrNull { g.isTrackSelected(it) }?.let(g::getTrackFormat) }
@@ -37,11 +39,20 @@ internal object RadioNerdStats {
         val server = RadioStreamInfo.header("server")
         val icy = (main ?: latest)?.headers.orEmpty().filterKeys { it.startsWith("icy-") }
 
-        row(R.string.nerd_radio_station, listOf(station.name, station.country).filter { it.isNotBlank() }.joinToString(" · "))
-        row(R.string.nerd_radio_protocol, protocol(c, hls, server, icy.isNotEmpty(), (main?.resolved ?: station.streamUrl)), na)
+        val stationLabel = if (station.isYouTubeLive) {
+            listOf(station.name, station.channelName, "YT LIVE").filter { it.isNotBlank() }.joinToString(" · ")
+        } else {
+            listOf(station.name, station.country).filter { it.isNotBlank() }.joinToString(" · ")
+        }
+        row(R.string.nerd_radio_station, stationLabel)
+        val protoLabel = when {
+            dash -> "DASH · HTTPS"
+            else -> protocol(c, hls, server, icy.isNotEmpty(), (main?.resolved ?: station.streamUrl))
+        }
+        row(R.string.nerd_radio_protocol, protoLabel, na)
 
-        // ── The addresses: what the player was given, where it ended up, and for HLS the playlist it reads.
-        row(R.string.nerd_radio_stream_url, track?.uri?.toString() ?: station.streamUrl)
+        // ── The addresses: canonical share URL for YT Live, resolved stream URL, and playlist.
+        row(R.string.nerd_radio_stream_url, if (station.isYouTubeLive) station.canonicalShareUrl else (track?.uri?.toString() ?: station.streamUrl))
         main?.resolved?.takeIf { it != main.requested }?.let { row(R.string.nerd_radio_resolved_url, it) }
         if (manifest != null) {
             row(R.string.nerd_radio_playlist_url, manifest.mediaPlaylist.baseUri.takeIf { it.isNotBlank() })

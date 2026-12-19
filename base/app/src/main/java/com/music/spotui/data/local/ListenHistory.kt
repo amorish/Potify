@@ -41,6 +41,10 @@ object ListenHistory {
     const val MIN_PLAYED_MS = 30_000L
     private var file: File? = null
     private val lock = Any()
+    @Volatile private var lastRecordedBucket: String = ""
+
+    private fun dedupeBucketOf(listen: Listen): String =
+        "${listen.source.name}|${listen.title.trim().lowercase(java.util.Locale.ROOT)}|${listen.artist.trim().lowercase(java.util.Locale.ROOT)}|${listen.atMs / 60_000L}"
 
     fun init(context: Context) {
         file = File(context.filesDir, "listen_history.jsonl")
@@ -48,22 +52,37 @@ object ListenHistory {
         ListenLedgerDb.migrateLegacyIfNeeded { all() }
     }
 
-    fun record(listen: Listen) {
+    fun record(listen: Listen, notifyScrobbler: Boolean = true) {
         if (listen.playedMs < MIN_PLAYED_MS || listen.title.isBlank()) return
+        val bucket = dedupeBucketOf(listen)
         val f = file
-        if (f != null) {
-            val line = JSONObject()
-                .put("at", listen.atMs).put("key", listen.key).put("title", listen.title).put("artist", listen.artist)
-                .put("album", listen.album).put("cover", listen.cover).put("ms", listen.playedMs).put("src", listen.source.name)
-                .put("artists", org.json.JSONArray(listen.artists))
-                .toString()
-            synchronized(lock) {
-                f.appendText(line + "\n")
+        val isNew: Boolean
+        synchronized(lock) {
+            val existingIdx = loaded?.indexOfLast { dedupeBucketOf(it) == bucket } ?: -1
+            val duplicate = (bucket == lastRecordedBucket) || existingIdx >= 0
+            isNew = !duplicate
+            if (isNew) {
+                lastRecordedBucket = bucket
+                if (f != null) {
+                    val line = JSONObject()
+                        .put("at", listen.atMs).put("key", listen.key).put("title", listen.title).put("artist", listen.artist)
+                        .put("album", listen.album).put("cover", listen.cover).put("ms", listen.playedMs).put("src", listen.source.name)
+                        .put("artists", org.json.JSONArray(listen.artists))
+                        .toString()
+                    f.appendText(line + "\n")
+                }
                 loaded?.let { loaded = it + listen }
+            } else if (existingIdx >= 0) {
+                loaded?.let { list ->
+                    val prev = list[existingIdx]
+                    if (listen.playedMs > prev.playedMs) {
+                        loaded = list.toMutableList().apply { this[existingIdx] = prev.copy(playedMs = listen.playedMs) }
+                    }
+                }
             }
         }
         ListenLedgerDb.insert(listen)
-        onListenRecorded?.invoke(listen)
+        if (isNew && notifyScrobbler) onListenRecorded?.invoke(listen)
     }
 
     /** Unified read backed by the local SQLite ledger, falling back to legacy JSONL when uninitialized. */
@@ -101,6 +120,7 @@ object ListenHistory {
 
     fun clear() = synchronized(lock) {
         loaded = null
+        lastRecordedBucket = ""
         file?.delete()
         owner()?.delete()
         ListenLedgerDb.clearAccount()
@@ -131,6 +151,7 @@ object ListenHistory {
         owner()?.delete()
         ListenLedgerDb.setAccount("default")
         loaded = null
+        lastRecordedBucket = ""
     }
 
     /** The account [key] is signed in: its own history is the one shown; one with no owner yet becomes its own. */
@@ -148,6 +169,7 @@ object ListenHistory {
             owner()?.writeText(key)
         }
         loaded = null
+        lastRecordedBucket = ""
         ListenLedgerDb.migrateLegacyIfNeeded { all() }
     }
 
@@ -171,6 +193,8 @@ object ListenHistory {
         val topTracks: List<Ranked>,
         val topArtists: List<Ranked>,
         val topAlbums: List<Ranked>,
+        val topPodcasts: List<Ranked> = emptyList(),
+        val topRadioStations: List<Ranked> = emptyList(),
         val uniqueArtists: Int = topArtists.size,
         val uniqueTracks: Int = topTracks.size,
     )
@@ -197,7 +221,7 @@ object ListenHistory {
     )
 
     /** Minutes per week over the last [weeks] calendar weeks, oldest first, the current week last. */
-    fun weekly(weeks: Int = 8, nowMs: Long = System.currentTimeMillis()): List<Week> = weekly(all(), weeks, nowMs)
+    fun weekly(weeks: Int = 8, nowMs: Long = System.currentTimeMillis()): List<Week> = weekly(allUnified(), weeks, nowMs)
 
     /**
      * Groups [listens] by calendar week (weeks start on the locale's first day, in [zone]); the
@@ -235,7 +259,7 @@ object ListenHistory {
         nowMs: Long = System.currentTimeMillis(),
         zone: java.util.TimeZone = java.util.TimeZone.getDefault(),
     ): List<Month> {
-        val listens = all()
+        val listens = allUnified()
         val cal = java.util.Calendar.getInstance(zone).apply {
             timeInMillis = nowMs
             set(java.util.Calendar.DAY_OF_MONTH, 1)
@@ -259,7 +283,7 @@ object ListenHistory {
         nowMs: Long = System.currentTimeMillis(),
         zone: java.util.TimeZone = java.util.TimeZone.getDefault(),
     ): List<Year> {
-        val listens = all().filter { it.atMs <= nowMs }
+        val listens = allUnified().filter { it.atMs <= nowMs }
         val cal = java.util.Calendar.getInstance(zone).apply { timeInMillis = nowMs }
         val currentYear = cal.get(java.util.Calendar.YEAR)
         val yearsPresent = listens.map { l ->
@@ -287,7 +311,7 @@ object ListenHistory {
         count: Int = 4,
         nowMs: Long = System.currentTimeMillis(),
         zone: java.util.TimeZone = java.util.TimeZone.getDefault(),
-    ): List<WeekSummary> = pastWeekSummariesFor(all(), count, nowMs, zone)
+    ): List<WeekSummary> = pastWeekSummariesFor(allUnified(), count, nowMs, zone)
 
     internal fun pastWeekSummariesFor(
         list: List<Listen>,
@@ -403,7 +427,7 @@ object ListenHistory {
 
     /** Totals and extended top lists (up to [limit] items + unique counts) between [sinceMs] and [untilMs]. */
     fun recapBetween(sinceMs: Long, untilMs: Long = Long.MAX_VALUE, limit: Int = 50): Recap =
-        recapBetweenFor(all(), sinceMs, untilMs, limit)
+        recapBetweenFor(allUnified(sinceMs = sinceMs, untilMs = untilMs), sinceMs, untilMs, limit)
 
     internal fun recapBetweenFor(
         sourceList: List<Listen>,
@@ -412,29 +436,50 @@ object ListenHistory {
         limit: Int = 50,
     ): Recap {
         val list = sourceList.filter { it.atMs >= sinceMs && it.atMs < untilMs }
-        fun rank(group: (Listen) -> String, subtitle: (Listen) -> String): Pair<List<Ranked>, Int> {
-            val grouped = list.groupBy(group).filterKeys { it.isNotBlank() }
+
+        val radioList = list.filter {
+            SpokenWordClassifier.isRadio(uri = it.key, source = it.source)
+        }
+        val podcastList = list.filter {
+            !SpokenWordClassifier.isRadio(uri = it.key, source = it.source) &&
+                SpokenWordClassifier.isPodcast(uri = it.key, source = it.source)
+        }
+        val musicList = list.filterNot {
+            SpokenWordClassifier.isRadio(uri = it.key, source = it.source) ||
+                SpokenWordClassifier.isPodcast(uri = it.key, source = it.source) ||
+                SpokenWordClassifier.isAudiobook(uri = it.key, source = it.source)
+        }
+
+        fun rankSlice(slice: List<Listen>, group: (Listen) -> String, subtitle: (Listen) -> String): Pair<List<Ranked>, Int> {
+            val grouped = slice.groupBy(group).filterKeys { it.isNotBlank() }
             val ranked = grouped
                 .map { (name, l) -> Ranked(name, subtitle(l.first()), l.first().cover, l.size, l.sumOf { it.playedMs } / 60_000) }
                 .sortedWith(compareByDescending<Ranked> { it.count }.thenByDescending { it.minutes })
                 .take(limit)
             return ranked to grouped.size
         }
-        val (tracks, trackTotal) = rank({ it.title + "\u0000" + it.artist }, { it.artist })
-        val artistGrouped = list
+
+        val (musicTracks, musicTrackTotal) = rankSlice(musicList, { it.title + "\u0000" + it.artist }, { it.artist })
+        val (topPodcasts, _) = rankSlice(podcastList, { it.album.ifBlank { it.title } }, { it.artist.ifBlank { "Podcast" } })
+        val (topRadioStations, _) = rankSlice(radioList, { it.title }, { it.artist.ifBlank { "Live Radio" } })
+        val (albums, _) = rankSlice(musicList.filter { it.album.isNotBlank() }, { it.album }, { it.artist })
+
+        val artistGrouped = (musicList + podcastList)
             .flatMap { l -> l.artists.filter { it.isNotBlank() }.map { it to l } }
             .groupBy({ it.first }, { it.second })
-        val topArtists = rankArtists(list, limit = limit)
-        val (albums, _) = rank({ it.album }, { it.artist })
+        val topArtists = rankArtists(musicList + podcastList, limit = limit)
+
         return Recap(
             listens = list.size,
             minutes = list.sumOf { it.playedMs } / 60_000,
             bySource = list.groupBy { it.source }.mapValues { (_, l) -> l.sumOf { it.playedMs } / 60_000 },
-            topTracks = tracks.map { it.copy(name = it.name.substringBefore('\u0000')) },
+            topTracks = musicTracks.map { it.copy(name = it.name.substringBefore('\u0000')) },
             topArtists = topArtists,
             topAlbums = albums,
+            topPodcasts = topPodcasts,
+            topRadioStations = topRadioStations,
             uniqueArtists = artistGrouped.size,
-            uniqueTracks = trackTotal,
+            uniqueTracks = musicTrackTotal,
         )
     }
 }

@@ -248,9 +248,23 @@ object LocalPlayer {
         }
     }
 
-    fun rate(): Float =
-        if (current()?.speech == true && episodeSpeed != null) episodeSpeed!!
-        else com.music.spotui.data.preferences.EqualizerPref.speed
+    fun rate(): Float {
+        val track = current() ?: return com.music.spotui.data.preferences.EqualizerPref.speed
+        if (track.isRadio) return 1.0f
+        val isBook = com.music.spotui.data.local.SpokenWordClassifier.isAudiobook(
+            uri = track.uri.toString(),
+            isAudiobookFlag = track.isAudiobook,
+        )
+        val isPod = !isBook && com.music.spotui.data.local.SpokenWordClassifier.isPodcast(
+            uri = track.uri.toString(),
+            speechFlag = track.speech,
+        )
+        return when {
+            isBook -> com.music.spotui.ui.components.SpokenSpeedPrefs.audiobookSpeed
+            isPod -> com.music.spotui.ui.components.SpokenSpeedPrefs.podcastSpeed
+            else -> com.music.spotui.data.preferences.EqualizerPref.speed
+        }
+    }
 
     @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     private fun player(): ExoPlayer = exo ?: build(true).also { p ->
@@ -284,10 +298,30 @@ object LocalPlayer {
             if (state == Player.STATE_READY) {
                 audiobookSeekSettled = true
                 checkLength(p)
+                if (current()?.isRadio == true) {
+                    com.music.spotui.radio.RadioPlayer.streamStatus.value = com.music.spotui.radio.RadioPlayer.StreamStatus.IDLE
+                    com.music.spotui.radio.RadioPlayer.streamErrorMessage.value = ""
+                }
+            } else if (state == Player.STATE_BUFFERING && current()?.isRadio == true &&
+                com.music.spotui.radio.RadioPlayer.streamStatus.value == com.music.spotui.radio.RadioPlayer.StreamStatus.IDLE
+            ) {
+                com.music.spotui.radio.RadioPlayer.streamStatus.value = com.music.spotui.radio.RadioPlayer.StreamStatus.BUFFERING
             }
-            // A station's server that closes the stream: a drop like any other, never "the end".
+            // A station's server that closes the stream: for YT Live try one manifest re-resolve then ENDED; else reconnect.
             val station = current()?.takeIf { it.isRadio }
-            if (state == Player.STATE_ENDED && station != null) { reconnectRadio(p, station); return }
+            if (state == Player.STATE_ENDED && station != null) {
+                val ytStation = com.music.spotui.radio.RadioPlayer.current()?.takeIf { it.isYouTubeLive }
+                if (ytStation != null) {
+                    if (!com.music.spotui.radio.RadioPlayer.reResolveCurrent()) {
+                        com.music.spotui.radio.RadioPlayer.markYouTubeLiveFailure(
+                            com.music.spotui.radio.YouTubeLiveStations.ErrorKind.STREAM_ENDED,
+                        )
+                    }
+                } else {
+                    reconnectRadio(p, station)
+                }
+                return
+            }
             if (state == Player.STATE_ENDED && pauseAtChapterEnd && SongPlayer.consumeEndOfChapterSleep()) {
                 holdSkipSilenceNearEnd = false
                 pauseAtChapterEnd = false
@@ -2443,9 +2477,27 @@ object LocalPlayer {
     private const val RADIO_STEADY_MS = 30_000L
     private val radioSteady = Runnable { radioRetries = 0 }
 
-    /** Only a network failure is worth a reconnect: a stream the player cannot read stays as it is the next time. */
+    /** Only a network failure is worth a reconnect; YT Live expired manifests re-resolve once automatically. */
     private fun radioError(p: ExoPlayer, t: LocalTrack, error: androidx.media3.common.PlaybackException) {
         val status = (error.cause as? androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException)?.responseCode
+        val ytStation = com.music.spotui.radio.RadioPlayer.current()?.takeIf { it.isYouTubeLive }
+        if (ytStation != null) {
+            radioRetries = 0
+            val kind = com.music.spotui.radio.YouTubeLiveStations.classifyError(error.cause ?: error, status)
+            if (com.music.spotui.radio.YouTubeLiveStations.shouldAutoReResolve(
+                    com.music.spotui.radio.RadioPlayer.hasRetriedManifest(),
+                    kind,
+                )
+            ) {
+                log("${t.title}: YouTube Live manifest expired (HTTP $status), re-resolving once")
+                if (com.music.spotui.radio.RadioPlayer.reResolveCurrent()) return
+            }
+            com.music.spotui.radio.RadioPlayer.markYouTubeLiveFailure(kind)
+            log("${t.title}: YouTube Live failed ($kind, ${error.errorCodeName})")
+            val msg = Graph.app.getString(com.music.spotui.radio.YouTubeLiveStations.userMessageRes(kind))
+            android.widget.Toast.makeText(Graph.app, msg, android.widget.Toast.LENGTH_LONG).show()
+            return
+        }
         val network = when (error.errorCode) {
             androidx.media3.common.PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
             androidx.media3.common.PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
@@ -2461,6 +2513,22 @@ object LocalPlayer {
         log("${t.title}: not reconnected, the stream itself failed (${error.errorCodeName})")
         android.widget.Toast.makeText(Graph.app, Graph.app.getString(app.myspoti.engine.R.string.song_unavailable, t.title), android.widget.Toast.LENGTH_LONG).show()
     }
+
+    /** Binds a [PlayerView] to the active [exo] instance for single-player video rendering (zero double audio). */
+    fun bindVideoView(view: androidx.media3.ui.PlayerView?) {
+        if (view != null) {
+            view.player = exo
+        }
+    }
+
+    fun unbindVideoView(view: androidx.media3.ui.PlayerView?) {
+        if (view != null && view.player === exo) {
+            view.player = null
+        }
+    }
+
+    /** Observable reference to the current ExoPlayer instance for live video surface binding. */
+    fun activePlayerOrNull(): ExoPlayer? = exo
 
     private fun reconnectRadio(p: ExoPlayer, t: LocalTrack) {
         if (radioRetries >= RADIO_TRIES) {

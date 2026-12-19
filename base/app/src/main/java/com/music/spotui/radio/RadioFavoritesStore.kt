@@ -58,15 +58,28 @@ object RadioFavoritesStore {
         if (favorites.containsKey(station.stationUuid)) remove(station.stationUuid) else add(station)
     }
 
-    /** A station this app cannot play (see [RadioBrowserApi.playable]) is not kept. */
+    /** A station this app cannot play (see [RadioBrowserApi.playable] / [YouTubeLiveStations]) is not kept. */
     fun add(station: RadioStation, now: Long = System.currentTimeMillis()) {
-        if (!RadioBrowserApi.playable(station.streamUrl)) return
+        val isYt = station.isYouTubeLive || station.source == RadioSource.YOUTUBE
+        val ytId = if (isYt) station.youtubeVideoId.ifBlank { YouTubeLiveStations.videoIdFromStreamUri(station.streamUrl).orEmpty() } else ""
+        if (isYt && ytId.isBlank()) return
+        if (!isYt && !RadioBrowserApi.playable(station.streamUrl)) return
+        val persisted = if (isYt) {
+            station.copy(
+                stationUuid = YouTubeLiveStations.stationUuidFor(ytId),
+                streamUrl = YouTubeLiveStations.canonicalUri(ytId),
+                homepage = YouTubeLiveStations.canonicalWatchUrl(ytId),
+                favicon = YouTubeLiveStations.thumbnailUrlFor(ytId, station.favicon),
+                source = RadioSource.YOUTUBE,
+                youtubeVideoId = ytId,
+            )
+        } else station
         update {
-            if (favorites.containsKey(station.stationUuid)) return@update
-            favorites[station.stationUuid] = RadioFavorite(station, now)
+            if (favorites.containsKey(persisted.stationUuid)) return@update
+            favorites[persisted.stationUuid] = RadioFavorite(persisted, now)
             // On top, but below anything saved later than it (only a clock set back, or a test, has that).
             val at = order.indexOfFirst { (favorites[it]?.addedAt ?: 0L) <= now }
-            order.add(if (at < 0) order.size else at, station.stationUuid)
+            order.add(if (at < 0) order.size else at, persisted.stationUuid)
         }
     }
 
@@ -99,25 +112,47 @@ object RadioFavoritesStore {
     }
 
     private fun favoriteJson(fav: RadioFavorite) = fav.station.let { s ->
+        val isYt = s.isYouTubeLive || s.source == RadioSource.YOUTUBE
+        val ytId = if (isYt) s.youtubeVideoId.ifBlank { YouTubeLiveStations.videoIdFromStreamUri(s.streamUrl).orEmpty() } else ""
+        val persistedUrl = if (isYt && ytId.isNotBlank()) YouTubeLiveStations.canonicalUri(ytId) else s.streamUrl
         JSONObject()
-            .put("uuid", s.stationUuid).put("name", s.name).put("url", s.streamUrl).put("homepage", s.homepage)
+            .put("uuid", s.stationUuid).put("name", s.name).put("url", persistedUrl).put("homepage", s.homepage)
             .put("favicon", s.favicon).put("tags", JSONArray(s.tags)).put("country", s.country)
             .put("countrycode", s.countryCode).put("language", s.language).put("codec", s.codec)
             .put("bitrate", s.bitrateKbps).put("votes", s.votes).put("clicks", s.clickCount).put("ok", s.lastCheckOk).put("hls", s.hls)
+            .put("source", s.source.name).put("videoId", ytId).put("channelName", s.channelName).put("sortOrder", s.sortOrder)
             .put("added", fav.addedAt)
     }
 
     private fun favoriteOf(o: JSONObject): RadioFavorite {
         val tags = o.optJSONArray("tags")
+        val uuid = o.getString("uuid")
+        val rawUrl = o.optString("url")
+        val rawSource = runCatching { RadioSource.valueOf(o.optString("source").uppercase()) }.getOrNull()
+        val ytId = o.optString("videoId").ifBlank {
+            if (rawSource == RadioSource.YOUTUBE || uuid.startsWith(YouTubeLiveStations.ID_PREFIX) || rawUrl.startsWith(YouTubeLiveStations.STREAM_URI_PREFIX)) {
+                YouTubeLiveStations.videoIdFromStreamUri(rawUrl)
+                    ?: uuid.removePrefix(YouTubeLiveStations.ID_PREFIX).takeIf { uuid.startsWith(YouTubeLiveStations.ID_PREFIX) }
+                    ?: ""
+            } else ""
+        }
+        val isYt = rawSource == RadioSource.YOUTUBE || (ytId.isNotBlank() && (uuid.startsWith(YouTubeLiveStations.ID_PREFIX) || rawUrl.startsWith(YouTubeLiveStations.STREAM_URI_PREFIX)))
         val station = RadioStation(
-            stationUuid = o.getString("uuid"), name = o.optString("name"), streamUrl = o.optString("url"),
-            homepage = o.optString("homepage"), favicon = o.optString("favicon"),
+            stationUuid = if (isYt && ytId.isNotBlank()) YouTubeLiveStations.stationUuidFor(ytId) else uuid,
+            name = o.optString("name"),
+            streamUrl = if (isYt && ytId.isNotBlank()) YouTubeLiveStations.canonicalUri(ytId) else rawUrl,
+            homepage = if (isYt && ytId.isNotBlank()) YouTubeLiveStations.canonicalWatchUrl(ytId) else o.optString("homepage"),
+            favicon = if (isYt && ytId.isNotBlank()) YouTubeLiveStations.thumbnailUrlFor(ytId, o.optString("favicon")) else o.optString("favicon"),
             tags = (0 until (tags?.length() ?: 0)).map { tags!!.getString(it) },
             country = o.optString("country"), countryCode = o.optString("countrycode"),
             language = o.optString("language"), codec = o.optString("codec"),
             bitrateKbps = o.optInt("bitrate"), votes = o.optInt("votes"), clickCount = o.optInt("clicks"),
             lastCheckOk = o.optBoolean("ok", true),
-            hls = o.optBoolean("hls") || RadioBrowserApi.looksHls(o.optString("url")),
+            hls = o.optBoolean("hls") || isYt || RadioBrowserApi.looksHls(rawUrl),
+            source = if (isYt) RadioSource.YOUTUBE else (rawSource ?: RadioSource.RADIO_BROWSER),
+            youtubeVideoId = if (isYt) ytId else "",
+            channelName = o.optString("channelName"),
+            sortOrder = o.optInt("sortOrder", 0),
         )
         return RadioFavorite(station, o.optLong("added"))
     }
@@ -135,7 +170,10 @@ object RadioFavoritesStore {
         val arr = o.optJSONArray("favorites") ?: JSONArray()
         for (i in 0 until arr.length()) {
             runCatching { favoriteOf(arr.getJSONObject(i)) }.getOrNull()
-                ?.takeIf { RadioBrowserApi.playable(it.station.streamUrl) }
+                ?.takeIf {
+                    if (it.station.isYouTubeLive) it.station.youtubeVideoId.isNotBlank()
+                    else RadioBrowserApi.playable(it.station.streamUrl)
+                }
                 ?.let { favorites[it.station.stationUuid] = it }
         }
         // The saved order (a file from before it had none: newest first); a favorite it does not name goes by when it was saved.

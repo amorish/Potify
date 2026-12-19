@@ -94,12 +94,8 @@ object ListenLedgerDb {
         }
     }
 
-    fun mediaTypeOf(source: ListenHistory.Source, mediaKey: String = ""): MediaType = when {
-        source == ListenHistory.Source.RADIO -> MediaType.RADIO
-        source == ListenHistory.Source.AUDIOBOOK || mediaKey.startsWith("spotify:chapter:") || mediaKey.startsWith("spotify:audiobook:") -> MediaType.AUDIOBOOK
-        source == ListenHistory.Source.PODCAST || mediaKey.startsWith("spotify:episode:") -> MediaType.PODCAST
-        else -> MediaType.MUSIC
-    }
+    fun mediaTypeOf(source: ListenHistory.Source, mediaKey: String = ""): MediaType =
+        SpokenWordClassifier.classify(source = source, mediaKey = mediaKey)
 
     fun migrateLegacyIfNeeded(legacy: () -> List<ListenHistory.Listen>) {
         val ctx = appContext ?: return
@@ -118,7 +114,16 @@ object ListenLedgerDb {
         val db = runCatching { h.writableDatabase }.getOrNull() ?: return false
         val values = toContentValues(listen, importedFrom, accountKey)
         return runCatching {
-            db.insertWithOnConflict(TABLE, null, values, SQLiteDatabase.CONFLICT_IGNORE) != -1L
+            val res = db.insertWithOnConflict(TABLE, null, values, SQLiteDatabase.CONFLICT_IGNORE)
+            if (res == -1L) {
+                val dedupe = values.getAsString(COL_DEDUPE)
+                val updatedMs = values.getAsLong(COL_PLAYED_MS) ?: listen.playedMs
+                db.execSQL(
+                    "UPDATE $TABLE SET $COL_PLAYED_MS = MAX($COL_PLAYED_MS, CAST(? AS INTEGER)) WHERE $COL_DEDUPE = ?",
+                    arrayOf(updatedMs.toString(), dedupe),
+                )
+            }
+            true
         }.getOrDefault(false)
     }
 

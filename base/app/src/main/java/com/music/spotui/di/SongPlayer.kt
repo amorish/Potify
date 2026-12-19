@@ -594,8 +594,9 @@ object SongPlayer {
         // stereo that binds first (after the app was killed too) shows it and can resume it (#142).
         val isEp = uri.startsWith("spotify:episode:") || uri.startsWith("spotify:chapter:")
         restoredSpeech = restoredLocal && p.getBoolean("speech", false)
+        val isBookRestored = isEp && com.music.spotui.data.local.SpokenWordClassifier.isAudiobook(uri = uri, spotifyId = p.getString("contextUri", "").orEmpty())
         val isSpeechNow = isEp || restoredSpeech
-        val restoredSpeed = if (isSpeechNow) loadSavedPodcastSpeed().toFloat() else 1f
+        val restoredSpeed = if (isSpeechNow) com.music.spotui.ui.components.SpokenSpeedPrefs.get(isBookRestored) else 1f
         if (isSpeechNow && kotlin.math.abs(restoredSpeed - 1f) >= 0.02f) {
             _speed.value = restoredSpeed.toDouble()
             LocalPlayer.setEpisodeSpeed(restoredSpeed)
@@ -794,7 +795,11 @@ object SongPlayer {
         val artist = if (ad) "" else song?.singer ?: st?.singer?.value.orEmpty()
         val cover = if (ad) null else song?.coverUri ?: st?.coverUri?.value
         val radioStation = com.music.spotui.radio.RadioPlayer.current()
-        val isRadioNow = radioStation != null
+        val localCur = if (LocalPlayer.active.value && !routing) LocalPlayer.current() else null
+        val isYtLiveNow = localCur != null &&
+            com.music.spotui.video.YouTubeStreamPlayback.isVideoItem(localCur.uri) &&
+            !isBuffering && isPlaying() && getDuration() <= 0L
+        val isRadioNow = radioStation != null || localCur?.isRadio == true || isYtLiveNow
         val isBookNow = !ad && !isRadioNow && isAudiobook
         val autoMediaType = when {
             isRadioNow -> app.myspoti.host.android.AutoMediaType.LIVE_RADIO
@@ -1052,7 +1057,8 @@ object SongPlayer {
         val epNow = uri.startsWith("spotify:episode:") || uri.startsWith("spotify:chapter:")
         if (epNow && lastAppliedEpisodeSpeedUri != uri) {
             lastAppliedEpisodeSpeedUri = uri
-            val savedEpSpeed = loadSavedPodcastSpeed()
+            val isBookNow = com.music.spotui.data.local.SpokenWordClassifier.isAudiobook(uri = uri, spotifyId = s.contextUri.orEmpty())
+            val savedEpSpeed = com.music.spotui.ui.components.SpokenSpeedPrefs.get(isBookNow).toDouble()
             if (kotlin.math.abs(savedEpSpeed - 1.0) >= 0.02 && kotlin.math.abs(reportedSpeed - savedEpSpeed) >= 0.02) {
                 _speed.value = savedEpSpeed
                 speedWanted = savedEpSpeed
@@ -1331,24 +1337,54 @@ object SongPlayer {
 
     // ── Listen history (in-app recap) ──
     private var listenKey = ""
+    private var listenStartAtMs = 0L
     private var listenSong: SongsModel? = null
     private var listenSource = com.music.spotui.data.local.ListenHistory.Source.SPOTIFY
     private var listenPlayedMs = 0L
     private var listenTickAt = 0L
     private var listenWasPlaying = false
+    private var listenLastFlushAtElapsed = 0L
+    private const val LISTEN_HEARTBEAT_MS = 30_000L
+
+    private fun flushListen() {
+        val s = listenSong ?: return
+        if (listenPlayedMs >= com.music.spotui.data.local.ListenHistory.MIN_PLAYED_MS && listenKey.isNotBlank()) {
+            val at = if (listenStartAtMs > 0L) listenStartAtMs else System.currentTimeMillis()
+            com.music.spotui.data.local.ListenHistory.record(
+                com.music.spotui.data.local.ListenHistory.Listen(
+                    atMs = at,
+                    key = listenKey,
+                    title = s.title,
+                    artist = s.singer,
+                    album = s.album,
+                    cover = s.coverUri,
+                    playedMs = listenPlayedMs,
+                    source = listenSource,
+                    artists = com.music.spotui.data.local.ListenHistory.artistsOf(s.singer, s.artistIds),
+                )
+            )
+        }
+    }
 
     /** Adds the time played since the last call; a new [key] closes the previous listen. */
     private fun trackListen(key: String, song: SongsModel?, source: com.music.spotui.data.local.ListenHistory.Source, isPlaying: Boolean) {
         val now = SystemClock.elapsedRealtime()
         if (listenWasPlaying && listenTickAt > 0) listenPlayedMs += now - listenTickAt
         if (key != listenKey) {
-            listenSong?.let { s ->
-                com.music.spotui.data.local.ListenHistory.record(com.music.spotui.data.local.ListenHistory.Listen(
-                    System.currentTimeMillis(), listenKey, s.title, s.singer, s.album, s.coverUri, listenPlayedMs, listenSource,
-                    com.music.spotui.data.local.ListenHistory.artistsOf(s.singer, s.artistIds),
-                ))
-            }
-            listenKey = key; listenSong = song; listenSource = source; listenPlayedMs = 0
+            flushListen()
+            listenKey = key
+            listenStartAtMs = System.currentTimeMillis()
+            listenSong = song
+            listenSource = source
+            listenPlayedMs = 0L
+            listenLastFlushAtElapsed = 0L
+        } else if (
+            listenWasPlaying &&
+            listenPlayedMs >= com.music.spotui.data.local.ListenHistory.MIN_PLAYED_MS &&
+            (listenLastFlushAtElapsed == 0L || now - listenLastFlushAtElapsed >= LISTEN_HEARTBEAT_MS)
+        ) {
+            flushListen()
+            listenLastFlushAtElapsed = now
         }
         listenTickAt = now
         listenWasPlaying = isPlaying
@@ -3095,6 +3131,9 @@ object SongPlayer {
             Graph.app.getSharedPreferences("myspoti_prefs", Context.MODE_PRIVATE)
                 .edit().putFloat(PODCAST_SPEED_PREF, clamped.toFloat()).apply()
         }
+        if (isAudiobook || isEpisode) {
+            com.music.spotui.ui.components.SpokenSpeedPrefs.persistOnly(Graph.app, isAudiobook, clamped.toFloat())
+        }
         LocalPlayer.setEpisodeSpeed(clamped.toFloat())
         if ((!LocalPlayer.active.value && !restoredLocal) || routing) {
             command { api.player.setSpeed(clamped) }
@@ -3145,21 +3184,25 @@ object SongPlayer {
      * What plays is a podcast episode: the player shows its own controls (30-second-free
      * skips, speed, no shuffle), not the music ones.
      */
-    val isEpisode: Boolean get() = _nowPlaying.value.uri.startsWith("spotify:episode:") || _nowPlaying.value.uri.startsWith("spotify:chapter:")
+    val isEpisode: Boolean get() = !isAudiobook &&
+        (com.music.spotui.data.local.SpokenWordClassifier.isPodcast(uri = _nowPlaying.value.uri, spotifyId = _nowPlaying.value.contextUri) ||
+        (LocalPlayer.active.value && !routing && LocalPlayer.current()?.let { com.music.spotui.data.local.SpokenWordClassifier.isPodcast(uri = it.uri.toString(), speechFlag = it.speech) } == true))
 
     /** What plays is spoken word (a Spotify episode or audiobook chapter, a downloaded episode, or a local audiobook/podcast). */
-    val isSpeech: Boolean get() = isEpisode ||
+    val isSpeech: Boolean get() = isEpisode || isAudiobook ||
         (LocalPlayer.active.value && !routing && LocalPlayer.current()?.speech == true) ||
         (restoredLocal && restoredSpeech)
 
     /** True when playing an audiobook (local, public-domain/open, or Spotify audiobook chapter). */
     val isAudiobook: Boolean get() {
         val np = _nowPlaying.value
-        if (np.contextUri.startsWith(com.music.spotui.data.local.LocalAudiobookProgress.CONTEXT_PREFIX)) return true
-        if (np.uri.startsWith("spotify:chapter:") || np.contextUri.startsWith("spotify:audiobook:")) return true
-        if (LocalPlayer.active.value && !routing && LocalPlayer.current()?.isAudiobook == true) return true
+        if (com.music.spotui.data.local.SpokenWordClassifier.isAudiobook(uri = np.uri, spotifyId = np.contextUri)) return true
+        if (LocalPlayer.active.value && !routing) {
+            val cur = LocalPlayer.current()
+            if (cur != null && com.music.spotui.data.local.SpokenWordClassifier.isAudiobook(uri = cur.uri.toString(), isAudiobookFlag = cur.isAudiobook)) return true
+        }
         val norm = com.music.spotui.data.preferences.PodcastPrefs.normalizedEpisodeUrl(np.uri)
-        return contextRegistry[norm]?.startsWith("spotify:audiobook:") == true
+        return contextRegistry[norm]?.let { com.music.spotui.data.local.SpokenWordClassifier.isAudiobook(uri = it) } == true
     }
 
     /** Returns the [com.music.spotui.data.local.LocalAudiobookProgress] bookId for the currently playing audiobook, or null. */
@@ -4485,8 +4528,9 @@ object SongPlayer {
             if (songChanged) refreshCurrentLiked()
             com.music.spotui.extensions.Extensions.mirrorTick(isPlaying, uri)
             AccountSync.onLocal(t, isPlaying, pos, dur)
+            val isYtLive = (ytVideoId.isNotBlank() || com.music.spotui.video.YouTubeStreamPlayback.isVideoItem(t.uri)) && dur <= 0L
             val source = when {
-                t.isRadio -> com.music.spotui.data.local.ListenHistory.Source.RADIO
+                t.isRadio || isYtLive -> com.music.spotui.data.local.ListenHistory.Source.RADIO
                 ytVideoId.isNotBlank() || com.music.spotui.video.YouTubeStreamPlayback.isVideoItem(t.uri) ->
                     com.music.spotui.data.local.ListenHistory.Source.YOUTUBE
                 t.isAudiobook -> com.music.spotui.data.local.ListenHistory.Source.AUDIOBOOK
@@ -4494,7 +4538,13 @@ object SongPlayer {
                 t.uri.scheme == "file" -> com.music.spotui.data.local.ListenHistory.Source.DOWNLOAD
                 else -> com.music.spotui.data.local.ListenHistory.Source.LOCAL
             }
-            trackListen("local:${t.id}", song, source, isPlaying)
+            val ytLiveStation = com.music.spotui.radio.RadioPlayer.current()?.takeIf { it.isYouTubeLive }
+            val listenKey = if (ytLiveStation != null) {
+                com.music.spotui.radio.YouTubeLiveStations.listenKeyFor(ytLiveStation.youtubeVideoId)
+            } else {
+                "local:${t.id}"
+            }
+            trackListen(listenKey, song, source, isPlaying)
             // An extension's stream, download, or local device track: kept as the latest session track
             // so offline notifications/restores never revert to an earlier Spotify track.
             val persistUri = likeUri ?: "local:${t.id}"

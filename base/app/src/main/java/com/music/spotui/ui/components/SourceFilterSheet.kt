@@ -226,9 +226,9 @@ private fun SourceToggleRow(
     }
 }
 
-enum class BadgeKind { SPOTIFY, YOUTUBE, LIVE_RADIO, LIBRIVOX, LOCAL, OFFLINE }
+enum class BadgeKind { SPOTIFY, YOUTUBE, LIVE_RADIO, YT_LIVE, LIBRIVOX, LOCAL, OFFLINE }
 
-/** Compact uppercase pill distinguishing Spotify, YouTube, Live Radio, Local File, and Offline/Cached. */
+/** Compact uppercase pill distinguishing Spotify, YouTube, Live Radio, YT Live, Local File, and Offline/Cached. */
 @Composable
 fun CompactSourceBadge(
     kind: BadgeKind,
@@ -238,6 +238,7 @@ fun CompactSourceBadge(
         BadgeKind.SPOTIFY -> Triple(R.string.aa_badge_spotify, Color(0xFF86EFAC), Color(0x4D22C55E))
         BadgeKind.YOUTUBE -> Triple(R.string.aa_badge_youtube, Color(0xFFFCA5A5), Color(0x4DEF4444))
         BadgeKind.LIVE_RADIO -> Triple(R.string.aa_badge_live_radio, Color(0xFF7DD3FC), Color(0x5738BDF8))
+        BadgeKind.YT_LIVE -> Triple(R.string.aa_badge_yt_live, Color(0xFFFCA5A5), Color(0x73EF4444))
         BadgeKind.LIBRIVOX -> Triple(R.string.aa_badge_librivox, Color(0xFFA7F3D0), Color(0x4D10B981))
         BadgeKind.LOCAL -> Triple(R.string.aa_badge_local, Color(0xFFFCD34D), Color(0x4DF59E0B))
         BadgeKind.OFFLINE -> Triple(R.string.aa_badge_offline, Color(0xFFC4B5FD), Color(0x47C4B5FD))

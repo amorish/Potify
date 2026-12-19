@@ -143,7 +143,7 @@ object EpisodeListQueue {
     @Volatile private var expectedUri: String = ""
     @Volatile private var sawPlayingCurrent: Boolean = false
     @Volatile private var lastAdvancedKey: String = ""
-    internal var playStarter: (String, List<SongsModel>) -> Unit = { arg, items ->
+    private val defaultPlayStarter: (String, List<SongsModel>) -> Unit = { arg, items ->
         SongPlayer.playSong(
             arg,
             songs = items,
@@ -151,6 +151,7 @@ object EpisodeListQueue {
             alone = true,
         )
     }
+    internal var playStarter: (String, List<SongsModel>) -> Unit = defaultPlayStarter
 
     val active: Boolean get() = plan != null
 
@@ -164,8 +165,10 @@ object EpisodeListQueue {
         excludePlayed: ((SongsModel) -> Boolean)? = null,
     ) {
         val picked = episodes.getOrNull(startIndex) ?: return
+        if (com.music.spotui.data.local.SpokenWordClassifier.isAudiobook(picked)) return
         val playable = episodes.filterIndexed { idx, item ->
             item.url.isNotBlank() &&
+                !com.music.spotui.data.local.SpokenWordClassifier.isAudiobook(item) &&
                 (excludePlayed == null || idx == startIndex || !excludePlayed(item))
         }
         if (playable.isEmpty()) return
@@ -341,7 +344,19 @@ object EpisodeListQueue {
                 songIndex = p.index,
                 album = entry.album,
             )
-            playStarter(playArgOf(entry), p.items())
+            val pos = com.music.spotui.data.preferences.PodcastPrefs.effectivePositionMs(entry).takeIf { it > 0L }
+            val starter = playStarter
+            if (starter !== defaultPlayStarter) {
+                starter(playArgOf(entry), p.items())
+            } else {
+                SongPlayer.playSong(
+                    playArgOf(entry),
+                    songs = p.items(),
+                    positionMs = pos,
+                    askExtensions = false,
+                    alone = true,
+                )
+            }
             SongPlayer.publishEpisodeQueue()
         } finally {
             dispatching = false

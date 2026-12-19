@@ -442,14 +442,20 @@ fun PlayerScreen(navController: NavController) {
     var mediaReady by remember { mutableStateOf(false) }
     LaunchedEffect(settled) { if (settled) mediaReady = true }
     val carConnected by com.music.spotui.data.preferences.AndroidAutoPrefs.carConnected.collectAsStateWithLifecycle()
+    val ytLiveStation = if (radioActive) com.music.spotui.radio.RadioPlayer.current()?.takeIf { it.isYouTubeLive } else null
+    val ytLiveActive = ytLiveStation != null
     LaunchedEffect(carConnected) {
         if (carConnected && mediaMode != com.music.spotui.ui.components.NowPlayingMediaMode.ART) {
             mediaMode = com.music.spotui.ui.components.NowPlayingMediaMode.ART
             mv.setOn(false)
         }
+        if (carConnected && com.music.spotui.radio.RadioPlayer.videoModeEnabled.value) {
+            com.music.spotui.radio.RadioPlayer.videoModeEnabled.value = false
+        }
     }
+    val showYtLiveVideo = !carConnected && ytLiveActive && com.music.spotui.radio.RadioPlayer.videoModeEnabled.value && !showLyrics && !mv.fullscreen.value
     val showVideo = !carConnected && videoOn && mediaMode == com.music.spotui.ui.components.NowPlayingMediaMode.VIDEO && !showLyrics && !mv.fullscreen.value && mediaReady
-    val showBehindVideo = !carConnected && videoOn && mediaMode == com.music.spotui.ui.components.NowPlayingMediaMode.BEHIND && !showLyrics && !mv.fullscreen.value && mediaReady
+    val showBehindVideo = !carConnected && !ytLiveActive && videoOn && mediaMode == com.music.spotui.ui.components.NowPlayingMediaMode.BEHIND && !showLyrics && !mv.fullscreen.value && mediaReady
     LaunchedEffect(songId, showVideo) {
         if (!showVideo && artworkPagerState.currentPage != 1) {
             artworkSwiped = false
@@ -640,7 +646,34 @@ fun PlayerScreen(navController: NavController) {
                     }
                 }
             }) {
-            if (showVideo) Box(
+            if (showYtLiveVideo) Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                // Single-player live broadcast surface: reuses LocalPlayer's active ExoPlayer (zero double audio).
+                androidx.compose.ui.viewinterop.AndroidView(
+                    factory = { ctx ->
+                        androidx.media3.ui.PlayerView(ctx).apply {
+                            useController = false
+                            setShowBuffering(androidx.media3.ui.PlayerView.SHOW_BUFFERING_NEVER)
+                            setArtworkDisplayMode(androidx.media3.ui.PlayerView.ARTWORK_DISPLAY_MODE_OFF)
+                            resizeMode = androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT
+                            com.music.spotui.di.LocalPlayer.bindVideoView(this)
+                        }
+                    },
+                    update = { view ->
+                        com.music.spotui.di.LocalPlayer.bindVideoView(view)
+                    },
+                    onRelease = { view ->
+                        com.music.spotui.di.LocalPlayer.unbindVideoView(view)
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(16f / 9f)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color.Black),
+                )
+            } else if (showVideo) Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier.fillMaxSize(),
             ) {
@@ -809,8 +842,34 @@ fun PlayerScreen(navController: NavController) {
                     modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 12.dp),
                 )
             }
-            // 3-mode Art | Behind | Video switcher whenever the item has an associated video.
-            if (!immersive && (videoReady || videoOn) && !pillAboveTitle) {
+            // 2-mode Art | Video switcher for YouTube 24/7 Live Stations (no Behind muted-sync on single live stream).
+            if (!immersive && ytLiveActive && !carConnected) {
+                val ytVideoOn = com.music.spotui.radio.RadioPlayer.videoModeEnabled.value
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 28.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(Color.Black.copy(alpha = 0.6f))
+                        .padding(3.dp),
+                ) {
+                    listOf(false to R.string.aa_yt_live_mode_art, true to R.string.aa_yt_live_mode_video).forEach { (isVid, labelRes) ->
+                        val selected = ytVideoOn == isVid
+                        Text(
+                            text = stringResource(labelRes),
+                            color = if (selected) Color.Black else Color.White,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(if (selected) Color.White else Color.Transparent)
+                                .clickable { com.music.spotui.radio.RadioPlayer.videoModeEnabled.value = isVid }
+                                .padding(horizontal = 14.dp, vertical = 6.dp),
+                        )
+                    }
+                }
+            } else if (!immersive && (videoReady || videoOn) && !pillAboveTitle) {
                 com.music.spotui.ui.components.MediaModeSwitcher(
                     mode = mediaMode,
                     onSelect = { next ->
@@ -957,6 +1016,44 @@ fun PlayerScreen(navController: NavController) {
 
                 com.music.spotui.ui.components.PlaybackSpeedNote(Color.White.copy(alpha = 0.8f), com.music.spotui.ui.theme.AppAccent,
                     Modifier.align(Alignment.CenterHorizontally).padding(top = 4.dp))
+                if (radioActive) {
+                    val rStatus = com.music.spotui.radio.RadioPlayer.streamStatus.value
+                    val rErr = com.music.spotui.radio.RadioPlayer.streamErrorMessage.value
+                    if (rStatus == com.music.spotui.radio.RadioPlayer.StreamStatus.ENDED ||
+                        rStatus == com.music.spotui.radio.RadioPlayer.StreamStatus.ERROR ||
+                        rStatus == com.music.spotui.radio.RadioPlayer.StreamStatus.RECONNECTING ||
+                        rStatus == com.music.spotui.radio.RadioPlayer.StreamStatus.CONNECTING
+                    ) {
+                        val isFail = rStatus == com.music.spotui.radio.RadioPlayer.StreamStatus.ENDED ||
+                            rStatus == com.music.spotui.radio.RadioPlayer.StreamStatus.ERROR
+                        val label = when (rStatus) {
+                            com.music.spotui.radio.RadioPlayer.StreamStatus.ENDED -> rErr.ifBlank { stringResource(R.string.aa_yt_live_status_ended) }
+                            com.music.spotui.radio.RadioPlayer.StreamStatus.ERROR -> rErr.ifBlank { stringResource(R.string.aa_radio_status_error) }
+                            com.music.spotui.radio.RadioPlayer.StreamStatus.RECONNECTING -> stringResource(R.string.aa_radio_status_reconnecting)
+                            else -> stringResource(R.string.aa_radio_status_connecting)
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 4.dp),
+                        ) {
+                            Text(label, color = if (isFail) Color(0xFFF15E6C) else com.music.spotui.ui.theme.AppAccent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            if (isFail) {
+                                Text(
+                                    stringResource(R.string.aa_yt_live_retry),
+                                    color = Color.White,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(50))
+                                        .background(Color.White.copy(alpha = 0.18f))
+                                        .clickable { com.music.spotui.radio.RadioPlayer.retryCurrent() }
+                                        .padding(horizontal = 10.dp, vertical = 3.dp),
+                                )
+                            }
+                        }
+                    }
+                }
                 PlayerFull(
                     songPlayingState,
                     playerViewModel,
@@ -965,6 +1062,7 @@ fun PlayerScreen(navController: NavController) {
                     repeat,
                     queueSongs,
                     compact = shortWindow,
+                    radioActive = radioActive,
                     onStepAnim = classicStepAnim,
                 )
 
@@ -1659,9 +1757,10 @@ fun PlayerFull(
     repeat: Boolean,
     queueSongs: List<SongsModel>,
     compact: Boolean = false,
+    radioActive: Boolean = false,
     onStepAnim: (Int) -> Unit = {},
 ) {
-    val smartOn = SmartShuffle.on.value != null && SmartShuffle.on.value == SongPlayer.nowPlaying.value.contextUri
+    val smartOn = !radioActive && SmartShuffle.on.value != null && SmartShuffle.on.value == SongPlayer.nowPlaying.value.contextUri
     val smartScope = androidx.compose.runtime.rememberCoroutineScope()
     val prevKickX = remember { androidx.compose.animation.core.Animatable(0f) }
     val nextKickX = remember { androidx.compose.animation.core.Animatable(0f) }
@@ -1683,7 +1782,8 @@ fun PlayerFull(
         Icon(
             modifier = Modifier
                 .size(com.music.spotui.ui.components.MinTouch)
-                .pressable {
+                .graphicsLayer { alpha = if (radioActive) 0.25f else 1f }
+                .then(if (radioActive) Modifier else Modifier.pressable {
                     // As in Spotify: off → shuffle → smart shuffle (playlists, Liked Songs) → off.
                     val ctx = SongPlayer.nowPlaying.value.contextUri
                     when {
@@ -1700,16 +1800,16 @@ fun PlayerFull(
                         }
                         else -> playerViewModel.updateShuffleState(!shuffle)
                     }
-                }
+                })
                 .wrapContentSize()
                 .size(28.dp)
                 .drawWithContent {
                     drawContent()
-                    if (shuffle || smartOn) drawCircle(com.music.spotui.ui.theme.AppAccent, radius = 2.dp.toPx(),
+                    if (!radioActive && (shuffle || smartOn)) drawCircle(com.music.spotui.ui.theme.AppAccent, radius = 2.dp.toPx(),
                         center = androidx.compose.ui.geometry.Offset(size.width / 2, size.height + 7.dp.toPx()))
                 }
             ,
-            tint = if (shuffle || smartOn){
+            tint = if (!radioActive && (shuffle || smartOn)){
                 com.music.spotui.ui.theme.AppAccent
             }
             else{
@@ -1804,15 +1904,14 @@ fun PlayerFull(
         Icon(
             modifier = Modifier
                 .size(com.music.spotui.ui.components.MinTouch)
-                .pressable {
+                .graphicsLayer { alpha = if (radioActive) 0.25f else 1f }
+                .then(if (radioActive) Modifier else Modifier.pressable {
                     SongPlayer.cycleRepeat()
-
-
-                }
+                })
                 .wrapContentSize()
                 .size(28.dp)
             ,
-            tint = if (repeat){
+            tint = if (!radioActive && repeat){
                 com.music.spotui.ui.theme.AppAccent
             }
             else{

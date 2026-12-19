@@ -18,10 +18,12 @@ import kotlinx.coroutines.delay
  * directory's answer to them, drawn by [LiveRadioScreen].
  */
 @Stable
-internal class LiveRadioState(query: String = "", genre: String = "") {
+internal class LiveRadioState(query: String = "", genre: String = "", ytLiveMode: Boolean = false) {
     var query by mutableStateOf(query)
     var genre by mutableStateOf(genre)
         private set
+    /** When true, searches YouTube 24/7 live broadcasts (e.g. artist "The Station" channels). */
+    var ytLiveMode by mutableStateOf(ytLiveMode)
     var genres by mutableStateOf<List<String>>(emptyList())
         private set
     var results by mutableStateOf<List<RadioStation>?>(null)
@@ -43,7 +45,7 @@ internal class LiveRadioState(query: String = "", genre: String = "") {
     private var showsRandom = false
 
     /** Nothing searched or picked: the favorites and the popular stations show. */
-    val browsing: Boolean get() = query.isBlank() && genre.isBlank()
+    val browsing: Boolean get() = query.isBlank() && genre.isBlank() && !ytLiveMode
 
     /** Pulled down: draws the suggestions again (a search or genre shown is asked again, with the same words). */
     fun refresh() {
@@ -53,8 +55,14 @@ internal class LiveRadioState(query: String = "", genre: String = "") {
 
     /** A genre chip tapped: picked (a search typed is cleared), or put down when it already was. */
     fun pick(tag: String) {
+        ytLiveMode = false
         genre = if (genre == tag) "" else tag
         query = ""
+    }
+
+    fun toggleYtLiveMode() {
+        ytLiveMode = !ytLiveMode
+        if (ytLiveMode) genre = ""
     }
 
     /** The genre chips; none when the directory does not answer (the stations' own ask says so). */
@@ -67,8 +75,24 @@ internal class LiveRadioState(query: String = "", genre: String = "") {
      * (a newer ask cancels this one: its caller is keyed on both).
      */
     suspend fun load() {
-        val q = query; val g = genre
+        val q = query; val g = genre; val yt = ytLiveMode
         error = false
+        if (yt) {
+            val effective = q.trim().ifBlank { "music 24/7 live station" }
+            if (q.isNotBlank()) delay(400)
+            loading = true
+            results = try {
+                com.music.spotui.radio.YouTubeLiveStations.searchLiveStations(effective)
+            } catch (_: Throwable) {
+                error = true
+                emptyList()
+            } finally {
+                loading = false
+                refreshing = false
+            }
+            showsRandom = false
+            return
+        }
         if (q.isBlank() && g.isBlank()) {
             // A new random draw of the directory every time the screen opens or is pulled down. What
             // showed before stays until the new one is there (and when it cannot be had, with the error said).
@@ -101,8 +125,8 @@ internal class LiveRadioState(query: String = "", genre: String = "") {
 
     companion object {
         val Saver = listSaver<LiveRadioState, String>(
-            save = { listOf(it.query, it.genre) },
-            restore = { LiveRadioState(it[0], it[1]) },
+            save = { listOf(it.query, it.genre, it.ytLiveMode.toString()) },
+            restore = { LiveRadioState(it[0], it[1], it.getOrNull(2) == "true") },
         )
     }
 }
@@ -112,7 +136,7 @@ internal class LiveRadioState(query: String = "", genre: String = "") {
 internal fun rememberLiveRadioState(): LiveRadioState {
     val state = rememberSaveable(saver = LiveRadioState.Saver) { LiveRadioState() }
     LaunchedEffect(Unit) { state.loadGenres() }
-    LaunchedEffect(state.query, state.genre, state.drawn) { state.load() }
+    LaunchedEffect(state.query, state.genre, state.ytLiveMode, state.drawn) { state.load() }
     return state
 }
 
@@ -126,9 +150,17 @@ internal fun announceShuffle(context: android.content.Context, result: com.music
     android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_SHORT).show()
 }
 
-/** A station's line under its name, either look: its country, first genre and bitrate. */
-fun stationSubtitle(station: RadioStation): String = listOfNotNull(
-    station.country.takeIf { it.isNotBlank() },
-    station.tags.firstOrNull()?.takeIf { it.isNotBlank() },
-    station.bitrateKbps.takeIf { it > 0 }?.let { "$it kbps" },
-).joinToString(" · ")
+/** A station's line under its name, either look: channel (for YT Live), country, first genre and bitrate. */
+fun stationSubtitle(station: RadioStation): String =
+    if (station.isYouTubeLive) {
+        listOfNotNull(
+            station.channelName.takeIf { it.isNotBlank() },
+            station.tags.firstOrNull()?.takeIf { it.isNotBlank() && it != station.channelName },
+        ).joinToString(" · ")
+    } else {
+        listOfNotNull(
+            station.country.takeIf { it.isNotBlank() },
+            station.tags.firstOrNull()?.takeIf { it.isNotBlank() },
+            station.bitrateKbps.takeIf { it > 0 }?.let { "$it kbps" },
+        ).joinToString(" · ")
+    }

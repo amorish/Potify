@@ -441,6 +441,26 @@ fun SumUpSearchScreen(
                 )
             }
         } else if (source == SearchSource.Radio) {
+            item(key = "radio-live-stations-toggle") {
+                val liveOnly = searchViewModel.radioLiveStationsOnly
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.aa_yt_live_discovery_chip),
+                        color = if (liveOnly) Color.White else AppText,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(if (liveOnly) Color(0xFFEF4444) else tone(0xFF2A2A2A))
+                            .pressable(0.95f) { searchViewModel.toggleRadioLiveStationsOnly() }
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                    )
+                }
+            }
             if (radioResults.isEmpty()) item {
                 SearchStatus(text, radioLoading, radioError) { searchViewModel.retry() }
             }
@@ -1426,13 +1446,24 @@ internal fun SearchRadioStationRow(
             val subtitle = com.music.spotui.radio.ui.stationSubtitle(station).ifBlank {
                 stringResource(R.string.live_radio_title)
             }
-            Text(
-                text = subtitle,
-                color = AppMuted,
-                fontSize = 12.sp,
-                maxLines = 1,
-                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                val badge = com.music.spotui.radio.YouTubeLiveStations.classifyBadge(station)
+                if (badge == com.music.spotui.ui.components.BadgeKind.YT_LIVE) {
+                    com.music.spotui.ui.components.CompactSourceBadge(com.music.spotui.ui.components.BadgeKind.YT_LIVE)
+                } else if (station.hls) {
+                    com.music.spotui.ui.components.CompactSourceBadge(com.music.spotui.ui.components.BadgeKind.LIVE_RADIO)
+                }
+                Text(
+                    text = subtitle,
+                    color = AppMuted,
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                )
+            }
         }
         Icon(
             painter = painterResource(if (fav) R.drawable.ic_favorite_filled else R.drawable.ic_favorite),

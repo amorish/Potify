@@ -460,7 +460,10 @@ class Api constructor(
     suspend fun getNewEpisodes(): List<SongsModel> {
         if (!ready()) return emptyList()
         newEpisodes?.let { (at, list) -> if (System.currentTimeMillis() - at < NEW_EPISODES_TTL_MS) return list }
-        val followed = getFollowedShows().filter { it.spotifyId.startsWith(SHOW_PREFIX) }
+        val followed = getFollowedShows().filter {
+            it.spotifyId.startsWith(SHOW_PREFIX) &&
+                com.music.spotui.data.local.SpokenWordClassifier.isPodcastShow(it.spotifyId, it.uri)
+        }
         val shows = followed.map { it.spotifyId.removePrefix(SHOW_PREFIX) }
         val publisherByShowId = followed.associate { entry ->
             entry.spotifyId.removePrefix(SHOW_PREFIX) to entry.subtitle.substringAfter(" • ", "").trim()
@@ -476,7 +479,7 @@ class Api constructor(
                 val pub = publisherByShowId[ep.showId].orEmpty()
                 if (pub.isNotBlank() && ep.publisher.isBlank()) ep.copy(publisher = pub) else ep
             }
-            .filter { !it.played && it.releaseDate.isNotBlank() }
+            .filter { !it.played && it.releaseDate.isNotBlank() && com.music.spotui.data.local.SpokenWordClassifier.isPodcastEpisode(it) }
             .sortedByDescending { it.releaseDate }.take(NEW_EPISODES_MAX)
         if (list.isNotEmpty()) newEpisodes = System.currentTimeMillis() to list
         return list

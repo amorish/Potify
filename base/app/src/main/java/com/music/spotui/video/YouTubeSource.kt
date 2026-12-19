@@ -93,6 +93,85 @@ object YouTubeSource {
         }
     }
 
+    /** Ensures NewPipeExtractor is initialized on the current locale (safe to call repeatedly). */
+    fun ensureReady() = init()
+
+    data class LiveSearchCandidate(
+        val videoId: String,
+        val title: String,
+        val channelName: String,
+        val thumbnailUrl: String,
+        val streamType: org.schabi.newpipe.extractor.stream.StreamType,
+    )
+
+    /**
+     * Searches YouTube for live broadcasts (filtering NewPipe results to [StreamType.LIVE_STREAM]
+     * or [StreamType.AUDIO_LIVE_STREAM]). Blocking; call off the main thread.
+     */
+    fun searchLiveBroadcasts(query: String, limit: Int = 20): List<LiveSearchCandidate> {
+        checkInterrupted()
+        init()
+        val ext = ServiceList.YouTube.getSearchExtractor(
+            query,
+            listOf(YoutubeSearchQueryHandlerFactory.VIDEOS),
+            "",
+        )
+        ext.fetchPage()
+        checkInterrupted()
+        return ext.initialPage.items
+            .filterIsInstance<StreamInfoItem>()
+            .filter {
+                it.streamType == org.schabi.newpipe.extractor.stream.StreamType.LIVE_STREAM ||
+                    it.streamType == org.schabi.newpipe.extractor.stream.StreamType.AUDIO_LIVE_STREAM
+            }
+            .mapNotNull { item ->
+                val vid = YouTubeUrlKey.videoId(item.url) ?: return@mapNotNull null
+                val thumb = item.thumbnails.maxByOrNull { it.width }?.url.orEmpty()
+                LiveSearchCandidate(
+                    videoId = vid,
+                    title = item.name.orEmpty().ifBlank { vid },
+                    channelName = item.uploaderName.orEmpty(),
+                    thumbnailUrl = thumb,
+                    streamType = item.streamType,
+                )
+            }
+            .distinctBy { it.videoId }
+            .take(limit)
+    }
+
+    /**
+     * Fetches items from a YouTube playlist URL via NewPipeExtractor (single page + up to 3 continuations).
+     * Blocking; call off the main thread.
+     */
+    fun playlistEntries(playlistUrl: String, maxItems: Int = 100): List<LiveSearchCandidate> {
+        checkInterrupted()
+        init()
+        val ext = ServiceList.YouTube.getPlaylistExtractor(playlistUrl)
+        ext.fetchPage()
+        val out = ArrayList<LiveSearchCandidate>()
+        var page = ext.initialPage
+        var hops = 0
+        while (out.size < maxItems) {
+            checkInterrupted()
+            for (item in page.items.filterIsInstance<StreamInfoItem>()) {
+                val vid = YouTubeUrlKey.videoId(item.url) ?: continue
+                val thumb = item.thumbnails.maxByOrNull { it.width }?.url.orEmpty()
+                out += LiveSearchCandidate(
+                    videoId = vid,
+                    title = item.name.orEmpty().ifBlank { vid },
+                    channelName = item.uploaderName.orEmpty(),
+                    thumbnailUrl = thumb,
+                    streamType = item.streamType,
+                )
+                if (out.size >= maxItems) break
+            }
+            if (!page.hasNextPage() || hops >= 3 || out.size >= maxItems) break
+            page = ext.getPage(page.nextPage)
+            hops++
+        }
+        return out.distinctBy { it.videoId }
+    }
+
     data class Hit(val url: String, val name: String, val uploader: String, val durationSec: Long)
 
     // "$" read as "s" in names: "Bu$hi" is the channel "BUSHI", "A$AP" is "ASAP".

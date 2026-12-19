@@ -99,6 +99,21 @@ class SearchViewModel constructor(
     private val _audiobookLoadingMore = MutableStateFlow(false)
     val audiobookLoadingMore: StateFlow<Boolean> = _audiobookLoadingMore
 
+    /** When true in Radio search mode, filters discovery to 24/7 YouTube Live broadcasts. */
+    var radioLiveStationsOnly by androidx.compose.runtime.mutableStateOf(false)
+        private set
+
+    fun toggleRadioLiveStationsOnly() {
+        radioLiveStationsOnly = !radioLiveStationsOnly
+        if (source == SearchSource.Radio && query.isNotBlank()) {
+            runSearch(query, immediate = true)
+        }
+    }
+
+    internal var ytLiveSearchProvider: suspend (String) -> List<RadioStation> = { trimmed ->
+        com.music.spotui.radio.YouTubeLiveStations.searchLiveStations(trimmed, limit = 25)
+    }
+
     internal var radioSearchProvider: suspend (String) -> List<RadioStation> = { trimmed ->
         val uuid = RadioBrowserApi.asStationUuid(trimmed)
         val byUuid = uuid?.let { RadioBrowserApi.byUuid(it).stations.takeIf { hits -> hits.isNotEmpty() } }
@@ -310,22 +325,23 @@ class SearchViewModel constructor(
                 _radioError.value = false
                 return
             }
-            val cachedRadio = RecentRadioSearches.get(query)
+            val cachedRadio = if (!radioLiveStationsOnly) RecentRadioSearches.get(query) else null
             if (cachedRadio != null) {
                 _radioResults.value = cachedRadio
                 _radioLoading.value = false
                 _radioError.value = false
                 return
             }
+            val liveOnly = radioLiveStationsOnly
             _radioLoading.value = true
             _radioError.value = false
             radioSearchJob = viewModelScope.launch(Dispatchers.IO) {
                 if (!immediate) delay(320)
                 val trimmed = query.trim()
                 try {
-                    val hits = radioSearchProvider(trimmed)
+                    val hits = if (liveOnly) ytLiveSearchProvider(trimmed) else radioSearchProvider(trimmed)
                     if (searchGeneration.get() != gen) return@launch
-                    if (hits.isNotEmpty()) RecentRadioSearches.put(query, hits)
+                    if (!liveOnly && hits.isNotEmpty()) RecentRadioSearches.put(query, hits)
                     _radioResults.value = hits
                     _radioError.value = false
                 } catch (e: CancellationException) {
