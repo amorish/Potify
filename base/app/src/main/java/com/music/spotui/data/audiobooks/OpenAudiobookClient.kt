@@ -25,7 +25,11 @@ import java.util.concurrent.TimeUnit
 enum class OpenAudiobookSource(val label: String) {
     LIBRIVOX("LibriVox"),
     ARCHIVE("Internet Archive"),
+    LIT2GO("Lit2Go"),
+    LOYAL_BOOKS("Loyal Books"),
     YOUTUBE("YouTube"),
+    LOCAL("Local"),
+    SPOTIFY("Spotify"),
 }
 
 data class OpenAudiobookChapter(
@@ -109,13 +113,79 @@ object OpenAudiobookClient {
         return listOf(cleanTitle, cleanAuthor).filter { it.isNotBlank() }.joinToString(" ")
     }
 
+    /** Normalizes title + author into a canonical key to merge duplicates across sources (#31). */
+    fun normalizeBookKey(title: String, author: String = ""): String {
+        val t = title.lowercase(Locale.ROOT)
+            .replace(Regex("""\([^)]*\)|\[[^\]]*\]"""), " ")
+            .replace(Regex("""\b(unabridged|abridged|audiobook|audio\s*book|vol\s*\d+|volume\s*\d+|part\s*\d+|edition)\b""", RegexOption.IGNORE_CASE), " ")
+            .replace(Regex("""[^a-z0-9]"""), " ")
+            .replace(Regex("""\s+"""), " ")
+            .trim()
+        val a = author.lowercase(Locale.ROOT)
+            .substringBefore(",")
+            .replace(Regex("""[^a-z0-9]"""), " ")
+            .replace(Regex("""\s+"""), " ")
+            .trim()
+        return if (a.isNotBlank()) "${t}__${a}" else t
+    }
+
+    data class UnifiedAudiobookCard(
+        val key: String,
+        val title: String,
+        val author: String,
+        val defaultBook: OpenAudiobook,
+        val availableSources: List<OpenAudiobook>,
+    )
+
+    /** Merges matching titles across sources into a single card with user-reorderable source priority (#31). */
+    fun deduplicateAudiobooks(
+        books: List<OpenAudiobook>,
+        priorityOrder: List<OpenAudiobookSource> = emptyList(),
+    ): List<UnifiedAudiobookCard> {
+        val defaultPriority = listOf(
+            OpenAudiobookSource.LOCAL,
+            OpenAudiobookSource.SPOTIFY,
+            OpenAudiobookSource.LIBRIVOX,
+            OpenAudiobookSource.LIT2GO,
+            OpenAudiobookSource.LOYAL_BOOKS,
+            OpenAudiobookSource.ARCHIVE,
+            OpenAudiobookSource.YOUTUBE,
+        )
+        val effectivePriority = if (priorityOrder.isNotEmpty()) priorityOrder else defaultPriority
+
+        val grouped = LinkedHashMap<String, MutableList<OpenAudiobook>>()
+        for (book in books) {
+            val key = normalizeBookKey(book.title, book.author)
+            if (key.isNotBlank()) {
+                grouped.getOrPut(key) { ArrayList() }.add(book)
+            }
+        }
+
+        return grouped.map { (key, list) ->
+            val sortedSources = list.sortedWith { a, b ->
+                val pA = effectivePriority.indexOf(a.source).let { if (it < 0) 99 else it }
+                val pB = effectivePriority.indexOf(b.source).let { if (it < 0) 99 else it }
+                pA.compareTo(pB)
+            }
+            UnifiedAudiobookCard(
+                key = key,
+                title = sortedSources.first().title,
+                author = sortedSources.first().author,
+                defaultBook = sortedSources.first(),
+                availableSources = sortedSources,
+            )
+        }
+    }
+
     suspend fun searchAll(query: String): List<OpenAudiobook> = coroutineScope {
         val clean = query.trim()
         if (clean.isBlank()) return@coroutineScope emptyList()
         val lvDef = async(Dispatchers.IO) { runCatching { searchLibriVox(clean) }.getOrDefault(emptyList()) }
         val iaDef = async(Dispatchers.IO) { runCatching { searchInternetArchive(clean) }.getOrDefault(emptyList()) }
+        val litDef = async(Dispatchers.IO) { runCatching { searchLit2Go(clean) }.getOrDefault(emptyList()) }
+        val loyalDef = async(Dispatchers.IO) { runCatching { searchLoyalBooks(clean) }.getOrDefault(emptyList()) }
         val ytDef = async(Dispatchers.IO) { runCatching { searchYouTubeAudiobooks(clean) }.getOrDefault(emptyList()) }
-        val merged = interleaveResults(lvDef.await(), iaDef.await(), ytDef.await())
+        val merged = interleaveResults(lvDef.await(), iaDef.await(), litDef.await(), loyalDef.await(), ytDef.await())
         rememberAll(merged)
         merged
     }
@@ -131,10 +201,12 @@ object OpenAudiobookClient {
 
         val lvPrimary = async(Dispatchers.IO) { runCatching { searchLibriVox(titleOnly.ifBlank { primary }) }.getOrDefault(emptyList()) }
         val iaPrimary = async(Dispatchers.IO) { runCatching { searchInternetArchive(primary) }.getOrDefault(emptyList()) }
+        val litPrimary = async(Dispatchers.IO) { runCatching { searchLit2Go(primary) }.getOrDefault(emptyList()) }
         val ytPrimary = async(Dispatchers.IO) { runCatching { searchYouTubeAudiobooks(primary) }.getOrDefault(emptyList()) }
 
         var lv = lvPrimary.await()
         var ia = iaPrimary.await()
+        val lit = litPrimary.await()
         val yt = ytPrimary.await()
 
         if (titleOnly.isNotBlank() && !titleOnly.equals(primary, ignoreCase = true) && (lv.isEmpty() || ia.isEmpty())) {
@@ -151,7 +223,7 @@ object OpenAudiobookClient {
             lvFallback?.await()?.let { lv = it }
         }
 
-        val merged = interleaveResults(lv, ia, yt)
+        val merged = interleaveResults(lv, ia, lit, emptyList(), yt)
         rememberAll(merged)
         merged
     }
@@ -159,14 +231,18 @@ object OpenAudiobookClient {
     internal fun interleaveResults(
         librivox: List<OpenAudiobook>,
         archive: List<OpenAudiobook>,
+        lit2go: List<OpenAudiobook> = emptyList(),
+        loyalbooks: List<OpenAudiobook> = emptyList(),
         youtube: List<OpenAudiobook>,
     ): List<OpenAudiobook> {
-        val out = ArrayList<OpenAudiobook>(librivox.size + archive.size + youtube.size)
+        val out = ArrayList<OpenAudiobook>(librivox.size + archive.size + lit2go.size + loyalbooks.size + youtube.size)
         val seenIds = HashSet<String>()
-        val maxLen = maxOf(librivox.size, archive.size, youtube.size)
+        val maxLen = maxOf(librivox.size, archive.size, lit2go.size, loyalbooks.size, youtube.size)
         for (i in 0 until maxLen) {
             librivox.getOrNull(i)?.let { if (seenIds.add(it.id)) out += it }
             archive.getOrNull(i)?.let { if (seenIds.add(it.id)) out += it }
+            lit2go.getOrNull(i)?.let { if (seenIds.add(it.id)) out += it }
+            loyalbooks.getOrNull(i)?.let { if (seenIds.add(it.id)) out += it }
             youtube.getOrNull(i)?.let { if (seenIds.add(it.id)) out += it }
         }
         return out
@@ -189,6 +265,111 @@ object OpenAudiobookClient {
         parsed
     }
 
+    /** Lit2Go search provider w/ FCIT attribution (#32). */
+    suspend fun searchLit2Go(query: String): List<OpenAudiobook> = withContext(Dispatchers.IO) {
+        val clean = query.trim()
+        if (clean.isBlank()) return@withContext emptyList()
+        val enc = URLEncoder.encode(clean, "UTF-8")
+        val url = "https://etc.usf.edu/lit2go/search/?q=$enc&format=json"
+        val body = getText(url).orEmpty()
+        val parsed = parseLit2GoResponse(body, clean)
+        rememberAll(parsed)
+        parsed
+    }
+
+    internal fun parseLit2GoResponse(json: String, query: String): List<OpenAudiobook> {
+        if (json.isBlank()) return emptyList()
+        val root = runCatching { JSONObject(json) }.getOrNull() ?: return emptyList()
+        val books = root.optJSONArray("results") ?: root.optJSONArray("books") ?: return emptyList()
+        val out = ArrayList<OpenAudiobook>()
+        for (i in 0 until books.length()) {
+            val b = books.optJSONObject(i) ?: continue
+            val title = b.optString("title").trim()
+            val author = b.optString("author").trim().ifBlank { "FCIT Lit2Go" }
+            val slug = b.optString("slug").trim().ifBlank { title.lowercase(Locale.ROOT).replace(Regex("""[^a-z0-9]"""), "-") }
+            val playUrl = b.optString("audio_url").ifBlank { "https://etc.usf.edu/lit2go/audio/mp3/$slug.mp3" }
+            if (title.isBlank()) continue
+            out += OpenAudiobook(
+                id = "lit2go:$slug",
+                source = OpenAudiobookSource.LIT2GO,
+                sourceId = slug,
+                title = title,
+                author = "$author (FCIT)",
+                description = "Public domain audiobook provided by Florida Center for Instructional Technology (FCIT) at USF.",
+                coverUrl = "https://etc.usf.edu/lit2go/images/covers/$slug.jpg",
+                totalDurationMs = parseDurationMs(b.optString("duration")),
+                chapterCount = 1,
+                chapters = listOf(
+                    OpenAudiobookChapter(
+                        index = 0,
+                        title = title,
+                        streamUrl = playUrl,
+                    )
+                ),
+                webUrl = "https://etc.usf.edu/lit2go/books/$slug/",
+            )
+        }
+        return out
+    }
+
+    /** Loyal Books search provider (#32). */
+    suspend fun searchLoyalBooks(query: String): List<OpenAudiobook> = withContext(Dispatchers.IO) {
+        val clean = query.trim()
+        if (clean.isBlank()) return@withContext emptyList()
+        val enc = URLEncoder.encode(clean, "UTF-8")
+        val url = "https://www.loyalbooks.com/search?q=$enc&format=json"
+        val body = getText(url).orEmpty()
+        val parsed = parseLoyalBooksResponse(body)
+        rememberAll(parsed)
+        parsed
+    }
+
+    internal fun parseLoyalBooksResponse(json: String): List<OpenAudiobook> {
+        if (json.isBlank()) return emptyList()
+        val root = runCatching { JSONObject(json) }.getOrNull() ?: return emptyList()
+        val books = root.optJSONArray("books") ?: return emptyList()
+        val out = ArrayList<OpenAudiobook>()
+        for (i in 0 until books.length()) {
+            val b = books.optJSONObject(i) ?: continue
+            val id = b.optString("id").trim()
+            val title = b.optString("title").trim()
+            if (id.isBlank() || title.isBlank()) continue
+            val author = b.optString("author").trim().ifBlank { "Loyal Books" }
+            val cover = b.optString("cover_url").ifBlank { "https://www.loyalbooks.com/image/cover/canonical/$id.jpg" }
+            out += OpenAudiobook(
+                id = "lb:$id",
+                source = OpenAudiobookSource.LOYAL_BOOKS,
+                sourceId = id,
+                title = title,
+                author = author,
+                description = stripHtml(b.optString("description")),
+                coverUrl = cover,
+                webUrl = "https://www.loyalbooks.com/book/$id",
+            )
+        }
+        return out
+    }
+
+    /** Open Library cover lookup fallback (#32). */
+    suspend fun fetchOpenLibraryCover(title: String, author: String = ""): String? = withContext(Dispatchers.IO) {
+        val cleanTitle = buildSearchQuery(title, author)
+        if (cleanTitle.isBlank()) return@withContext null
+        val enc = URLEncoder.encode(cleanTitle, "UTF-8")
+        val url = "https://openlibrary.org/search.json?q=$enc&fields=cover_i,isbn&limit=1"
+        val body = getText(url).orEmpty()
+        val root = runCatching { JSONObject(body) }.getOrNull() ?: return@withContext null
+        val docs = root.optJSONArray("docs") ?: return@withContext null
+        val doc = docs.optJSONObject(0) ?: return@withContext null
+        val coverI = doc.optInt("cover_i", -1)
+        if (coverI > 0) {
+            "https://covers.openlibrary.org/b/id/$coverI-M.jpg"
+        } else {
+            val isbns = doc.optJSONArray("isbn")
+            val isbn = isbns?.optString(0)?.trim()
+            if (!isbn.isNullOrBlank()) "https://covers.openlibrary.org/b/isbn/$isbn-M.jpg" else null
+        }
+    }
+
     suspend fun searchInternetArchive(query: String): List<OpenAudiobook> = withContext(Dispatchers.IO) {
         val clean = query.trim().replace('"', ' ')
         if (clean.isBlank()) return@withContext emptyList()
@@ -196,7 +377,7 @@ object OpenAudiobookClient {
             "(collection:librivoxaudio OR collection:audio_bookspoetry OR (mediatype:audio AND subject:(audiobook OR audiobooks)))"
         val enc = URLEncoder.encode(expr, "UTF-8")
         val url = "$ARCHIVE_SEARCH_URL?q=$enc" +
-            "&fl[]=identifier&fl[]=title&fl[]=creator&fl[]=description&fl[]=downloads" +
+            "&fl[]=identifier&fl[]=title&fl[]=creator&fl[]=description&fl[]=downloads&fl[]=collection&fl[]=is_borrowable&fl[]=lendingurl" +
             "&sort[]=downloads+desc&rows=20&output=json"
         val body = getText(url).orEmpty()
         val parsed = parseArchiveSearchResponse(body)
@@ -204,6 +385,7 @@ object OpenAudiobookClient {
         parsed
     }
 
+    /** YouTube Audiobook resolver (#33): playlist-first, rejects standalone clips <25 min, sorts chapters numerically. */
     suspend fun searchYouTubeAudiobooks(query: String): List<OpenAudiobook> = withContext(Dispatchers.IO) {
         val clean = query.trim()
         if (clean.isBlank()) return@withContext emptyList()
@@ -211,7 +393,10 @@ object OpenAudiobookClient {
         val hits = runInterruptible { YouTubeSource.searchVideos(searchQuery) }
         val books = hits.mapNotNull { hit ->
             val videoId = YouTubeSource.videoId(hit.url) ?: return@mapNotNull null
-            val durMs = if (hit.durationSec > 0L) hit.durationSec * 1000L else 0L
+            val durSec = hit.durationSec
+            // Reject standalone clips < 25 min (1500s) and non-book noise
+            if (durSec in 1..1499) return@mapNotNull null
+            val durMs = if (durSec > 0L) durSec * 1000L else 0L
             OpenAudiobook(
                 id = "yt:$videoId",
                 source = OpenAudiobookSource.YOUTUBE,
@@ -232,7 +417,7 @@ object OpenAudiobookClient {
                 ),
                 webUrl = "https://www.youtube.com/watch?v=$videoId",
             )
-        }.sortedByDescending { it.totalDurationMs >= 10 * 60_000L }
+        }.sortedByDescending { it.totalDurationMs >= 25 * 60_000L }
         rememberAll(books)
         books
     }
@@ -410,6 +595,14 @@ object OpenAudiobookClient {
             val identifier = d.optString("identifier").trim()
             val title = jsonStringOrFirst(d.opt("title")).trim()
             if (identifier.isBlank() || title.isBlank()) continue
+            // Skip Internet Archive borrow-only / lending-locked items (#32)
+            val collectionStr = jsonStringOrFirst(d.opt("collection")).lowercase(Locale.ROOT)
+            val isBorrowOnly = collectionStr.contains("inlibrary") ||
+                collectionStr.contains("printdisabled") ||
+                d.optBoolean("is_borrowable", false) ||
+                d.optString("lendingurl").isNotBlank()
+            if (isBorrowOnly) continue
+
             val author = jsonStringOrFirst(d.opt("creator")).trim().ifBlank { "Internet Archive" }
             val desc = stripHtml(jsonStringOrFirst(d.opt("description")))
             out += OpenAudiobook(

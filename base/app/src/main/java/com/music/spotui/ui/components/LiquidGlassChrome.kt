@@ -76,25 +76,38 @@ fun Modifier.liquidGlassChrome(
 /** Cosmetic Liquid Glass pill chrome matching HTML `.pill-active` / `.pill-inactive`. */
 @Composable
 fun Modifier.liquidGlassPill(
-    active: Boolean,
+    active: Boolean = false,
     shape: Shape = RoundedCornerShape(50),
-    enabled: Boolean = AudioauraThemePref.isLiquidGlassActive,
+    enabled: Boolean = true,
 ): Modifier {
     if (!enabled) return this
     val fill = if (active) {
         Brush.linearGradient(
-            listOf(Color.White.copy(alpha = 0.28f), Color.White.copy(alpha = 0.14f)),
+            listOf(
+                Color.White.copy(alpha = 0.38f),
+                Color.White.copy(alpha = 0.20f),
+                Color.White.copy(alpha = 0.28f),
+            ),
         )
     } else {
         Brush.linearGradient(
-            listOf(Color.White.copy(alpha = 0.09f), Color.White.copy(alpha = 0.07f)),
+            listOf(
+                Color.White.copy(alpha = 0.16f),
+                Color.White.copy(alpha = 0.08f),
+                Color.White.copy(alpha = 0.12f),
+            ),
         )
     }
-    val borderColor = Color.White.copy(alpha = if (active) 0.42f else 0.14f)
+    val borderBrush = Brush.verticalGradient(
+        listOf(
+            Color.White.copy(alpha = if (active) 0.75f else 0.36f),
+            Color.White.copy(alpha = if (active) 0.28f else 0.12f),
+        ),
+    )
     return this
         .clip(shape)
         .background(brush = fill, shape = shape)
-        .border(width = 1.dp, color = borderColor, shape = shape)
+        .border(width = 1.dp, brush = borderBrush, shape = shape)
 }
 
 object LiquidGlassNavHolder {

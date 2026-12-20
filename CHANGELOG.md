@@ -2,6 +2,13 @@
 
 Each release on GitHub shows its section below. The app shows it too when it offers the update. Every detail: [docs/CHANGELOG-full.md](docs/CHANGELOG-full.md).
 
+## 1.5.3
+
+- **Tier 5 Deep Implementation**: Unified cross-source audiobooks (`UnifiedAudiobookCard`) with title/author deduplication across Local, Spotify, LibriVox, Lit2Go (w/ FCIT attribution), Loyal Books, Internet Archive (excluding borrow-only), and YouTube (playlist-first, `>= 25 min` duration filter, numeric chapter sort).
+- **YouTube 24/7 Live Stations & Now Playing Video Modes**: Persisted `videoId` tracking, auto HLS/DASH manifest re-resolution, forced audio-only on Android Auto, minutes-only stats logging in `ListenLedgerDb`, and `Art | Behind | Video` mode switcher with Behind-the-Screen full-bleed muted video layer and Scrim Dim slider.
+- **Surfaces & Widget**: Pre-blurred colored artwork backdrop for responsive Glance home screen widget (<100KB memory-safe IPC limits), per-media type adaptive controls (Music, Podcast, Audiobook, Radio `LIVE` badge), native Media3 `MediaStyle` notification for One UI 8 Now Bar and Z Flip 4 cover screen, and opt-in Floating Dynamic Island Media Pill (`SYSTEM_ALERT_WINDOW`) auto-hiding on lock screen/AOD.
+- **SiriusXM Integration & Jam Session**: Direct in-app SiriusXM subscriber sign-in with managed proxy fallback (`https://sxm.audioaura.dev`), US/Canada region toggle, 75-90s cold-start wake state, conditional `SXM` badges, and `JamSessionManager` for Host/Guest room queue and play/pause/seek synchronization.
+
 ## 1.5.2
 
 - **Tier 4 Features & Settings Polish**: Centralized local audiobook detection in `SpokenWordClassifier`, added disk caching + `LIVE`/`CACHED`/`OFFLINE` badges and optional Keystore-encrypted BYO Genius token support for **About This Song** (with keyless fallback and Wikipedia REST v1 song summaries), wired hyperlinked Credits to Search and auto-dismissed sticky Lyrics on Live Radio.

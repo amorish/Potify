@@ -140,13 +140,11 @@ fun MediaModeSwitcher(
     modifier: Modifier = Modifier,
 ) {
     Row(
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
-            .clip(RoundedCornerShape(50))
-            .background(Color.Black.copy(alpha = 0.56f))
-            .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(50))
-            .padding(2.dp),
+            .liquidGlassPill(active = false)
+            .padding(3.dp),
     ) {
         listOf(
             NowPlayingMediaMode.ART to R.string.aa_np_mode_art,
@@ -156,15 +154,14 @@ fun MediaModeSwitcher(
             val active = item == mode
             Text(
                 text = stringResource(labelRes),
-                color = if (active) Color(0xFF0A0A0C) else Color.White.copy(alpha = 0.85f),
+                color = if (active) Color.White else Color.White.copy(alpha = 0.85f),
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
                 modifier = Modifier
-                    .clip(RoundedCornerShape(50))
-                    .background(if (active) Color.White else Color.Transparent)
+                    .liquidGlassPill(active = active)
                     .clickable { onSelect(item) }
-                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                    .padding(horizontal = 12.dp, vertical = 5.dp),
             )
         }
     }

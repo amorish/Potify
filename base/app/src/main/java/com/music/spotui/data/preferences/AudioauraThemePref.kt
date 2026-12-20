@@ -44,6 +44,7 @@ object AudioauraThemePref {
     private const val K_CUSTOM_COUNT = "custom_count"
     private const val K_COLOR_PREFIX = "custom_color_"
     private const val K_SCRIM_DIM = "behind_video_scrim_dim"
+    private const val K_FLOATING_PILL = "show_floating_media_pill"
 
     val PRESET_TIDAL_DARK = listOf("#FFFFFF", "#131316", "#38BDF8")
     val PRESET_SPOTIFY_DARK = listOf("#1ED760", "#181818", "#53E88B")
@@ -115,6 +116,9 @@ object AudioauraThemePref {
     var behindVideoScrimDim by mutableFloatStateOf(DEFAULT_SCRIM_DIM)
         private set
 
+    var showFloatingMediaPill by mutableStateOf(false)
+        private set
+
     var customColorCount by mutableIntStateOf(1)
         private set
 
@@ -137,6 +141,7 @@ object AudioauraThemePref {
         if (polarity == Polarity.LIGHT) darkMode = false
         glassTint = p.getFloat(K_GLASS_TINT, DEFAULT_GLASS_TINT).coerceIn(MIN_GLASS_TINT, MAX_GLASS_TINT)
         behindVideoScrimDim = p.getFloat(K_SCRIM_DIM, DEFAULT_SCRIM_DIM).coerceIn(0.25f, 0.90f)
+        showFloatingMediaPill = p.getBoolean(K_FLOATING_PILL, false)
         customColorCount = p.getInt(K_CUSTOM_COUNT, 1).coerceIn(1, 3)
         customHexColors = (0 until 3).map { idx ->
             normalizeHex(p.getString("$K_COLOR_PREFIX$idx", null)) ?: DEFAULT_COLORS[idx]
@@ -194,6 +199,12 @@ object AudioauraThemePref {
         val clamped = value.coerceIn(0.25f, 0.90f)
         behindVideoScrimDim = clamped
         prefs(context)?.edit()?.putFloat(K_SCRIM_DIM, clamped)?.apply()
+    }
+
+    fun setShowFloatingMediaPill(context: Context, enabled: Boolean) {
+        ensureLoaded()
+        showFloatingMediaPill = enabled
+        prefs(context)?.edit()?.putBoolean(K_FLOATING_PILL, enabled)?.apply()
     }
 
     fun setCustomColorCount(context: Context, count: Int) {

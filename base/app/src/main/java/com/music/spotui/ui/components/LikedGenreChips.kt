@@ -81,8 +81,7 @@ fun LikedFilterHeaderButton(
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
-            .clip(RoundedCornerShape(50))
-            .background(if (lit) SpotifyFilterBlue else tone(0xFF292929))
+            .liquidGlassPill(active = lit)
             .clickable(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 8.dp),
     ) {
@@ -166,14 +165,13 @@ fun LikedGenreChips(
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
-                    .clip(RoundedCornerShape(50))
-                    .background(if (isSelected) Color.White else SpotifyFilterBlue)
+                    .liquidGlassPill(active = isSelected)
                     .clickable { onSelect(if (isSelected) null else genre) }
                     .padding(horizontal = 16.dp, vertical = 8.dp),
             ) {
                 Text(
                     text = stringResource(genre.label),
-                    color = if (isSelected) Color.Black else Color.White,
+                    color = Color.White,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold,
                 )

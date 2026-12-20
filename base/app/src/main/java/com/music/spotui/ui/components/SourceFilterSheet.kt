@@ -226,25 +226,28 @@ private fun SourceToggleRow(
     }
 }
 
-enum class BadgeKind { SPOTIFY, YOUTUBE, LIVE_RADIO, YT_LIVE, LIBRIVOX, LOCAL, OFFLINE }
+enum class BadgeKind { SPOTIFY, YOUTUBE, LIVE_RADIO, YT_LIVE, LIBRIVOX, LIT2GO, LOYAL_BOOKS, SXM, LOCAL, OFFLINE }
 
-/** Compact uppercase pill distinguishing Spotify, YouTube, Live Radio, YT Live, Local File, and Offline/Cached. */
+/** Compact uppercase pill distinguishing Spotify, YouTube, Live Radio, YT Live, LibriVox, Lit2Go, Loyal Books, SXM, Local File, and Offline/Cached. */
 @Composable
 fun CompactSourceBadge(
     kind: BadgeKind,
     modifier: Modifier = Modifier,
 ) {
-    val (labelRes, fg, borderColor) = when (kind) {
-        BadgeKind.SPOTIFY -> Triple(R.string.aa_badge_spotify, Color(0xFF86EFAC), Color(0x4D22C55E))
-        BadgeKind.YOUTUBE -> Triple(R.string.aa_badge_youtube, Color(0xFFFCA5A5), Color(0x4DEF4444))
-        BadgeKind.LIVE_RADIO -> Triple(R.string.aa_badge_live_radio, Color(0xFF7DD3FC), Color(0x5738BDF8))
-        BadgeKind.YT_LIVE -> Triple(R.string.aa_badge_yt_live, Color(0xFFFCA5A5), Color(0x73EF4444))
-        BadgeKind.LIBRIVOX -> Triple(R.string.aa_badge_librivox, Color(0xFFA7F3D0), Color(0x4D10B981))
-        BadgeKind.LOCAL -> Triple(R.string.aa_badge_local, Color(0xFFFCD34D), Color(0x4DF59E0B))
-        BadgeKind.OFFLINE -> Triple(R.string.aa_badge_offline, Color(0xFFC4B5FD), Color(0x47C4B5FD))
+    val (labelText, fg, borderColor) = when (kind) {
+        BadgeKind.SPOTIFY -> Triple(stringResource(R.string.aa_badge_spotify), Color(0xFF86EFAC), Color(0x4D22C55E))
+        BadgeKind.YOUTUBE -> Triple(stringResource(R.string.aa_badge_youtube), Color(0xFFFCA5A5), Color(0x4DEF4444))
+        BadgeKind.LIVE_RADIO -> Triple(stringResource(R.string.aa_badge_live_radio), Color(0xFF7DD3FC), Color(0x5738BDF8))
+        BadgeKind.YT_LIVE -> Triple(stringResource(R.string.aa_badge_yt_live), Color(0xFFFCA5A5), Color(0x73EF4444))
+        BadgeKind.LIBRIVOX -> Triple(stringResource(R.string.aa_badge_librivox), Color(0xFFA7F3D0), Color(0x4D10B981))
+        BadgeKind.LIT2GO -> Triple("Lit2Go", Color(0xFFFDE68A), Color(0x4DF59E0B))
+        BadgeKind.LOYAL_BOOKS -> Triple("Loyal Books", Color(0xFFE9D5FF), Color(0x4DA855F7))
+        BadgeKind.SXM -> Triple("SXM", Color(0xFF93C5FD), Color(0x4D3B82F6))
+        BadgeKind.LOCAL -> Triple(stringResource(R.string.aa_badge_local), Color(0xFFFCD34D), Color(0x4DF59E0B))
+        BadgeKind.OFFLINE -> Triple(stringResource(R.string.aa_badge_offline), Color(0xFFC4B5FD), Color(0x47C4B5FD))
     }
     Text(
-        text = stringResource(labelRes).uppercase(),
+        text = labelText.uppercase(),
         color = fg,
         fontSize = 9.sp,
         lineHeight = 11.sp,
