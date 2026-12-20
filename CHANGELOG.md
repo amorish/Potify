@@ -2,7 +2,7 @@
 
 Each release on GitHub shows its section below. The app shows it too when it offers the update. Every detail: [docs/CHANGELOG-full.md](docs/CHANGELOG-full.md).
 
-## 1.5.3
+## 1.5.4
 
 - **Tier 5 Deep Implementation**: Unified cross-source audiobooks (`UnifiedAudiobookCard`) with title/author deduplication across Local, Spotify, LibriVox, Lit2Go (w/ FCIT attribution), Loyal Books, Internet Archive (excluding borrow-only), and YouTube (playlist-first, `>= 25 min` duration filter, numeric chapter sort).
 - **YouTube 24/7 Live Stations & Now Playing Video Modes**: Persisted `videoId` tracking, auto HLS/DASH manifest re-resolution, forced audio-only on Android Auto, minutes-only stats logging in `ListenLedgerDb`, and `Art | Behind | Video` mode switcher with Behind-the-Screen full-bleed muted video layer and Scrim Dim slider.
