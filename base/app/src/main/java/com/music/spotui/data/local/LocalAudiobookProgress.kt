@@ -22,6 +22,7 @@ data class LocalBookProgress(
     val durationMs: Long,
     val updatedAt: Long,
     val finished: Boolean = false,
+    val playbackSpeed: Float = 1.0f,
 )
 
 /** A user bookmark inside an audiobook chapter or timestamped stream. */
@@ -79,6 +80,7 @@ object LocalAudiobookProgress {
         positionMs: Long,
         durationMs: Long,
         finished: Boolean = false,
+        playbackSpeed: Float = getSpeed(bookId),
     ) {
         if (bookId.isBlank()) return
         val clampedPos = positionMs.coerceAtLeast(0L)
@@ -91,9 +93,34 @@ object LocalAudiobookProgress {
             durationMs = clampedDur,
             updatedAt = System.currentTimeMillis(),
             finished = finished,
+            playbackSpeed = playbackSpeed.coerceIn(0.25f, 4.0f),
         )
         update { progress[bookId] = entry }
     }
+
+    fun saveSpeed(bookId: String, speed: Float) {
+        if (bookId.isBlank()) return
+        val clampedSpeed = speed.coerceIn(0.25f, 4.0f)
+        update {
+            val existing = progress[bookId]
+            if (existing != null) {
+                progress[bookId] = existing.copy(playbackSpeed = clampedSpeed)
+            } else {
+                progress[bookId] = LocalBookProgress(
+                    bookId = bookId,
+                    chapterUri = "",
+                    chapterTitle = "",
+                    positionMs = 0L,
+                    durationMs = 0L,
+                    updatedAt = System.currentTimeMillis(),
+                    finished = false,
+                    playbackSpeed = clampedSpeed,
+                )
+            }
+        }
+    }
+
+    fun getSpeed(bookId: String): Float = progress[bookId]?.playbackSpeed ?: 1.0f
 
     fun markFinished(book: LocalAudiobook, finished: Boolean = true) {
         if (book.chapters.isEmpty()) return
@@ -130,6 +157,7 @@ object LocalAudiobookProgress {
                 durationMs = lastDurationMs.coerceAtLeast(0L),
                 updatedAt = System.currentTimeMillis(),
                 finished = true,
+                playbackSpeed = getSpeed(bookId),
             )
         } else {
             LocalBookProgress(
@@ -140,6 +168,7 @@ object LocalAudiobookProgress {
                 durationMs = firstDurationMs.coerceAtLeast(0L),
                 updatedAt = System.currentTimeMillis(),
                 finished = false,
+                playbackSpeed = getSpeed(bookId),
             )
         }
         update { progress[bookId] = entry }

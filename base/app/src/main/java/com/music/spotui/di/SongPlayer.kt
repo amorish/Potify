@@ -1676,6 +1676,16 @@ object SongPlayer {
             playYouTubeUrl(song, contextUri, songs)
             return
         }
+        // Live radio stations ("radio:<uuid>" / "audioaura:radio:<uuid>") route directly to RadioPlayer.
+        if (song.startsWith("radio:") || song.startsWith("audioaura:radio:") || song.startsWith("local-radio:")) {
+            val uuid = song.substringAfterLast(':')
+            val station = com.music.spotui.radio.RadioFavoritesStore.list().firstOrNull { it.stationUuid == uuid }
+                ?: com.music.spotui.radio.RadioCustomStreams.list().firstOrNull { it.stationUuid == uuid }
+            if (station != null) {
+                com.music.spotui.radio.RadioPlayer.play(station)
+                return
+            }
+        }
         // A song of another provider (the catalog's): played as its Spotify recording once found, alone.
         if (song.startsWith(com.music.spotui.data.catalog.CatalogRuntime.PLAY_PREFIX)) { playCatalogSong(song, context, askExtensions); return }
         val spoken = song.startsWith("episode:") || song.startsWith("chapter:")

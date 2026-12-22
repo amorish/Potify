@@ -166,4 +166,67 @@ class OpenAudiobookClientTest {
         assertTrue(OpenAudiobookClient.isOpenBookId("yt:dQw4w9WgXcQ"))
         assertFalse(OpenAudiobookClient.isOpenBookId("book:uuid-123"))
     }
+
+    @Test
+    fun spotifyAudiobookMirrorParsesWebAudiobooksListAndDetail() {
+        val listJson = """
+            {
+              "items": [
+                {
+                  "id": "7m1X8X8Z",
+                  "name": "Atomic Habits",
+                  "authors": [{ "name": "James Clear" }],
+                  "images": [{ "url": "https://i.scdn.co/image/ab67616d0000b2731234" }],
+                  "total_chapters": 20
+                }
+              ]
+            }
+        """.trimIndent()
+        val books = SpotifyAudiobookMirror.parseWebAudiobooksList(listJson)
+        assertEquals(1, books.size)
+        assertEquals("spotify:audiobook:7m1X8X8Z", books[0].id)
+        assertEquals(OpenAudiobookSource.SPOTIFY, books[0].source)
+        assertEquals("Atomic Habits", books[0].title)
+        assertEquals("James Clear", books[0].author)
+
+        val detailJson = """
+            {
+              "id": "7m1X8X8Z",
+              "name": "Atomic Habits",
+              "authors": [{ "name": "James Clear" }],
+              "images": [{ "url": "https://i.scdn.co/image/ab67616d0000b2731234" }],
+              "chapters": {
+                "items": [
+                  { "id": "ch01", "name": "Chapter 1", "duration_ms": 600000 },
+                  { "id": "ch02", "name": "Chapter 2", "duration_ms": 800000 }
+                ]
+              }
+            }
+        """.trimIndent()
+        val bookDetail = SpotifyAudiobookMirror.parseWebAudiobookDetail("7m1X8X8Z", detailJson)
+        assertEquals("spotify:audiobook:7m1X8X8Z", bookDetail?.id)
+        assertEquals(2, bookDetail?.chapters?.size)
+        assertEquals("spotify:chapter:ch01", bookDetail?.chapters?.get(0)?.streamUrl)
+        assertEquals(1_400_000L, bookDetail?.totalDurationMs)
+    }
+
+    @Test
+    fun ytMusicArtistClientParsesPlayerStreamingData() {
+        val playerJson = """
+            {
+              "streamingData": {
+                "adaptiveFormats": [
+                  { "mimeType": "audio/mp4; codecs=\"mp4a.40.2\"", "bitrate": 128000, "url": "https://rr1---sn.googlevideo.com/videoplayback?id=123" },
+                  { "mimeType": "audio/webm; codecs=\"opus\"", "bitrate": 160000, "url": "https://rr2---sn.googlevideo.com/videoplayback?id=123" },
+                  { "mimeType": "video/mp4", "bitrate": 1000000, "url": "https://rr3---sn.googlevideo.com/videoplayback?id=video" }
+                ]
+              }
+            }
+        """.trimIndent()
+        val streams = com.music.spotui.video.YtMusicArtistClient.parsePlayerStreamingData(playerJson)
+        assertEquals(2, streams.size)
+        assertEquals(160000, streams[0].bitrate)
+        assertEquals("audio/webm", streams[0].mimeType)
+        assertEquals("audio/mp4", streams[1].mimeType)
+    }
 }

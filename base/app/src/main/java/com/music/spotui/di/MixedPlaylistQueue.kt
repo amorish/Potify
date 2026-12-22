@@ -166,7 +166,8 @@ object MixedPlaylistQueue {
             val uri = if (s.isDeviceFile) s.url else "spotify:track:${s.spotifyTrackId}"
             SongPlayer.QueueItem(s, uri, "mixed:${p.index + 1 + offset}", "")
         }
-        return SongPlayer.EngineQueue(current = cur, queued = emptyList(), nextUp = nextItems)
+        val existingQueued = SongPlayer.engineQueue.value.queued
+        return SongPlayer.EngineQueue(current = cur, queued = existingQueued, nextUp = nextItems)
     }
 
     fun step(forward: Boolean): Boolean {

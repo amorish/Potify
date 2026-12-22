@@ -26,6 +26,26 @@ class DeckEq private constructor(private val dp: DynamicsProcessing) {
 
     fun neutral() = set(0.0, 0.0)
 
+    /**
+     * Calculates EQ attenuation curves for low and high bands during segue crossfading.
+     * [progress] ranges from 0.0 (start of transition) to 1.0 (end of transition).
+     * Returns Pair(lowDb, highDb).
+     */
+    fun calculateCrossoverEq(progress: Float, isOutgoingDeck: Boolean): Pair<Double, Double> {
+        val p = progress.coerceIn(0f, 1f)
+        return if (isOutgoingDeck) {
+            // Cut low frequencies faster in second half of segue to hand over bass to incoming track
+            val lowDb = if (p < 0.4f) 0.0 else (-30.0 * ((p - 0.4f) / 0.6f)).coerceIn(-30.0, 0.0)
+            val highDb = -12.0 * p
+            Pair(lowDb, highDb)
+        } else {
+            // Keep low frequencies cut in first half, opening up near mid point
+            val lowDb = if (p < 0.4f) -30.0 else (-30.0 * (1.0 - ((p - 0.4f) / 0.6f))).coerceIn(-30.0, 0.0)
+            val highDb = -12.0 * (1.0 - p)
+            Pair(lowDb, highDb)
+        }
+    }
+
     fun release() { runCatching { dp.release() } }
 
     companion object {

@@ -81,6 +81,24 @@ object YtMusicArtistClient {
     private val STATS_REGEX = Regex("""\b(?:views?|plays?|subscribers?|listeners?)\b""", RegexOption.IGNORE_CASE)
     private val BADGE_WORDS = setOf("song", "video", "single", "ep", "album", "playlist", "podcast", "episode", "•", "-", "|", "·")
 
+    @Volatile var customAuthCookies: String? = null
+    @Volatile var customAuthHeaders: Map<String, String> = emptyMap()
+
+    enum class ClientProfile(val clientName: String, val clientVersion: String, val userAgent: String) {
+        ANDROID_MUSIC("ANDROID_MUSIC", "7.26.51", "com.google.android.apps.youtube.music/7.26.51 (Linux; U; Android 14; gms)"),
+        IOS("IOS", "19.45.4", "com.google.ios.youtube/19.45.4 (iPhone16,2; U; CPU iOS 17_5 like Mac OS X; en_US)"),
+        TVHTML5("TVHTML5", "7.20250101.00.00", "Mozilla/5.0 (PlayStation; PlayStation 5/7.20) AppleWebKit/605.1.15 (KHTML, like Gecko) TV HTML5"),
+    }
+
+    data class PlayerAudioStream(
+        val url: String,
+        val mimeType: String,
+        val bitrate: Int,
+        val audioQuality: String = "",
+        val contentLength: Long = 0L,
+        val signatureCipher: String = "",
+    )
+
     private val artistCache = SingleFlightCache<String, YouTubeArtistBundle>(24, 10 * 60_000L)
 
     suspend fun searchArtists(query: String, limit: Int = 10): List<YouTubeArtistRef> = withContext(Dispatchers.IO) {
@@ -326,7 +344,7 @@ object YtMusicArtistClient {
     }
 
     private fun post(endpoint: String, body: JSONObject): String {
-        val req = Request.Builder()
+        val reqBuilder = Request.Builder()
             .url("$BASE_URL/$endpoint?prettyPrint=false")
             .post(body.toString().toRequestBody(JSON_MEDIA))
             .header("Content-Type", "application/json")
@@ -335,11 +353,79 @@ object YtMusicArtistClient {
             .header("Referer", "$ORIGIN/")
             .header("X-Youtube-Client-Name", CLIENT_NAME_ID)
             .header("X-Youtube-Client-Version", CLIENT_VERSION)
-            .build()
-        return InterruptibleHttp.read(YouTubeSource.http.newCall(req)) { res ->
+        
+        customAuthCookies?.takeIf { it.isNotBlank() }?.let { reqBuilder.header("Cookie", it) }
+        customAuthHeaders.forEach { (k, v) -> if (v.isNotBlank()) reqBuilder.header(k, v) }
+
+        return InterruptibleHttp.read(YouTubeSource.http.newCall(reqBuilder.build())) { res ->
             if (!res.isSuccessful) throw IOException("YTM $endpoint HTTP ${res.code}")
             res.body.string()
         }
+    }
+
+    suspend fun fetchPlayerAudioStreams(
+        videoId: String,
+        profile: ClientProfile = ClientProfile.ANDROID_MUSIC,
+    ): List<PlayerAudioStream> = withContext(Dispatchers.IO) {
+        val loc = Locale.getDefault()
+        val body = JSONObject().put(
+            "context", JSONObject().put(
+                "client", JSONObject()
+                    .put("clientName", profile.clientName)
+                    .put("clientVersion", profile.clientVersion)
+                    .put("hl", loc.language.ifBlank { "en" })
+                    .put("gl", loc.country.ifBlank { "US" })
+            )
+        ).put("videoId", videoId)
+            .put("playbackContext", JSONObject().put("contentPlaybackContext", JSONObject().put("html5Preference", "HTML5_PREFER_FORMAT_22")))
+
+        val reqBuilder = Request.Builder()
+            .url("$BASE_URL/player?prettyPrint=false")
+            .post(body.toString().toRequestBody(JSON_MEDIA))
+            .header("Content-Type", "application/json")
+            .header("User-Agent", profile.userAgent)
+            .header("Origin", ORIGIN)
+            .header("Referer", "$ORIGIN/")
+
+        customAuthCookies?.takeIf { it.isNotBlank() }?.let { reqBuilder.header("Cookie", it) }
+        customAuthHeaders.forEach { (k, v) -> if (v.isNotBlank()) reqBuilder.header(k, v) }
+
+        val jsonStr = InterruptibleHttp.read(YouTubeSource.http.newCall(reqBuilder.build())) { res ->
+            if (!res.isSuccessful) throw IOException("YTM player HTTP ${res.code}")
+            res.body.string()
+        }
+        parsePlayerStreamingData(jsonStr)
+    }
+
+    internal fun parsePlayerStreamingData(json: String): List<PlayerAudioStream> {
+        val root = runCatching { JSONObject(json) }.getOrNull() ?: return emptyList()
+        val streamingData = root.optJSONObject("streamingData") ?: return emptyList()
+        val formats = ArrayList<JSONObject>()
+        streamingData.optJSONArray("adaptiveFormats")?.let { arr ->
+            for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { formats.add(it) }
+        }
+        streamingData.optJSONArray("formats")?.let { arr ->
+            for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { formats.add(it) }
+        }
+        val out = ArrayList<PlayerAudioStream>()
+        for (fmt in formats) {
+            val mime = fmt.optString("mimeType", "")
+            if (!mime.startsWith("audio/")) continue
+            val url = fmt.optString("url", "")
+            val cipher = fmt.optString("signatureCipher", "").ifBlank { fmt.optString("cipher", "") }
+            if (url.isBlank() && cipher.isBlank()) continue
+            out.add(
+                PlayerAudioStream(
+                    url = url,
+                    mimeType = mime.substringBefore(';'),
+                    bitrate = fmt.optInt("bitrate", 0),
+                    audioQuality = fmt.optString("audioQuality", ""),
+                    contentLength = fmt.optLong("contentLength", 0L),
+                    signatureCipher = cipher,
+                )
+            )
+        }
+        return out.sortedByDescending { it.bitrate }
     }
 
     // ── Pure JSON Parsers (internal for JVM unit tests) ──

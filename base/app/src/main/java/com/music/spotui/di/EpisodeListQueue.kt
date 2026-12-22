@@ -197,9 +197,10 @@ object EpisodeListQueue {
         val nextItems = p.upcomingEntries().map { entry ->
             SongPlayer.QueueItem(entry.song, spotifyUriOf(entry.song), entry.uid, "")
         }
+        val existingQueued = SongPlayer.engineQueue.value.queued
         return SongPlayer.EngineQueue(
             current = cur,
-            queued = emptyList(),
+            queued = existingQueued,
             nextUp = nextItems,
             nextUpLabel = p.contextName,
         )

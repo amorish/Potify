@@ -304,6 +304,7 @@ class PlaybackService : MediaLibraryService() {
                 add(CMD_LIKE)
                 add(CMD_REPEAT)
                 add(CMD_BACK_15)
+                add(CMD_FORWARD_15)
                 add(CMD_FORWARD_30)
                 add(CMD_SPEED)
                 add(CMD_BOOKMARK)
@@ -510,6 +511,7 @@ class PlaybackService : MediaLibraryService() {
                     setRepeatMode(next)
                 }
                 ACTION_BACK_15 -> command("back 15s", wake = false) { skipBy(-15_000L) }
+                ACTION_FORWARD_15 -> command("forward 15s", wake = false) { skipBy(15_000L) }
                 ACTION_FORWARD_30 -> command("forward 30s", wake = false) { skipBy(30_000L) }
                 ACTION_SPEED -> {
                     val isBook = current?.mediaType == AutoMediaType.AUDIOBOOK
@@ -573,11 +575,14 @@ class PlaybackService : MediaLibraryService() {
             } else {
                 QueueSync.NONE
             }
-            val matchedIndex = if (matchedId != QueueSync.NONE) queue.indexOfFirst { it.id == matchedId } else -1
+            var matchedIndex = if (matchedId != QueueSync.NONE) queue.indexOfFirst { it.id == matchedId } else -1
+            if (matchedIndex < 0 && !isRadio && queue.isNotEmpty()) {
+                matchedIndex = if (activeQueueId >= 0) queue.indexOfFirst { it.id == activeQueueId }.coerceAtLeast(0) else 0
+            }
 
             // Always render the active item from NowPlayingInfo (carrying duration, album, content:// URI,
-            // and embedded artwork bytes). If the queue lags metadata, never masquerade as queue row 0.
-            val playlist = if (isRadio || queue.isEmpty() || matchedIndex < 0) {
+            // and embedded artwork bytes).
+            val playlist = if (isRadio || queue.isEmpty()) {
                 info?.let { listOf(buildPlaylistItem(it)) }.orEmpty()
             } else {
                 queue.mapIndexed { idx, entry ->
@@ -1135,6 +1140,7 @@ class PlaybackService : MediaLibraryService() {
         const val ACTION_SHUFFLE = "audioaura.action.SHUFFLE"
         const val ACTION_REPEAT = "audioaura.action.REPEAT"
         const val ACTION_BACK_15 = "audioaura.action.BACK_15"
+        const val ACTION_FORWARD_15 = "audioaura.action.FORWARD_15"
         const val ACTION_FORWARD_30 = "audioaura.action.FORWARD_30"
         const val ACTION_SPEED = "audioaura.action.SPEED"
         const val ACTION_BOOKMARK = "audioaura.action.BOOKMARK"
@@ -1144,6 +1150,7 @@ class PlaybackService : MediaLibraryService() {
         private val CMD_SHUFFLE = SessionCommand(ACTION_SHUFFLE, Bundle.EMPTY)
         private val CMD_REPEAT = SessionCommand(ACTION_REPEAT, Bundle.EMPTY)
         private val CMD_BACK_15 = SessionCommand(ACTION_BACK_15, Bundle.EMPTY)
+        private val CMD_FORWARD_15 = SessionCommand(ACTION_FORWARD_15, Bundle.EMPTY)
         private val CMD_FORWARD_30 = SessionCommand(ACTION_FORWARD_30, Bundle.EMPTY)
         private val CMD_SPEED = SessionCommand(ACTION_SPEED, Bundle.EMPTY)
         private val CMD_BOOKMARK = SessionCommand(ACTION_BOOKMARK, Bundle.EMPTY)
@@ -1152,7 +1159,7 @@ class PlaybackService : MediaLibraryService() {
         /** Pure button-slot spec for testing Android Auto dynamic transport slots per media type. */
         fun customActionOrder(mediaType: AutoMediaType): List<String> = when (mediaType) {
             AutoMediaType.MUSIC -> listOf(ACTION_SHUFFLE, ACTION_LIKE, ACTION_REPEAT)
-            AutoMediaType.PODCAST, AutoMediaType.AUDIOBOOK -> listOf(ACTION_BACK_15, ACTION_FORWARD_30, ACTION_SPEED, ACTION_BOOKMARK)
+            AutoMediaType.PODCAST, AutoMediaType.AUDIOBOOK -> listOf(ACTION_BACK_15, ACTION_FORWARD_15, ACTION_SPEED, ACTION_BOOKMARK)
             AutoMediaType.LIVE_RADIO -> listOf(ACTION_LIKE, ACTION_RADIO_RETRY)
         }
 
@@ -1218,8 +1225,8 @@ class PlaybackService : MediaLibraryService() {
                             .build(),
                         CommandButton.Builder(CommandButton.ICON_UNDEFINED)
                             .setCustomIconResId(R.drawable.msp_ic_forward_15)
-                            .setDisplayName(context.getString(R.string.msp_forward_30))
-                            .setSessionCommand(CMD_FORWARD_30)
+                            .setDisplayName(context.getString(R.string.msp_forward_15))
+                            .setSessionCommand(CMD_FORWARD_15)
                             .setSlots(CommandButton.SLOT_FORWARD)
                             .build(),
                         CommandButton.Builder(CommandButton.ICON_UNDEFINED)

@@ -134,8 +134,12 @@ object PodcastPrefs {
         else -> urlOrUri
     }
 
-    fun isFinished(episode: SongsModel): Boolean =
-        finishedOverrides[normalizedEpisodeUrl(episode.url)] ?: episode.played
+    fun isFinished(episode: SongsModel): Boolean {
+        val norm = normalizedEpisodeUrl(episode.url)
+        return finishedOverrides[norm]
+            ?: if (prefs().contains("fin:$norm")) prefs().getBoolean("fin:$norm", false)
+            else episode.played
+    }
 
     fun setEpisodeFinished(urlOrUri: String, finished: Boolean) {
         val norm = normalizedEpisodeUrl(urlOrUri)
@@ -143,6 +147,7 @@ object PodcastPrefs {
         finishedOverrides[norm] = finished
         runCatching {
             val p = prefs()
+            p.edit().putBoolean("fin:$norm", finished).apply()
             val last = lastPlayedEpisode()
             if (finished && last != null && normalizedEpisodeUrl(last.url) == norm) {
                 p.edit().remove("last_episode").apply()
@@ -158,6 +163,7 @@ object PodcastPrefs {
         if (norm.isBlank() || episode.title.isBlank()) return
         runCatching {
             val existing = lastPlayedEpisode()?.takeIf { normalizedEpisodeUrl(it.url) == norm }
+            val pos = episode.playedPositionMs.coerceAtLeast(0L)
             val json = org.json.JSONObject()
                 .put("id", episode.id)
                 .put("url", norm)
@@ -166,13 +172,16 @@ object PodcastPrefs {
                 .put("publisher", episode.publisher.ifBlank { existing?.publisher.orEmpty() })
                 .put("coverUri", episode.coverUri.ifBlank { existing?.coverUri.orEmpty() })
                 .put("durationMs", episode.durationMs.takeIf { it > 0 } ?: existing?.durationMs ?: 0)
-                .put("playedPositionMs", episode.playedPositionMs.coerceAtLeast(0L))
+                .put("playedPositionMs", pos)
                 .put("releaseDate", episode.releaseDate.ifBlank { existing?.releaseDate.orEmpty() })
                 .put("showId", episode.showId.ifBlank { existing?.showId.orEmpty() })
                 .put("description", episode.description.ifBlank { existing?.description.orEmpty() })
                 .put("atMs", System.currentTimeMillis())
                 .toString()
-            prefs().edit().putString("last_episode", json).apply()
+            prefs().edit()
+                .putString("last_episode", json)
+                .putLong("pos:$norm", pos)
+                .apply()
             finishedOverrides[norm] = false
         }
         tick++
@@ -190,8 +199,9 @@ object PodcastPrefs {
         if (norm.isBlank() || title.isBlank()) return
         val existing = lastPlayedEpisode()?.takeIf { normalizedEpisodeUrl(it.url) == norm }
         val dur = durationMs.toInt().takeIf { it > 0 } ?: existing?.durationMs ?: 0
-        // Consider finished if within last 5 seconds of a non-trivial episode
-        if (dur > 30_000 && positionMs >= dur - 5_000L) {
+        // Consider finished if within last 2% or 5 seconds of a non-trivial episode
+        val completionThreshold = if (dur > 30_000) (dur * 0.98).toLong().coerceAtMost(dur - 5_000L) else Long.MAX_VALUE
+        if (dur > 30_000 && positionMs >= completionThreshold) {
             setEpisodeFinished(norm, true)
             return
         }
@@ -220,7 +230,8 @@ object PodcastPrefs {
         return runCatching {
             val o = org.json.JSONObject(raw)
             val url = o.getString("url")
-            if (finishedOverrides[url] == true) return null
+            if (isFinished(SongsModel(id = 0, title = "", album = "", singer = "", coverUri = "", url = url, played = false))) return null
+            val savedPos = prefs().getLong("pos:$url", o.optLong("playedPositionMs", 0L))
             SongsModel(
                 id = o.optInt("id", url.hashCode()),
                 title = o.getString("title"),
@@ -232,7 +243,7 @@ object PodcastPrefs {
                 description = o.optString("description"),
                 releaseDate = o.optString("releaseDate"),
                 played = false,
-                playedPositionMs = o.optLong("playedPositionMs", 0L),
+                playedPositionMs = savedPos,
                 showId = o.optString("showId"),
                 publisher = o.optString("publisher"),
             )
@@ -242,11 +253,10 @@ object PodcastPrefs {
     fun effectivePositionMs(episode: SongsModel): Long {
         @Suppress("UNUSED_VARIABLE") val read = tick
         val norm = normalizedEpisodeUrl(episode.url)
+        if (isFinished(episode)) return 0L
+        val savedPos = prefs().getLong("pos:$norm", -1L)
         val last = lastPlayedEpisode()
-        return if (last != null && normalizedEpisodeUrl(last.url) == norm && last.playedPositionMs > 0L) {
-            maxOf(episode.playedPositionMs, last.playedPositionMs)
-        } else {
-            episode.playedPositionMs
-        }
+        val lastPos = if (last != null && normalizedEpisodeUrl(last.url) == norm) last.playedPositionMs else 0L
+        return maxOf(episode.playedPositionMs, savedPos, lastPos).coerceAtLeast(0L)
     }
 }

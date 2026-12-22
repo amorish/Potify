@@ -379,6 +379,9 @@ fun NewEpisodesScreen(
             else -> if (list.isEmpty() && continueEpisode == null) {
                 Text(stringResource(R.string.new_episodes_empty), color = Subtle, fontSize = 14.sp, modifier = Modifier.padding(20.dp))
             } else {
+                val unplayedList = remember(list) {
+                    list.filterNot { com.music.spotui.data.preferences.PodcastPrefs.isFinished(it) }
+                }
                 LazyColumn(contentPadding = PaddingValues(bottom = com.music.spotui.ui.components.bottomBarsSpace())) {
                     continueEpisode?.let { cont ->
                         item(key = "continue-listening") {
@@ -411,7 +414,7 @@ fun NewEpisodesScreen(
                             )
                         }
                     }
-                    itemsIndexed(list, key = { _, item -> item.url }) { index, e ->
+                    itemsIndexed(unplayedList, key = { _, item -> item.url }) { index, e ->
                         val current = np.uri == e.spotifyUri ||
                             Graph.currentSongState.songId.value == e.id
                         val playing = current && (SongPlayer.isPlaying() || Graph.currentSongState.playingState.value)
@@ -420,10 +423,10 @@ fun NewEpisodesScreen(
                             episode = e,
                             playing = playing,
                             finished = finished,
-                            showDivider = index < list.lastIndex,
+                            showDivider = index < unplayedList.lastIndex,
                             onCardClick = {
                                 com.music.spotui.di.EpisodeListQueue.start(
-                                    list,
+                                    unplayedList,
                                     index,
                                     contextName = newEpisodesTitle,
                                     excludePlayed = { com.music.spotui.data.preferences.PodcastPrefs.isFinished(it) },
@@ -434,7 +437,7 @@ fun NewEpisodesScreen(
                                     playing -> SongPlayer.pause()
                                     current && com.music.spotui.di.EpisodeListQueue.active -> SongPlayer.play()
                                     else -> com.music.spotui.di.EpisodeListQueue.start(
-                                        list,
+                                        unplayedList,
                                         index,
                                         contextName = newEpisodesTitle,
                                         excludePlayed = { com.music.spotui.data.preferences.PodcastPrefs.isFinished(it) },
