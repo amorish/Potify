@@ -128,5 +128,24 @@ class PlaybackTracker(
         const val END_MS = 5_000L
         /** A next / previous tap explains a change of song for this long. */
         const val HINT_MS = 4_000L
+
+        /** Helper to map PlaybackEvent list to PlaybackAnalyticsTracker. */
+        fun forwardToAnalytics(
+            events: List<PlaybackEvent>,
+            analyticsTracker: com.music.spotui.analytics.PlaybackAnalyticsTracker
+        ) {
+            events.forEach { event ->
+                val mediaType = if (event.contextUri.contains("audiobook", ignoreCase = true)) {
+                    com.music.spotui.analytics.AnalyticsDatabase.MediaType.AUDIOBOOK
+                } else {
+                    com.music.spotui.analytics.AnalyticsDatabase.MediaType.MUSIC
+                }
+                when (event.type) {
+                    "start" -> analyticsTracker.trackPlay(event.track.uri, mediaType, event.durationMs)
+                    "skip" -> analyticsTracker.trackSkip(event.track.uri, mediaType, event.playedMs, event.durationMs)
+                    "end" -> analyticsTracker.trackComplete(event.track.uri, mediaType, event.durationMs)
+                }
+            }
+        }
     }
 }

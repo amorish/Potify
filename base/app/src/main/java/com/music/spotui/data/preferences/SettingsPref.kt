@@ -492,3 +492,32 @@ object CoverAnimationPref {
         ArtworkLoopPref.set(c, false)
     }
 }
+
+/**
+ * Settings preference for Audiobook AI Catch-Up Recaps.
+ */
+object AudiobookRecapPref {
+    private const val KEY_ENABLED = "audiobook_recap_enabled"
+    private const val KEY_INACTIVITY_HOURS = "audiobook_recap_inactivity_hours"
+
+    var enabled by androidx.compose.runtime.mutableStateOf(
+        prefs(com.music.spotui.di.Graph.app).getBoolean(KEY_ENABLED, true)
+    )
+        private set
+
+    var inactivityHours by androidx.compose.runtime.mutableStateOf(
+        prefs(com.music.spotui.di.Graph.app).getInt(KEY_INACTIVITY_HOURS, 24)
+    )
+        private set
+
+    fun setEnabled(c: Context, value: Boolean) {
+        enabled = value
+        prefs(c).edit().putBoolean(KEY_ENABLED, value).apply()
+    }
+
+    fun setInactivityHours(c: Context, hours: Int) {
+        inactivityHours = hours
+        prefs(c).edit().putInt(KEY_INACTIVITY_HOURS, hours).apply()
+    }
+}
+

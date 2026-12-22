@@ -183,6 +183,16 @@ object AutoMix {
         durationBounds = configuredDurationBounds().forPlaybackRate(playbackRate),
     )
 
+    /** Evaluates harmonic compatibility between two tracks using Camelot wheel rules. */
+    fun checkHarmonicCompatibility(keyA: CamelotKey, keyB: CamelotKey): Boolean {
+        return keyA.isHarmonicallyCompatible(keyB)
+    }
+
+    /** Calculates a harmonic compatibility score between two keys (1.0 = exact, 0.85-0.90 = compatible). */
+    fun calculateHarmonicScore(keyA: CamelotKey, keyB: CamelotKey): Float {
+        return keyA.compatibilityScore(keyB)
+    }
+
     /** The data-plan transitions, in place of the planner; only for the beat blend style. On unless the listener turned them off. */
     var segue by mutableStateOf(Graph.app.getSharedPreferences(PREFS, 0).getBoolean("automix_segue", true))
         private set
