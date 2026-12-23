@@ -35,6 +35,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -1617,14 +1618,10 @@ private fun TrackRow(
         horizontalArrangement = Arrangement.Start,
         modifier = Modifier
             .fillMaxWidth()
-            // A song marked "Not interested" is dimmed too (lists skip it; a tap still plays it).
+            .heightIn(min = 60.dp)
             .then(if (song.playable && !com.music.spotui.data.preferences.HiddenSongs.isHidden(song.spotifyTrackId)) Modifier else Modifier.alpha(0.4f))
             .clickable {
                 onClick()
-                // Spotify's playability flag is per market and can be wrong (testers heard greyed
-                // "region" tracks play in the official app), so a greyed row is still tried. If the
-                // player has not moved to it a few seconds later, the reason is said — a tap that
-                // appears to do nothing is what makes the app look broken.
                 if (!song.playable) scope.launch {
                     kotlinx.coroutines.delay(UNAVAILABLE_CHECK_MS)
                     val playing = SongPlayer.nowPlaying.value.uri
@@ -1637,9 +1634,6 @@ private fun TrackRow(
                     }
                 }
             }
-            // The 8 dp above and below are the cover's and the words' own, not the row's: the ⋮
-            // answers in a 48 dp square (its 24 dp glyph was the whole target) and would make the
-            // row taller. The end padding gives back the square's 12 dp beside the glyph.
             .padding(start = 16.dp, end = if (handle == null) 4.dp else 16.dp)
     ) {
         if (showCover) {
@@ -1647,7 +1641,7 @@ private fun TrackRow(
                 model = song.coverUri,
                 contentDescription = "",
                 contentScale = ContentScale.Crop,
-                modifier = Modifier.padding(vertical = 8.dp).size(48.dp),
+                modifier = Modifier.padding(vertical = 6.dp).size(48.dp).clip(RoundedCornerShape(8.dp)),
             )
             Spacer(Modifier.width(12.dp))
         }

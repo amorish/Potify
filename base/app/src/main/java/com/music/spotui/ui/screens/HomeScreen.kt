@@ -526,6 +526,16 @@ private fun HomeHeaderRow(navController: NavController, facet: String, facets: L
             val activeParent = com.music.spotui.data.entity.HomeSubChips.parentOf(facet) ?: facet
             val radioActive = com.music.spotui.data.preferences.AudioauraFilterPrefs.homeFilter ==
                 com.music.spotui.data.preferences.AudioauraFilterPrefs.HomeFilter.RADIO
+
+            val allSelected = !radioActive && facet.isEmpty()
+            HomePill("All", selected = allSelected) {
+                onFacet("")
+                com.music.spotui.data.preferences.AudioauraFilterPrefs.setHomeFilter(
+                    context,
+                    com.music.spotui.data.preferences.AudioauraFilterPrefs.HomeFilter.NONE,
+                )
+            }
+
             availableParents.forEach { chipId ->
                 val selected = !radioActive && chipId == activeParent
                 HomePill(labels.getValue(chipId), selected = selected) {
@@ -533,7 +543,6 @@ private fun HomeHeaderRow(navController: NavController, facet: String, facets: L
                         context,
                         com.music.spotui.data.preferences.AudioauraFilterPrefs.HomeFilter.NONE,
                     )
-                    // Tapping the active pill deselects back to showing everything (no permanent All pill).
                     onFacet(if (activeParent == chipId) "" else chipId)
                 }
             }
@@ -589,13 +598,12 @@ private fun HomeShortcutGrid(navController: NavController, items: List<HomeItem>
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.pressable(0.96f, onPressHint = { prefetchHomeItem(item) }) { onHomeItemClick(navController, item) }
                             .weight(1f)
-                            .height(48.dp)
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(Color(GridBackground.toArgb()))
-                            ,
+                            .height(56.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color(GridBackground.toArgb())),
                     ) {
                         GlideImage(
-                            modifier = Modifier.size(48.dp),
+                            modifier = Modifier.size(56.dp),
                             contentScale = ContentScale.Crop,
                             model = item.imageUrl,
                             loading = placeholder(R.drawable.placeholder),

@@ -624,7 +624,7 @@ object AutoBrowser {
         }
     }
 
-    private fun findRadioStation(uuid: String): RadioStation? =
+    internal fun findRadioStation(uuid: String): RadioStation? =
         RadioFavoritesStore.favorites[uuid]?.station
             ?: RadioCustomStreams.list().firstOrNull { it.stationUuid == uuid }
 
@@ -805,12 +805,18 @@ object AutoBrowser {
         val md = MediaMetadata.Builder()
             .setTitle(station.name)
             .setArtist(station.tags.firstOrNull()?.ifBlank { null } ?: station.country)
+            .setAlbumTitle(context.getString(R.string.live_radio_title))
             .setArtworkUri(ArtworkProvider.uriForRadioCover(station))
             .setIsBrowsable(false)
             .setIsPlayable(true)
+            .setMediaType(MediaMetadata.MEDIA_TYPE_RADIO_STATION)
             .setExtras(hints(style, group))
             .build()
-        return MediaItem.Builder().setMediaId("rad|${station.stationUuid}").setMediaMetadata(md).build()
+        return MediaItem.Builder()
+            .setMediaId("rad|${station.stationUuid}")
+            .setUri(Uri.parse(station.streamUrl.ifBlank { "http://localhost" }))
+            .setMediaMetadata(md)
+            .build()
     }
 
     private fun radioItem(context: Context, seed: String, fallbackSong: String, name: String): MediaItem {

@@ -441,12 +441,24 @@ class PlaybackService : MediaLibraryService() {
             }
         }
 
+        private fun resolveMediaItem(item: MediaItem): MediaItem {
+            val id = item.mediaId
+            if (id.isNotBlank() && item.localConfiguration == null) {
+                val resolved = runCatching {
+                    kotlinx.coroutines.runBlocking { library?.item(this@PlaybackService, id) }
+                }.getOrNull()
+                if (resolved != null) return resolved
+            }
+            return item
+        }
+
         override fun onAddMediaItems(
             mediaSession: MediaSession,
             controller: MediaSession.ControllerInfo,
             mediaItems: MutableList<MediaItem>,
         ): ListenableFuture<MutableList<MediaItem>> {
-            val first = mediaItems.firstOrNull()
+            val resolvedItems = mediaItems.map { resolveMediaItem(it) }.toMutableList()
+            val first = resolvedItems.firstOrNull()
             if (first != null) {
                 val query = first.requestMetadata.searchQuery
                 val id = first.mediaId
@@ -457,7 +469,7 @@ class PlaybackService : MediaLibraryService() {
                     else -> command("play") { play() }
                 }
             }
-            return Futures.immediateFuture(mediaItems)
+            return Futures.immediateFuture(resolvedItems)
         }
 
         override fun onSetMediaItems(
@@ -467,7 +479,8 @@ class PlaybackService : MediaLibraryService() {
             startIndex: Int,
             startPositionMs: Long,
         ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
-            val target = mediaItems.getOrNull(startIndex.coerceAtLeast(0)) ?: mediaItems.firstOrNull()
+            val resolvedItems = mediaItems.map { resolveMediaItem(it) }.toMutableList()
+            val target = resolvedItems.getOrNull(startIndex.coerceAtLeast(0)) ?: resolvedItems.firstOrNull()
             if (target != null) {
                 val query = target.requestMetadata.searchQuery
                 val id = target.mediaId

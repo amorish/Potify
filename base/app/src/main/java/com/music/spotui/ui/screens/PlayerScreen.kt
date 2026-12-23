@@ -962,21 +962,16 @@ fun PlayerScreen(navController: NavController) {
                         navController.navigate(com.music.spotui.ui.components.ArtistChooser.routeOf(a))
                     },
                 )
-                // Compact tappable Source / Quality chip (+ independent Audiobook/Podcast speed chip).
-                // Hidden only on ultra-short passing windows so Play/Pause never clips off-screen.
-                if (!adPlaying && !shortWindow) {
+                if (!adPlaying && !shortWindow && (isAudiobookNow || isPodcastNow)) {
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.Center,
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 24.dp)
                             .padding(top = 6.dp),
                     ) {
-                        com.music.spotui.ui.components.SourceQualityChip(onClick = { showSourceSheet = true })
-                        if (isAudiobookNow || isPodcastNow) {
-                            com.music.spotui.ui.components.SpokenSpeedChip(isAudiobook = isAudiobookNow)
-                        }
+                        com.music.spotui.ui.components.SpokenSpeedChip(isAudiobook = isAudiobookNow)
                     }
                 }
 
@@ -1078,6 +1073,7 @@ fun PlayerScreen(navController: NavController) {
                     artist = songSinger,
                     coverUri = songCoverUri,
                     onDevices = { showDevices = true },
+                    onSource = { showSourceSheet = true },
                     onQueue = { showQueue = true },
                     queueEnabled = !radioActive,
                 )
@@ -1940,6 +1936,7 @@ fun PlayerConnectRow(
     artist: String,
     coverUri: String,
     onDevices: () -> Unit,
+    onSource: () -> Unit = {},
     onQueue: () -> Unit,
     /** False: the queue button is greyed out and does nothing (a Live Radio station has no queue). */
     queueEnabled: Boolean = true,
@@ -1954,7 +1951,7 @@ fun PlayerConnectRow(
             .heightIn(min = com.music.spotui.ui.components.MinTouch)
             .padding(start = 20.dp, end = 8.dp),
     ) {
-        // Spotify Connect icon (tap to open device picker) + aligned "{quality} ⌄" label (tap for QualitySheet).
+        // Spotify Connect icon (tap to open device picker) + unified Source button right next to it.
         val remoteConnected = SongPlayer.activeDevice.value != null || com.music.spotui.cast.CastPlayback.device.value != null
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -1973,44 +1970,40 @@ fun PlayerConnectRow(
                     .size(22.dp),
                 contentDescription = stringResource(R.string.mr_user_route_category_name),
             )
-            val source = com.music.spotui.ui.components.playingSourceLabel()
-            var quality by remember { mutableStateOf(false) }
+            Spacer(Modifier.width(8.dp))
+            val sourceText = com.music.spotui.ui.components.playingSourceLabel().ifBlank { "Spotify" }
             var nerd by remember { mutableStateOf(false) }
-            if (quality) com.music.spotui.ui.components.QualitySheet { quality = false }
             if (nerd) com.music.spotui.ui.components.StatsForNerdsSheet { nerd = false }
-            if (source.isNotBlank() && com.music.spotui.data.preferences.PlayerSourceLinePref.shown) Row(
+            Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .heightIn(min = com.music.spotui.ui.components.MinTouch)
+                    .clip(RoundedCornerShape(50))
+                    .background(Color.White.copy(alpha = 0.12f))
+                    .border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(50))
                     .combinedClickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
                         onLongClick = { nerd = true },
-                    ) { quality = true }
-                    .padding(start = 2.dp, end = 6.dp),
+                    ) { onSource() }
+                    .padding(horizontal = 10.dp, vertical = 5.dp),
             ) {
                 Text(
-                    text = source,
-                    color = Color.White.copy(alpha = 0.88f),
+                    text = sourceText,
+                    color = Color.White,
                     style = androidx.compose.material3.LocalTextStyle.current.copy(
-                        fontSize = 13.sp,
-                        lineHeight = 16.sp,
-                        fontWeight = FontWeight.Medium,
-                        platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false),
-                        lineHeightStyle = androidx.compose.ui.text.style.LineHeightStyle(
-                            alignment = androidx.compose.ui.text.style.LineHeightStyle.Alignment.Center,
-                            trim = androidx.compose.ui.text.style.LineHeightStyle.Trim.Both,
-                        ),
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold,
                     ),
                     maxLines = 1,
                     overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
                 )
+                Spacer(Modifier.width(4.dp))
                 Icon(
                     imageVector = Icons.Rounded.KeyboardArrowDown,
                     contentDescription = null,
-                    tint = Color.White.copy(alpha = 0.8f),
-                    modifier = Modifier.padding(start = 2.dp).size(15.dp),
+                    tint = Color.White,
+                    modifier = Modifier.size(16.dp),
                 )
             }
         }

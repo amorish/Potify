@@ -2167,6 +2167,30 @@ object SongPlayer {
 
     private fun fallbackFailed(id: String, title: String) {
         val rest = fallbackRest?.takeIf { it.first == id }
+        val currentSong = _queue.value.current
+        if (currentSong != null && currentSong.title.isNotBlank()) {
+            scope.launch(Dispatchers.IO) {
+                val ytMatch = runCatching {
+                    com.music.spotui.video.YtMusicArtistClient.searchSongs("${currentSong.title} ${currentSong.singer}", limit = 3).firstOrNull()
+                }.getOrNull()
+                if (ytMatch != null && ytMatch.videoId.isNotBlank()) {
+                    AppLog.d("fallback: Spotify failed for $title, falling back to YouTube Music (${ytMatch.videoId})")
+                    main.post {
+                        com.music.spotui.video.YouTubeStreamPlayback.playSingle(
+                            videoId = ytMatch.videoId,
+                            title = currentSong.title,
+                            artist = currentSong.singer,
+                            thumbnailUrl = ytMatch.thumbnailUrl.ifBlank { currentSong.coverUri },
+                            durationMs = ytMatch.durationMs.takeIf { it > 0 } ?: currentSong.durationMs.toLong(),
+                        )
+                        fallbackFailures = 0
+                        spotifyFallbackId = null
+                        fallbackRest = null
+                    }
+                    return@launch
+                }
+            }
+        }
         val songs = rest?.second?.filter { it.spotifyTrackId.isNotBlank() && it.spotifyTrackId != id }.orEmpty()
         val next = songs.firstOrNull()
         fallbackFailures++
@@ -2910,6 +2934,10 @@ object SongPlayer {
         AppLog.d("previous asked by $by")
         userActed()
         Haptics.click()
+        if (getCurrentPosition() > 3_000L) {
+            seekTo(0L)
+            return
+        }
         if (stepWhileRoutingOrCold(forward = false)) return
         if (MixedPlaylistQueue.active) {
             if (getCurrentPosition() > 3_000L) seekTo(0L) else MixedPlaylistQueue.step(forward = false)

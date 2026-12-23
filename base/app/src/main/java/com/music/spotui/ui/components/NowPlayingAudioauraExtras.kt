@@ -289,30 +289,39 @@ fun SourceSwitcherSheet(
                     label = stringResource(if (isYt) R.string.aa_np_switch_to_spotify else R.string.aa_np_switch_to_youtube),
                 ) {
                     onDismiss()
+                    val pos = SongPlayer.getCurrentPosition()
                     if (!isYt) {
                         scope.launch {
+                            Toast.makeText(ctx, "Switching to YouTube Music...", Toast.LENGTH_SHORT).show()
                             val match = withContext(Dispatchers.IO) {
                                 runCatching {
-                                    com.music.spotui.video.YouTubeSource.findSong(title, artist, durationMs = 0L)
-                                        ?: com.music.spotui.video.YouTubeSource.searchVideos("$title $artist").firstOrNull()
+                                    val ytHits = com.music.spotui.video.YtMusicArtistClient.searchSongs("$title $artist", limit = 5)
+                                    ytHits.firstOrNull()
                                 }.getOrNull()
                             }
-                            val vid = match?.url?.let { u ->
-                                Uri.parse(u).getQueryParameter("v") ?: u.substringAfterLast('/').substringBefore('?')
-                            }.orEmpty()
-                            if (match != null && vid.isNotBlank()) {
+                            if (match != null && match.videoId.isNotBlank()) {
                                 YouTubeStreamPlayback.playSingle(
-                                    videoId = vid,
-                                    title = match.name,
-                                    artist = match.uploader,
-                                    durationMs = match.durationSec * 1000L,
+                                    videoId = match.videoId,
+                                    title = title,
+                                    artist = artist,
+                                    thumbnailUrl = match.thumbnailUrl.ifBlank { com.music.spotui.di.Graph.currentSongState.coverUri.value },
+                                    durationMs = match.durationMs.takeIf { it > 0 } ?: SongPlayer.getDuration(),
                                 )
+                                if (pos > 0) {
+                                    com.music.spotui.di.LocalPlayer.seekTo(pos)
+                                }
                             } else {
                                 Toast.makeText(ctx, R.string.live_radio_no_results, Toast.LENGTH_SHORT).show()
                             }
                         }
                     } else {
-                        Toast.makeText(ctx, R.string.aa_np_switch_to_spotify, Toast.LENGTH_SHORT).show()
+                        val spotifyTrackId = SongPlayer.currentTrackId
+                        if (spotifyTrackId.isNotBlank()) {
+                            SongPlayer.playSong("spotify:track:$spotifyTrackId", positionMs = pos)
+                            Toast.makeText(ctx, "Switched to Spotify", Toast.LENGTH_SHORT).show()
+                        } else {
+                            Toast.makeText(ctx, R.string.aa_np_switch_to_spotify, Toast.LENGTH_SHORT).show()
+                        }
                     }
                 }
             }
