@@ -103,7 +103,7 @@ fun SettingsScreen(
                 val ok = com.music.spotui.data.preferences.SettingsImportExport.exportToUri(ctx, uri)
                 android.widget.Toast.makeText(
                     ctx,
-                    if (ok) ctx.getString(R.string.settings_export_success) else ctx.getString(R.string.settings_export_failure),
+                    if (ok) ctx.getString(R.string.settings_export_success) else ctx.getString(R.string.settings_export_failed),
                     android.widget.Toast.LENGTH_SHORT
                 ).show()
             }
@@ -118,7 +118,7 @@ fun SettingsScreen(
                 val ok = com.music.spotui.data.preferences.SettingsImportExport.importFromUri(ctx, uri)
                 android.widget.Toast.makeText(
                     ctx,
-                    if (ok) ctx.getString(R.string.settings_import_success) else ctx.getString(R.string.settings_import_failure),
+                    if (ok) ctx.getString(R.string.settings_import_success) else ctx.getString(R.string.settings_import_failed),
                     android.widget.Toast.LENGTH_SHORT
                 ).show()
             }
@@ -130,8 +130,8 @@ fun SettingsScreen(
     if (showSourceSheet) com.music.spotui.ui.components.SourceFilterBottomSheet { showSourceSheet = false }
     if (pickingSwipeLeft) {
         SwipeActionPickerDialog(
-            title = stringResource(R.string.settings_swipe_right_title),
-            current = com.music.spotui.data.preferences.SwipeActionPref.left,
+            title = stringResource(R.string.swipe_actions_title),
+            current = com.music.spotui.data.preferences.SwipeActionPref.leftAction,
             onSelect = {
                 com.music.spotui.data.preferences.SwipeActionPref.setLeft(ctx, it)
                 pickingSwipeLeft = false
@@ -141,8 +141,8 @@ fun SettingsScreen(
     }
     if (pickingSwipeRight) {
         SwipeActionPickerDialog(
-            title = stringResource(R.string.settings_swipe_left_title),
-            current = com.music.spotui.data.preferences.SwipeActionPref.right,
+            title = stringResource(R.string.swipe_actions_title),
+            current = com.music.spotui.data.preferences.SwipeActionPref.rightAction,
             onSelect = {
                 com.music.spotui.data.preferences.SwipeActionPref.setRight(ctx, it)
                 pickingSwipeRight = false
@@ -1140,17 +1140,17 @@ fun SettingsScreen(
                     },
                 )
             }
-            Section(R.string.settings_swipe_actions_title)
+            Section(R.string.swipe_actions_title)
             SettingsCard {
                 SettingsNavRow(
-                    title = stringResource(R.string.settings_swipe_right_title),
-                    detail = stringResource(com.music.spotui.data.preferences.SwipeActionPref.left.titleRes),
+                    title = "Swipe Right",
+                    detail = stringResource(com.music.spotui.data.preferences.SwipeActionPref.leftAction.titleRes),
                     onClick = { pickingSwipeLeft = true },
                 )
                 SettingsCardDivider()
                 SettingsNavRow(
-                    title = stringResource(R.string.settings_swipe_left_title),
-                    detail = stringResource(com.music.spotui.data.preferences.SwipeActionPref.right.titleRes),
+                    title = "Swipe Left",
+                    detail = stringResource(com.music.spotui.data.preferences.SwipeActionPref.rightAction.titleRes),
                     onClick = { pickingSwipeRight = true },
                 )
             }
@@ -1299,7 +1299,7 @@ fun SettingsScreen(
                     SettingsCardDivider()
                     OptionRow(
                         label = stringResource(R.string.settings_connect_mirror_title),
-                        detail = stringResource(R.string.settings_connect_mirror_detail) + "\n" + stringResource(R.string.settings_mirror_status_title) + ": " + stringResource(com.music.spotui.data.preferences.ConnectMirrorPref.status.labelRes),
+                        detail = stringResource(R.string.settings_connect_mirror_detail) + " (${com.music.spotui.data.preferences.ConnectMirrorPref.status.name})",
                         checked = com.music.spotui.data.preferences.ConnectMirrorPref.on,
                         onChecked = { com.music.spotui.data.preferences.ConnectMirrorPref.set(ctx, it) },
                     )
@@ -1341,17 +1341,17 @@ fun SettingsScreen(
                     onClick = { passReceive = true },
                 )
             }
-            Section(R.string.settings_backup_restore_title)
+            Section(R.string.settings_backup_title)
             SettingsCard {
                 SettingsNavRow(
                     title = stringResource(R.string.settings_export_button),
-                    detail = stringResource(R.string.settings_export_detail),
+                    detail = "Export app preferences and configuration to JSON",
                     onClick = { exportLauncher.launch("potify_settings_backup.json") },
                 )
                 SettingsCardDivider()
                 SettingsNavRow(
                     title = stringResource(R.string.settings_import_button),
-                    detail = stringResource(R.string.settings_import_detail),
+                    detail = "Restore app preferences and configuration from JSON backup",
                     onClick = { importLauncher.launch(arrayOf("application/json", "*/*")) },
                 )
             }
