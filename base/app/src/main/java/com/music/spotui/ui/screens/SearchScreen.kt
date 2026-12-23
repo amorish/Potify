@@ -135,7 +135,7 @@ fun SumUpSearchScreen(
     val text = searchViewModel.query
     LaunchedEffect(Unit) {
         SearchViewModel.consumePendingQuery()?.let { pending ->
-            searchViewModel.search(pending)
+            searchViewModel.onQueryTextChange(pending)
         }
     }
     // Recents are the *items opened from results* (songs/artists/albums), not the
@@ -254,7 +254,7 @@ fun SumUpSearchScreen(
                     onFocusChange = { searchFocused = it },
                     focusRequester = searchFieldFocus,
                 ) {
-                    searchViewModel.search(it)
+                    searchViewModel.onQueryTextChange(it)
                 }
                 val showSpotify = com.music.spotui.data.preferences.AudioauraFilterPrefs.showSpotify
                 val showYouTube = com.music.spotui.data.preferences.AudioauraFilterPrefs.showYouTube
@@ -369,7 +369,7 @@ fun SumUpSearchScreen(
                         query = text,
                         loading = !offlineOnlyBooks && (audiobookCatalogLoading || openAudiobooksLoading),
                         failed = !offlineOnlyBooks && audiobookCatalogError,
-                        onRetry = { searchViewModel.retry() },
+                        onRetry = { searchViewModel.retryAudiobooks() },
                     )
                 }
             }
@@ -446,28 +446,8 @@ fun SumUpSearchScreen(
                 )
             }
         } else if (source == SearchSource.Radio) {
-            item(key = "radio-live-stations-toggle") {
-                val liveOnly = searchViewModel.radioLiveStationsOnly
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
-                ) {
-                    Text(
-                        text = stringResource(R.string.aa_yt_live_discovery_chip),
-                        color = if (liveOnly) Color.White else AppText,
-                        fontSize = 12.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(50))
-                            .background(if (liveOnly) Color(0xFFEF4444) else tone(0xFF2A2A2A))
-                            .pressable(0.95f) { searchViewModel.toggleRadioLiveStationsOnly() }
-                            .padding(horizontal = 12.dp, vertical = 6.dp),
-                    )
-                }
-            }
             if (radioResults.isEmpty()) item {
-                SearchStatus(text, radioLoading, radioError) { searchViewModel.retry() }
+                SearchStatus(text, radioLoading, radioError) { searchViewModel.retryRadio() }
             }
             items(radioResults.size, key = { i -> "radio:${radioResults[i].stationUuid}:$i" }) { i ->
                 val station = radioResults[i]
@@ -489,7 +469,7 @@ fun SumUpSearchScreen(
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier.clip(RoundedCornerShape(50)).background(tone(0xFF2A2A2A))
-                                .pressable(0.96f) { searchViewModel.search(q) }
+                                .pressable(0.96f) { searchViewModel.onQueryTextChange(q) }
                                 .padding(horizontal = 12.dp, vertical = 7.dp),
                         ) {
                             Icon(painterResource(R.drawable.ic_search_big), null, tint = AppMuted, modifier = Modifier.size(14.dp))
@@ -536,7 +516,7 @@ fun SumUpSearchScreen(
                     source == SearchSource.Spotify -> failed
                     else -> if (filter == SearchFilter.Videos) false else failed && ytResults.isEmpty()
                 }
-                SearchStatus(text, effectiveLoading, effectiveFailed) { searchViewModel.retry() }
+                SearchStatus(text, effectiveLoading, effectiveFailed) { searchViewModel.retrySearch() }
             }
             if (filter == SearchFilter.Audiobooks) {
                 if (source != SearchSource.YouTube) {
@@ -577,6 +557,74 @@ fun SumUpSearchScreen(
                     SearchProfileRow(u.title, u.images.firstOrNull()?.url) {
                         dismissKeyboard()
                         navController.navigate(com.music.spotui.ui.navigation.profileRoute(u.uri.substringAfterLast(':'), u.title))
+                    }
+                }
+            }
+            if (source == SearchSource.YouTube && filter == SearchFilter.Top && !ytResults.isEmpty()) {
+                item(key = "yt-top-result") {
+                    val topArtist = ytResults.artists.firstOrNull()
+                    val topSong = ytResults.songs.firstOrNull()
+                    val topStation = ytResults.liveStations.firstOrNull()
+                    val topVideo = ytResults.videos.firstOrNull()
+                    when {
+                        topArtist != null -> SearchYouTubeTopResultCard(
+                            title = topArtist.name,
+                            subtitle = stringResource(R.string.search_youtube_artist_badge),
+                            imageUrl = topArtist.thumbnailUrl,
+                            typeLabel = stringResource(R.string.search_youtube_artist_badge),
+                            isRound = true,
+                            onPlay = {
+                                dismissKeyboard()
+                                com.music.spotui.video.YouTubeStreamPlayback.startArtistStation(topArtist.name, topArtist.browseId)
+                            },
+                        )
+                        topSong != null -> SearchYouTubeTopResultCard(
+                            title = topSong.title,
+                            subtitle = topSong.artist,
+                            imageUrl = topSong.thumbnailUrl,
+                            typeLabel = stringResource(R.string.search_youtube_song_badge),
+                            isRound = false,
+                            onPlay = {
+                                val asModel = com.music.spotui.video.YouTubeStreamPlayback.toSongsModel(topSong, asVideo = false)
+                                recordRecent(asModel.toRecentItem())
+                                com.music.spotui.video.YouTubeStreamPlayback.playItems(
+                                    items = ytResults.songs,
+                                    index = 0,
+                                    contextName = text.trim(),
+                                    asVideo = false,
+                                    stationPlaylistId = "RDAMVM${topSong.videoId}",
+                                    artistName = topSong.artist,
+                                )
+                            },
+                        )
+                        topStation != null -> SearchYouTubeTopResultCard(
+                            title = topStation.name,
+                            subtitle = topStation.channelName.ifBlank { stringResource(R.string.aa_yt_live_discovery_chip) },
+                            imageUrl = topStation.favicon,
+                            typeLabel = stringResource(R.string.aa_yt_live_discovery_chip),
+                            isRound = false,
+                            onPlay = {
+                                com.music.spotui.radio.RadioPlayer.play(topStation)
+                            },
+                        )
+                        topVideo != null -> SearchYouTubeTopResultCard(
+                            title = topVideo.title,
+                            subtitle = topVideo.artist,
+                            imageUrl = topVideo.thumbnailUrl,
+                            typeLabel = stringResource(R.string.youtube_videos_section_title),
+                            isRound = false,
+                            onPlay = {
+                                val asModel = com.music.spotui.video.YouTubeStreamPlayback.toSongsModel(topVideo, asVideo = true)
+                                recordRecent(asModel.toRecentItem())
+                                com.music.spotui.video.YouTubeStreamPlayback.playItems(
+                                    items = ytResults.videos,
+                                    index = 0,
+                                    contextName = text.trim(),
+                                    asVideo = true,
+                                )
+                                com.music.spotui.ui.navigation.PlayerSheet.show()
+                            },
+                        )
                     }
                 }
             }
@@ -675,6 +723,11 @@ fun SumUpSearchScreen(
                             onLongClick = { menuSong = asModel },
                         )
                     }
+                    is SearchRow.YtLiveStation -> {
+                        SearchRadioStationRow(station = row.station) {
+                            com.music.spotui.radio.RadioPlayer.play(row.station)
+                        }
+                    }
                 }
             }
             // ── Audiobooks: Spotify audiobooks + local device audiobooks ──
@@ -745,6 +798,7 @@ sealed class SearchRow {
     data class YtSong(val item: com.music.spotui.video.YouTubeTrackItem, val indexInYtSongs: Int) : SearchRow()
     data class YtArtist(val artist: com.music.spotui.video.YouTubeArtistRef) : SearchRow()
     data class YtVideo(val item: com.music.spotui.video.YouTubeTrackItem, val indexInYtVideos: Int) : SearchRow()
+    data class YtLiveStation(val station: com.music.spotui.radio.RadioStation) : SearchRow()
 }
 
 enum class SearchSource(@androidx.annotation.StringRes val label: Int) {
@@ -895,11 +949,13 @@ internal fun mergeSearchRows(
 }
 
 private fun mixYouTubeResults(ytResults: com.music.spotui.ui.viewmodel.YouTubeSearchResults): List<SearchRow> {
+    val liveStations = ytResults.liveStations.iterator()
     val songs = ytResults.songs.withIndex().iterator()
     val artists = ytResults.artists.iterator()
     val videos = ytResults.videos.withIndex().iterator()
     val out = ArrayList<SearchRow>()
-    while (songs.hasNext() || artists.hasNext() || videos.hasNext()) {
+    while (liveStations.hasNext() || songs.hasNext() || artists.hasNext() || videos.hasNext()) {
+        if (liveStations.hasNext()) out += SearchRow.YtLiveStation(liveStations.next())
         repeat(2) { if (songs.hasNext()) songs.next().let { out += SearchRow.YtSong(it.value, it.index) } }
         if (artists.hasNext()) out += SearchRow.YtArtist(artists.next())
         if (videos.hasNext()) videos.next().let { out += SearchRow.YtVideo(it.value, it.index) }
@@ -1088,9 +1144,6 @@ fun SearchSongRow(
                 onLongClick = onLongClick,
                 onClick = {
                     onPlayed()
-                    // Start a radio from the tapped track (queue = this song + Spotify
-                    // recommendations) rather than queuing the whole search list.
-                    searchViewModel.startRadioFromSong(song)
                     SongPlayer.playSong(song.url, context, songs = listOf(song), alone = true)
                 },
             ),
@@ -1820,6 +1873,83 @@ private fun SearchYouTubeVideoRow(
                     )
                     .padding(12.dp),
             )
+        }
+    }
+}
+
+@OptIn(ExperimentalGlideComposeApi::class)
+@Composable
+private fun SearchYouTubeTopResultCard(
+    title: String,
+    subtitle: String,
+    imageUrl: String,
+    typeLabel: String,
+    isRound: Boolean = false,
+    onPlay: () -> Unit,
+) {
+    androidx.compose.material3.Card(
+        shape = RoundedCornerShape(12.dp),
+        colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = tone(0xFF222222)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 8.dp)
+            .clickable { onPlay() },
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(14.dp),
+        ) {
+            GlideImage(
+                model = imageUrl,
+                contentDescription = title,
+                contentScale = ContentScale.Crop,
+                failure = placeholder(R.drawable.placeholder),
+                loading = placeholder(R.drawable.placeholder),
+                modifier = Modifier
+                    .size(64.dp)
+                    .clip(if (isRound) CircleShape else RoundedCornerShape(8.dp)),
+            )
+            Spacer(Modifier.width(14.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = typeLabel.uppercase(java.util.Locale.ROOT),
+                    color = AppAccent,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 1.sp,
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = title,
+                    color = AppText,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = subtitle,
+                    color = AppMuted,
+                    fontSize = 13.sp,
+                    maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                )
+            }
+            Spacer(Modifier.width(10.dp))
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(42.dp)
+                    .clip(CircleShape)
+                    .background(AppAccent),
+            ) {
+                Icon(
+                    imageVector = Icons.Default.PlayArrow,
+                    contentDescription = "Play",
+                    tint = Color.Black,
+                    modifier = Modifier.size(22.dp),
+                )
+            }
         }
     }
 }

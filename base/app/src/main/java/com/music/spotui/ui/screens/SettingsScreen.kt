@@ -88,12 +88,68 @@ fun SettingsScreen(
 ) {
     val energy by app.myspoti.power.EnergySettings.state.collectAsStateWithLifecycle()
     val ctx = androidx.compose.ui.platform.LocalContext.current
+    val scope = rememberCoroutineScope()
     var passSend by remember { mutableStateOf(false) }
     var passReceive by remember { mutableStateOf(false) }
     var showSourceSheet by remember { mutableStateOf(false) }
+    var pickingSwipeLeft by remember { mutableStateOf(false) }
+    var pickingSwipeRight by remember { mutableStateOf(false) }
+
+    val exportLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        contract = androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val ok = com.music.spotui.data.preferences.SettingsImportExport.exportToUri(ctx, uri)
+                android.widget.Toast.makeText(
+                    ctx,
+                    if (ok) ctx.getString(R.string.settings_export_success) else ctx.getString(R.string.settings_export_failure),
+                    android.widget.Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+    }
+
+    val importLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        contract = androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val ok = com.music.spotui.data.preferences.SettingsImportExport.importFromUri(ctx, uri)
+                android.widget.Toast.makeText(
+                    ctx,
+                    if (ok) ctx.getString(R.string.settings_import_success) else ctx.getString(R.string.settings_import_failure),
+                    android.widget.Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+    }
+
     if (passSend) com.music.spotui.pass.PassSendFlow { passSend = false }
     if (passReceive) com.music.spotui.pass.PassReceiveDialog { passReceive = false }
     if (showSourceSheet) com.music.spotui.ui.components.SourceFilterBottomSheet { showSourceSheet = false }
+    if (pickingSwipeLeft) {
+        SwipeActionPickerDialog(
+            title = stringResource(R.string.settings_swipe_right_title),
+            current = com.music.spotui.data.preferences.SwipeActionPref.left,
+            onSelect = {
+                com.music.spotui.data.preferences.SwipeActionPref.setLeft(ctx, it)
+                pickingSwipeLeft = false
+            },
+            onDismiss = { pickingSwipeLeft = false },
+        )
+    }
+    if (pickingSwipeRight) {
+        SwipeActionPickerDialog(
+            title = stringResource(R.string.settings_swipe_left_title),
+            current = com.music.spotui.data.preferences.SwipeActionPref.right,
+            onSelect = {
+                com.music.spotui.data.preferences.SwipeActionPref.setRight(ctx, it)
+                pickingSwipeRight = false
+            },
+            onDismiss = { pickingSwipeRight = false },
+        )
+    }
     // A page inside Settings (Transitions, Wallpaper, Themes) returns to its category on Back.
     var sub by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(initialSub) }
     // Null shows Spotify-style Settings category list; non-null shows that category's settings.
@@ -1084,6 +1140,20 @@ fun SettingsScreen(
                     },
                 )
             }
+            Section(R.string.settings_swipe_actions_title)
+            SettingsCard {
+                SettingsNavRow(
+                    title = stringResource(R.string.settings_swipe_right_title),
+                    detail = stringResource(com.music.spotui.data.preferences.SwipeActionPref.left.titleRes),
+                    onClick = { pickingSwipeLeft = true },
+                )
+                SettingsCardDivider()
+                SettingsNavRow(
+                    title = stringResource(R.string.settings_swipe_left_title),
+                    detail = stringResource(com.music.spotui.data.preferences.SwipeActionPref.right.titleRes),
+                    onClick = { pickingSwipeRight = true },
+                )
+            }
             Section(R.string.settings_section_home_content)
             SettingsCard {
                 OptionRow(
@@ -1229,7 +1299,7 @@ fun SettingsScreen(
                     SettingsCardDivider()
                     OptionRow(
                         label = stringResource(R.string.settings_connect_mirror_title),
-                        detail = stringResource(R.string.settings_connect_mirror_detail),
+                        detail = stringResource(R.string.settings_connect_mirror_detail) + "\n" + stringResource(R.string.settings_mirror_status_title) + ": " + stringResource(com.music.spotui.data.preferences.ConnectMirrorPref.status.labelRes),
                         checked = com.music.spotui.data.preferences.ConnectMirrorPref.on,
                         onChecked = { com.music.spotui.data.preferences.ConnectMirrorPref.set(ctx, it) },
                     )
@@ -1271,12 +1341,70 @@ fun SettingsScreen(
                     onClick = { passReceive = true },
                 )
             }
+            Section(R.string.settings_backup_restore_title)
+            SettingsCard {
+                SettingsNavRow(
+                    title = stringResource(R.string.settings_export_button),
+                    detail = stringResource(R.string.settings_export_detail),
+                    onClick = { exportLauncher.launch("potify_settings_backup.json") },
+                )
+                SettingsCardDivider()
+                SettingsNavRow(
+                    title = stringResource(R.string.settings_import_button),
+                    detail = stringResource(R.string.settings_import_detail),
+                    onClick = { importLauncher.launch(arrayOf("application/json", "*/*")) },
+                )
+            }
             }
             // Clear of the mini player and the navigation bar, as every other page (96 dp left the
             // last rows, "Restart the player" among them, under the mini player).
             Spacer(Modifier.height(com.music.spotui.ui.components.bottomBarsSpace()))
         }
     }
+}
+
+@Composable
+private fun SwipeActionPickerDialog(
+    title: String,
+    current: com.music.spotui.data.preferences.TrackSwipeAction,
+    onSelect: (com.music.spotui.data.preferences.TrackSwipeAction) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title, color = AppText, fontSize = 18.sp, fontWeight = FontWeight.Bold) },
+        text = {
+            Column {
+                com.music.spotui.data.preferences.TrackSwipeAction.entries.forEach { action ->
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onSelect(action) }
+                            .padding(vertical = 10.dp),
+                    ) {
+                        Text(
+                            stringResource(action.titleRes),
+                            color = if (action == current) com.music.spotui.ui.theme.AppAccent else AppText,
+                            fontSize = 15.sp,
+                            fontWeight = if (action == current) FontWeight.Bold else FontWeight.Normal,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (action == current) {
+                            Icon(
+                                Icons.Default.Check,
+                                contentDescription = null,
+                                tint = com.music.spotui.ui.theme.AppAccent,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        containerColor = tone(0xFF1E1E1E),
+    )
 }
 
 /**

@@ -547,21 +547,63 @@ object YouTubeStreamPlayback {
         val watchUrl = "https://www.youtube.com/watch?v=$videoId"
         val info = runCatching { YouTubeSource.info(watchUrl, fresh = fresh) }.getOrElse {
             Log.w(TAG, "YouTubeSource.info($videoId) failed: ${it.message}")
+            // Check if YouTubeLiveStations has a cached manifest for live broadcasts
+            val liveCached = runCatching { com.music.spotui.radio.YouTubeLiveStations.cachedManifest(videoId) }.getOrNull()
+            if (liveCached != null && liveCached.url.isNotBlank()) {
+                return ResolvedAudio(
+                    videoId = videoId,
+                    url = liveCached.url,
+                    headers = liveCached.headers,
+                    mimeType = liveCached.mimeType ?: "application/x-mpegURL",
+                ).also { resolvedCache[videoId] = it }
+            }
             return null
         }
-        val stream = pickAudioStream(info.audioStreams) ?: return null
-        val headers = MusicVideoController.streamHeaders(stream.content)
-        val mime = when (stream.format) {
-            MediaFormat.M4A -> "audio/mp4"
-            MediaFormat.WEBMA_OPUS -> "audio/webm"
-            else -> stream.format?.mimeType
+        val stream = pickAudioStream(info.audioStreams)
+        if (stream != null) {
+            val headers = MusicVideoController.streamHeaders(stream.content)
+            val mime = when (stream.format) {
+                MediaFormat.M4A -> "audio/mp4"
+                MediaFormat.WEBMA_OPUS -> "audio/webm"
+                else -> stream.format?.mimeType
+            }
+            return ResolvedAudio(
+                videoId = videoId,
+                url = stream.content,
+                headers = headers,
+                mimeType = mime,
+            ).also { resolvedCache[videoId] = it }
         }
-        return ResolvedAudio(
-            videoId = videoId,
-            url = stream.content,
-            headers = headers,
-            mimeType = mime,
-        ).also { resolvedCache[videoId] = it }
+
+        // Fallback for YouTube Live 24/7 streams (audioStreams is empty, live manifest in hlsUrl/dashMpdUrl)
+        val hlsUrl = info.hlsUrl.orEmpty().trim()
+        val dashUrl = info.dashMpdUrl.orEmpty().trim()
+        val liveUrl = when {
+            hlsUrl.startsWith("http", ignoreCase = true) -> hlsUrl
+            dashUrl.startsWith("http", ignoreCase = true) -> dashUrl
+            else -> ""
+        }
+        if (liveUrl.isNotBlank()) {
+            val mime = if (hlsUrl.isNotBlank()) "application/x-mpegURL" else "application/dash+xml"
+            val headers = MusicVideoController.streamHeaders(liveUrl)
+            return ResolvedAudio(
+                videoId = videoId,
+                url = liveUrl,
+                headers = headers,
+                mimeType = mime,
+            ).also { resolvedCache[videoId] = it }
+        }
+
+        val liveCheck = runCatching { com.music.spotui.radio.YouTubeLiveStations.cachedManifest(videoId) }.getOrNull()
+        if (liveCheck != null && liveCheck.url.isNotBlank()) {
+            return ResolvedAudio(
+                videoId = videoId,
+                url = liveCheck.url,
+                headers = liveCheck.headers,
+                mimeType = liveCheck.mimeType ?: "application/x-mpegURL",
+            ).also { resolvedCache[videoId] = it }
+        }
+        return null
     }
 
     internal fun pickAudioStream(streams: List<AudioStream>): AudioStream? =

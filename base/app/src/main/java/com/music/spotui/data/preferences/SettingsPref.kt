@@ -143,20 +143,30 @@ object ConnectMirrorPref {
     var on by androidx.compose.runtime.mutableStateOf(initial(com.music.spotui.di.Graph.app))
         private set
 
+    enum class MirrorStatus { ACTIVE, DISABLED, EXPIRED_TOKEN, DISCONNECTED, DATA_SAVER }
+
+    var status by androidx.compose.runtime.mutableStateOf(MirrorStatus.ACTIVE)
+    var statusDetail by androidx.compose.runtime.mutableStateOf("")
+
     private fun initial(c: Context): Boolean {
         val p = prefs(c)
-        if (p.contains(KEY)) return p.getBoolean(KEY, false)
-        // Never set: an update of an older install or a TV had it on by default, a new phone install starts off.
-        val updated = com.music.spotui.ui.tv.Tv.isTv(c) ||
-            runCatching { c.packageManager.getPackageInfo(c.packageName, 0).let { it.lastUpdateTime > it.firstInstallTime } }
-                .getOrDefault(false)
-        p.edit().putBoolean(KEY, updated).apply()
-        return updated
+        if (p.contains(KEY)) return p.getBoolean(KEY, true)
+        p.edit().putBoolean(KEY, true).apply()
+        return true
+    }
+
+    fun updateStatus(newStatus: MirrorStatus, detail: String = "") {
+        status = newStatus
+        statusDetail = detail
     }
 
     fun set(c: Context, value: Boolean) {
         on = value
         prefs(c).edit().putBoolean(KEY, value).apply()
+        if (!value) {
+            status = MirrorStatus.DISABLED
+            statusDetail = ""
+        }
         com.music.spotui.di.AccountSync.listen.refresh()
     }
 }
@@ -518,6 +528,45 @@ object AudiobookRecapPref {
     fun setInactivityHours(c: Context, hours: Int) {
         inactivityHours = hours
         prefs(c).edit().putInt(KEY_INACTIVITY_HOURS, hours).apply()
+    }
+}
+
+enum class TrackSwipeAction(val id: String, val titleRes: Int) {
+    OFF("off", app.myspoti.engine.R.string.swipe_action_off),
+    ADD_TO_QUEUE("add_to_queue", app.myspoti.engine.R.string.swipe_action_add_to_queue),
+    PLAY_NEXT("play_next", app.myspoti.engine.R.string.swipe_action_play_next),
+    LIKE_FAVORITE("like_favorite", app.myspoti.engine.R.string.swipe_action_like_favorite),
+    ADD_TO_PLAYLIST("add_to_playlist", app.myspoti.engine.R.string.swipe_action_add_to_playlist),
+    REMOVE_FROM_PLAYLIST("remove_from_playlist", app.myspoti.engine.R.string.swipe_action_remove_from_playlist);
+
+    companion object {
+        fun fromId(id: String?, fallback: TrackSwipeAction): TrackSwipeAction =
+            entries.firstOrNull { it.id == id } ?: fallback
+    }
+}
+
+object SwipeActionPref {
+    private const val KEY_LEFT = "swipe_left_action"
+    private const val KEY_RIGHT = "swipe_right_action"
+
+    var leftAction by androidx.compose.runtime.mutableStateOf(
+        TrackSwipeAction.fromId(prefs(com.music.spotui.di.Graph.app).getString(KEY_LEFT, null), TrackSwipeAction.ADD_TO_QUEUE)
+    )
+        private set
+
+    var rightAction by androidx.compose.runtime.mutableStateOf(
+        TrackSwipeAction.fromId(prefs(com.music.spotui.di.Graph.app).getString(KEY_RIGHT, null), TrackSwipeAction.LIKE_FAVORITE)
+    )
+        private set
+
+    fun setLeft(c: Context, action: TrackSwipeAction) {
+        leftAction = action
+        prefs(c).edit().putString(KEY_LEFT, action.id).apply()
+    }
+
+    fun setRight(c: Context, action: TrackSwipeAction) {
+        rightAction = action
+        prefs(c).edit().putString(KEY_RIGHT, action.id).apply()
     }
 }
 

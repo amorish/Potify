@@ -2218,16 +2218,16 @@ object SongPlayer {
         val local = LocalPlayer.active.value
         val t = if (local) LocalPlayer.current() else null
         val streamed = t?.let(::streamedTrackId).orEmpty()
-        val trackId = if (local) streamed else trackIdOf(_nowPlaying.value.uri)
+        val effectiveTrackId = if (local) streamed.ifBlank { t?.let { LocalPlayer.spotifyIdOf(it) }.orEmpty() } else trackIdOf(_nowPlaying.value.uri)
         val elsewhere = _activeDevice.value != null || routing || com.music.spotui.data.DataSaver.active || com.music.spotui.cast.CastPlayback.active
         if (id == com.music.spotui.extensions.ACCOUNT_SOURCE) {
             ext.setSessionSource(id)
             done(when {
                 !local -> SourceSwitch.PLAYING
-                t == null || streamed.isBlank() || elsewhere -> SourceSwitch.NEXT_SONG
+                t == null || elsewhere -> SourceSwitch.NEXT_SONG
                 // Paused: it stays paused where it is, the user's next play plays it on Spotify from there.
                 !LocalPlayer.playWhenReady() -> {
-                    spotifyDue = streamed
+                    spotifyDue = effectiveTrackId.ifBlank { streamed }
                     AppLog.d("local: ${t.title} paused, Spotify plays it at the next play")
                     SourceSwitch.PLAYING
                 }
@@ -2238,15 +2238,16 @@ object SongPlayer {
         }
         if (local && streamed.isNotBlank() && com.music.spotui.extensions.ExtensionAudio.providerOf(streamed) == id) { ext.setSessionSource(id); done(SourceSwitch.PLAYING); return }
         val song = when {
-            trackId.isBlank() || elsewhere -> null
+            elsewhere -> null
             t != null -> localSong(t)
-            else -> _queue.value.current?.takeIf { it.spotifyTrackId == trackId }
+            else -> _queue.value.current
         }
         if (song == null) { ext.setSessionSource(id); done(SourceSwitch.NEXT_SONG); return }
+        val lookupTrackId = effectiveTrackId.ifBlank { song.spotifyTrackId.ifBlank { song.url } }
         AppLog.d("audio: ${song.title} asked to $id, picked in the player")
         scope.launch {
             val stream = runCatching {
-                ext.audioFrom(id, ext.trackInfo(trackId, song.title, song.singer, song.album, song.durationMs.toLong(), song.coverUri))
+                ext.audioFrom(id, ext.trackInfo(lookupTrackId, song.title, song.singer, song.album, song.durationMs.toLong(), song.coverUri))
             }.getOrNull()
             main.post {
                 if (stream == null) { done(SourceSwitch.MISSING); return@post }
@@ -2254,14 +2255,14 @@ object SongPlayer {
                 // Another song meanwhile: it plays as it was asked; the songs after it follow the new order.
                 val nowLocal = LocalPlayer.active.value
                 val nowId = if (nowLocal) LocalPlayer.current()?.let(::streamedTrackId).orEmpty() else trackIdOf(_nowPlaying.value.uri)
-                if (nowId != trackId || routing) { done(SourceSwitch.NEXT_SONG); return@post }
-                com.music.spotui.extensions.ExtensionAudio.use(trackId, stream)
+                if ((effectiveTrackId.isNotBlank() && nowId != effectiveTrackId) || routing) { done(SourceSwitch.NEXT_SONG); return@post }
+                com.music.spotui.extensions.ExtensionAudio.use(lookupTrackId, stream)
                 if (nowLocal) { done(if (LocalPlayer.reopen()) SourceSwitch.PLAYING else SourceSwitch.NEXT_SONG); return@post }
                 // Spotify played it: the extension plays it from there, the engine's queue after it, as a resume does.
                 val np = _nowPlaying.value
                 val q = _queue.value
-                val songs = (listOfNotNull(q.current) + (q.queued + q.nextUp).map { it.song }).takeIf { l -> l.any { it.spotifyTrackId == trackId } }
-                if (!isPlaying()) { putPausedOnExtension(trackId, songs ?: listOf(song), done); return@post }
+                val songs = (listOfNotNull(q.current) + (q.queued + q.nextUp).map { it.song }).takeIf { l -> l.any { it.spotifyTrackId == lookupTrackId } }
+                if (!isPlaying()) { putPausedOnExtension(lookupTrackId, songs ?: listOf(song), done); return@post }
                 playSong(np.uri, contextUri = np.contextUri.ifBlank { null }, positionMs = getCurrentPosition(), songs = songs, spotifyFirst = false)
                 done(SourceSwitch.PLAYING)
             }

@@ -132,21 +132,55 @@ object YtMusicArtistClient {
         val body = baseContext().put("query", query.trim()).put("params", SEARCH_PARAM_VIDEOS)
         val raw = runCatching { post("search", body) }.getOrNull()
         val ytmHits = raw?.let { parseVideoSearch(it) }.orEmpty()
-        if (ytmHits.isNotEmpty()) return ytmHits.take(limit)
-        // Fallback to NewPipe plain YouTube video search if InnerTube search returned nothing.
-        return runCatching {
-            YouTubeSource.searchVideos(query.trim()).mapNotNull { hit ->
-                val vid = YouTubeSource.videoId(hit.url) ?: return@mapNotNull null
-                YouTubeTrackItem(
-                    videoId = vid,
-                    title = hit.name,
-                    artist = hit.uploader,
-                    durationMs = if (hit.durationSec > 0) hit.durationSec * 1000L else 0L,
-                    thumbnailUrl = "https://i.ytimg.com/vi/$vid/hqdefault.jpg",
-                    isVideo = true,
-                )
+        val candidates = if (ytmHits.isNotEmpty()) {
+            ytmHits
+        } else {
+            runCatching {
+                YouTubeSource.searchVideos(query.trim()).mapNotNull { hit ->
+                    val vid = YouTubeSource.videoId(hit.url) ?: return@mapNotNull null
+                    YouTubeTrackItem(
+                        videoId = vid,
+                        title = hit.name,
+                        artist = hit.uploader,
+                        durationMs = if (hit.durationSec > 0) hit.durationSec * 1000L else 0L,
+                        thumbnailUrl = "https://i.ytimg.com/vi/$vid/hqdefault.jpg",
+                        isVideo = true,
+                    )
+                }
+            }.getOrDefault(emptyList())
+        }
+        return filterAndPrioritizeVideos(candidates, query).take(limit)
+    }
+
+    private fun filterAndPrioritizeVideos(videos: List<YouTubeTrackItem>, query: String): List<YouTubeTrackItem> {
+        val cleanQuery = query.lowercase(Locale.ROOT)
+        val filtered = videos.filter { item ->
+            val title = item.title.lowercase(Locale.ROOT)
+            val artist = item.artist.lowercase(Locale.ROOT)
+            val isGenericLive = title.contains("live now") || title.contains("24/7 live") || title.contains("streamed")
+            val isOfficialArtistStation = isGenericLive && (
+                artist.contains("official") ||
+                artist.contains("vevo") ||
+                artist.contains("billy joel") ||
+                artist.contains("elton john") ||
+                cleanQuery.contains("live") ||
+                cleanQuery.contains("station") ||
+                (cleanQuery.isNotBlank() && artist.contains(cleanQuery))
+            )
+            !isGenericLive || isOfficialArtistStation
+        }
+        return filtered.sortedWith(
+            compareByDescending<YouTubeTrackItem> { item ->
+                val title = item.title.lowercase(Locale.ROOT)
+                val artist = item.artist.lowercase(Locale.ROOT)
+                when {
+                    title.contains("official music video") || title.contains("official video") -> 4
+                    title.contains("mv") || title.contains("official audio") -> 3
+                    artist.contains("official") || artist.contains("vevo") -> 2
+                    else -> 0
+                }
             }
-        }.getOrDefault(emptyList()).take(limit)
+        )
     }
 
     suspend fun resolveArtist(artistName: String, knownId: String = ""): YouTubeArtistRef? = withContext(Dispatchers.IO) {

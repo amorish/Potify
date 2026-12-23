@@ -203,11 +203,21 @@ object AutoBrowser {
     // ── Playlists (alphabetical A–Z list) & Albums (grid) ──
 
     private suspend fun playlistsAlphabetical(): List<MediaItem> {
-        val entries = (firstResult { Graph.api.getLibrary() } ?: emptyList())
+        val remoteEntries = (firstResult { Graph.api.getLibrary() } ?: emptyList())
             .filter { it.isPlaylist && it.spotifyId != com.music.spotui.data.api.Api.HomeCache.LIKED_SONGS_ID }
-            .sortedBy { it.name.lowercase() }
-        return entries.take(MAX_ITEMS).map { e ->
-            browsable("pl:${e.spotifyId}", e.name, art(e.coverUri), subtitle = e.subtitle, grid = false)
+        val localEntries = com.music.spotui.data.local.LocalPlaylists.list().map { pl ->
+            com.music.spotui.data.entity.LibraryEntry(
+                spotifyId = "local:${pl.id}",
+                name = pl.name,
+                coverUri = pl.items.firstOrNull()?.artUri.orEmpty(),
+                subtitle = "${pl.items.size} tracks",
+                isPlaylist = true,
+            )
+        }
+        val combined = (remoteEntries + localEntries).sortedBy { it.name.lowercase() }
+        return combined.take(MAX_ITEMS).map { e ->
+            val mediaId = if (e.spotifyId.startsWith("local:")) "lpl:${e.spotifyId.removePrefix("local:")}" else "pl:${e.spotifyId}"
+            browsable(mediaId, e.name, art(e.coverUri), subtitle = e.subtitle, grid = false)
         }
     }
 
@@ -216,7 +226,7 @@ object AutoBrowser {
             .filter { !it.isPlaylist && it.spotifyId != com.music.spotui.data.api.Api.HomeCache.LIKED_SONGS_ID }
             .sortedBy { it.name.lowercase() }
         return entries.take(MAX_ITEMS).map { e ->
-            browsable("al:${e.spotifyId}", e.name, art(e.coverUri), subtitle = e.subtitle, grid = true)
+            browsable("al:${e.spotifyId}", e.name, art(e.coverUri), subtitle = e.subtitle.ifBlank { e.artists }, grid = true)
         }
     }
 

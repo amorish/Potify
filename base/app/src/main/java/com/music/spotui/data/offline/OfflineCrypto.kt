@@ -193,8 +193,10 @@ object OfflineCrypto {
                 }
                 return length
             }
-            if (dataSpec.uri.scheme == com.music.spotui.video.YouTubeStreamPlayback.SCHEME) {
+            val scheme = dataSpec.uri.scheme
+            if (scheme == com.music.spotui.video.YouTubeStreamPlayback.SCHEME || scheme == com.music.spotui.radio.YouTubeLiveStations.STREAM_SCHEME) {
                 val videoId = com.music.spotui.video.YouTubeStreamPlayback.videoIdOf(dataSpec.uri)
+                    ?: com.music.spotui.radio.YouTubeLiveStations.videoIdFromStreamUri(dataSpec.uri.toString())
                     ?: throw IOException("missing YouTube videoId")
                 val (ds, len) = com.music.spotui.video.YouTubeStreamPlayback.openHttpAudio(dataSpec, videoId)
                 active = ds

@@ -811,6 +811,26 @@
     <string name="settings_automix_tempo_wide">Wide (16 %)</string>
     <string name="settings_automix_eq">DJ EQ</string>
     <string name="settings_automix_eq_detail">Bass swap and filters during the mix. Off, only the volumes move.</string>
+
+    <!-- Swipe Actions -->
+    <string name="swipe_actions_title">Swipe Actions</string>
+    <string name="swipe_left_action_title">Swipe Left Action</string>
+    <string name="swipe_right_action_title">Swipe Right Action</string>
+    <string name="swipe_action_off">Off</string>
+    <string name="swipe_action_add_to_queue">Add to Queue</string>
+    <string name="swipe_action_play_next">Play Next</string>
+    <string name="swipe_action_like_favorite">Like / Favorite</string>
+    <string name="swipe_action_add_to_playlist">Add to Playlist</string>
+    <string name="swipe_action_remove_from_playlist">Remove from Playlist</string>
+
+    <!-- Backup & Restore -->
+    <string name="settings_backup_title">Backup &amp; Restore</string>
+    <string name="settings_export_button">Export Settings</string>
+    <string name="settings_import_button">Import Settings</string>
+    <string name="settings_export_success">Settings exported successfully</string>
+    <string name="settings_export_failed">Failed to export settings</string>
+    <string name="settings_import_success">Settings restored successfully</string>
+    <string name="settings_import_failed">Failed to import settings: Invalid file</string>
     <string name="settings_automix_pulse">Player animation</string>
     <string name="settings_automix_pulse_subtle">Subtle</string>
     <string name="settings_automix_pulse_strong">Strong</string>

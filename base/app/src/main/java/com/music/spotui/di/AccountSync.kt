@@ -279,8 +279,24 @@ object AccountSync {
 
         override val localActive: Boolean get() = LocalPlayer.active.value || watch != null
         override val routing: Boolean get() = SongPlayer.routing
-        /** The setting, for the chosen provider while its account is signed in (none: never). */
-        override val enabled: Boolean get() = ConnectMirrorPref.on && provider != AccountProviders.NONE
+        override val enabled: Boolean
+            get() {
+                val on = ConnectMirrorPref.on
+                if (!on) {
+                    ConnectMirrorPref.updateStatus(ConnectMirrorPref.MirrorStatus.DISABLED)
+                    return false
+                }
+                if (com.music.spotui.data.DataSaver.active) {
+                    ConnectMirrorPref.updateStatus(ConnectMirrorPref.MirrorStatus.DATA_SAVER, "Data Saver is active")
+                    return false
+                }
+                if (provider == AccountProviders.NONE) {
+                    ConnectMirrorPref.updateStatus(ConnectMirrorPref.MirrorStatus.DISCONNECTED, "No active Spotify account")
+                    return false
+                }
+                ConnectMirrorPref.updateStatus(ConnectMirrorPref.MirrorStatus.ACTIVE)
+                return true
+            }
         override val dataSaver: Boolean get() = com.music.spotui.data.DataSaver.active
         override val engineIntended: Boolean get() = SongPlayer.engineIntended()
 
