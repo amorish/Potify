@@ -171,7 +171,7 @@
       "tag": "v1.4.3"
     },
     "936426211": {
-      "count": 283,
+      "count": 286,
       "name": "Potify-1.4.3-arm64.apk",
       "tag": "v1.4.3"
     },
@@ -181,22 +181,22 @@
       "tag": "v1.4.3"
     },
     "941433359": {
-      "count": 7,
+      "count": 8,
       "name": "Potify-1.4.4-arm32.apk",
       "tag": "v1.4.4"
     },
     "941433360": {
-      "count": 14,
+      "count": 16,
       "name": "Potify-1.4.4-universal.apk",
       "tag": "v1.4.4"
     },
     "941433361": {
-      "count": 206,
+      "count": 226,
       "name": "Potify-1.4.4-arm64.apk",
       "tag": "v1.4.4"
     },
     "941433362": {
-      "count": 3,
+      "count": 6,
       "name": "Potify-1.4.4-TV.apk",
       "tag": "v1.4.4"
     }
