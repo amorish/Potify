@@ -1,202 +1,202 @@
 {
   "live": {
     "840290553": {
-      "count": 1,
+      "count": 2,
       "name": "Potify-1.1.0-TV.apk",
       "tag": "v1.1.0"
     },
     "840290557": {
-      "count": 0,
+      "count": 1,
       "name": "Potify-1.1.0-universal.apk",
       "tag": "v1.1.0"
     },
     "840290558": {
-      "count": 9,
+      "count": 10,
       "name": "Potify-1.1.0-ARMv8.apk",
       "tag": "v1.1.0"
     },
     "840290560": {
-      "count": 3,
+      "count": 4,
       "name": "Potify-1.1.0-ARMv7.apk",
       "tag": "v1.1.0"
     },
     "841647786": {
-      "count": 2,
+      "count": 3,
       "name": "Potify-1.2.0-TV.apk",
       "tag": "v1.2.0"
     },
     "841647788": {
-      "count": 3,
+      "count": 4,
       "name": "Potify-1.2.0-universal.apk",
       "tag": "v1.2.0"
     },
     "841647789": {
-      "count": 4,
+      "count": 5,
       "name": "Potify-1.2.0-ARMv7.apk",
       "tag": "v1.2.0"
     },
     "841647790": {
-      "count": 5,
+      "count": 6,
       "name": "Potify-1.2.0-ARMv8.apk",
       "tag": "v1.2.0"
     },
     "854580337": {
-      "count": 7,
+      "count": 8,
       "name": "Potify-1.3.0-ARMv8.apk",
       "tag": "v1.3.0"
     },
     "854580338": {
-      "count": 1,
+      "count": 2,
       "name": "Potify-1.3.0-ARMv7.apk",
       "tag": "v1.3.0"
     },
     "854580339": {
-      "count": 1,
+      "count": 2,
       "name": "Potify-1.3.0-universal.apk",
       "tag": "v1.3.0"
     },
     "854580340": {
-      "count": 0,
+      "count": 1,
       "name": "Potify-1.3.0-TV.apk",
       "tag": "v1.3.0"
     },
     "854911397": {
-      "count": 8,
+      "count": 9,
       "name": "Potify-1.3.1-TV.apk",
       "tag": "v1.3.1"
     },
     "854911399": {
-      "count": 64,
+      "count": 65,
       "name": "Potify-1.3.1-ARMv8.apk",
       "tag": "v1.3.1"
     },
     "854911406": {
-      "count": 26,
+      "count": 27,
       "name": "Potify-1.3.1-universal.apk",
       "tag": "v1.3.1"
     },
     "854911429": {
-      "count": 30,
+      "count": 31,
       "name": "Potify-1.3.1-ARMv7.apk",
       "tag": "v1.3.1"
     },
     "860677047": {
-      "count": 146,
+      "count": 147,
       "name": "Potify-1.3.2-arm32.apk",
       "tag": "v1.3.2"
     },
     "860677051": {
-      "count": 72,
+      "count": 73,
       "name": "Potify-1.3.2-TV.apk",
       "tag": "v1.3.2"
     },
     "860677052": {
-      "count": 202,
+      "count": 203,
       "name": "Potify-1.3.2-universal.apk",
       "tag": "v1.3.2"
     },
     "860677061": {
-      "count": 575,
+      "count": 576,
       "name": "Potify-1.3.2-arm64.apk",
       "tag": "v1.3.2"
     },
     "875682587": {
-      "count": 39,
+      "count": 40,
       "name": "Potify-1.4.0-universal.apk",
       "tag": "v1.4.0"
     },
     "875682588": {
-      "count": 19,
+      "count": 20,
       "name": "Potify-1.4.0-arm32.apk",
       "tag": "v1.4.0"
     },
     "875682590": {
-      "count": 4,
+      "count": 5,
       "name": "Potify-1.4.0-TV.apk",
       "tag": "v1.4.0"
     },
     "875682594": {
-      "count": 265,
+      "count": 266,
       "name": "Potify-1.4.0-arm64.apk",
       "tag": "v1.4.0"
     },
     "880883199": {
-      "count": 33,
+      "count": 34,
       "name": "Potify-1.4.1-arm32.apk",
       "tag": "v1.4.1"
     },
     "880883202": {
-      "count": 61,
+      "count": 62,
       "name": "Potify-1.4.1-TV.apk",
       "tag": "v1.4.1"
     },
     "880883203": {
-      "count": 54,
+      "count": 55,
       "name": "Potify-1.4.1-universal.apk",
       "tag": "v1.4.1"
     },
     "880883205": {
-      "count": 588,
+      "count": 589,
       "name": "Potify-1.4.1-arm64.apk",
       "tag": "v1.4.1"
     },
     "913740823": {
-      "count": 50,
+      "count": 51,
       "name": "Potify-1.4.2-TV.apk",
       "tag": "v1.4.2"
     },
     "913740824": {
-      "count": 62,
+      "count": 63,
       "name": "Potify-1.4.2-arm32.apk",
       "tag": "v1.4.2"
     },
     "913740826": {
-      "count": 504,
+      "count": 506,
       "name": "Potify-1.4.2-arm64.apk",
       "tag": "v1.4.2"
     },
     "913740827": {
-      "count": 74,
+      "count": 75,
       "name": "Potify-1.4.2-universal.apk",
       "tag": "v1.4.2"
     },
     "936426206": {
-      "count": 9,
+      "count": 10,
       "name": "Potify-1.4.3-arm32.apk",
       "tag": "v1.4.3"
     },
     "936426208": {
-      "count": 20,
+      "count": 26,
       "name": "Potify-1.4.3-TV.apk",
       "tag": "v1.4.3"
     },
     "936426211": {
-      "count": 287,
+      "count": 288,
       "name": "Potify-1.4.3-arm64.apk",
       "tag": "v1.4.3"
     },
     "936426212": {
-      "count": 17,
+      "count": 18,
       "name": "Potify-1.4.3-universal.apk",
       "tag": "v1.4.3"
     },
     "941433359": {
-      "count": 43,
+      "count": 47,
       "name": "Potify-1.4.4-arm32.apk",
       "tag": "v1.4.4"
     },
     "941433360": {
-      "count": 62,
+      "count": 66,
       "name": "Potify-1.4.4-universal.apk",
       "tag": "v1.4.4"
     },
     "941433361": {
-      "count": 705,
+      "count": 723,
       "name": "Potify-1.4.4-arm64.apk",
       "tag": "v1.4.4"
     },
     "941433362": {
-      "count": 46,
+      "count": 49,
       "name": "Potify-1.4.4-TV.apk",
       "tag": "v1.4.4"
     }
