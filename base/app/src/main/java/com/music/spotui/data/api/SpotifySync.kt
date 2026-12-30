@@ -169,6 +169,7 @@ object SpotifySync {
             subtitle = app.getString(R.string.assisted_curation_search_playlist) + ProfileCache.name?.let { " • $it" }.orEmpty(),
             coverUri = "", isPlaylist = true, uri = placeholderId,
             addedAt = java.time.Instant.now().toString(),
+            ownerUri = ProfileCache.id?.takeIf { it.isNotBlank() }?.let { "spotify:user:$it" }.orEmpty(),
         ))
         var tracksAdded = true
         LibraryEdits.run(context, edit, write = {

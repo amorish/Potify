@@ -10,6 +10,7 @@ data class ArtistOverviewModel(
     val name: String = "",
     val verified: Boolean = false,
     val monthlyListeners: Long? = null,
+    val worldRank: Int? = null,
     val biography: String? = null,
     val headerImage: String = "",
     val avatarImage: String = "",
@@ -17,6 +18,8 @@ data class ArtistOverviewModel(
     val popularReleases: List<AlbumsModel> = emptyList(),
     val appearsOn: List<AlbumsModel> = emptyList(),
     val relatedArtists: List<ArtistsModel> = emptyList(),
+    val featuring: List<LibraryEntry> = emptyList(),
+    val artistPlaylists: List<LibraryEntry> = emptyList(),
 )
 
 data class ArtistTrackUi(

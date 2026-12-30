@@ -69,7 +69,13 @@ object WatchEngine : app.myspoti.spotify.sync.MirrorEngine {
         scope.launch { e.now.collect { n -> _now.value = n; WatchPlaybackService.follow(app, n?.playing == true) } }
         scope.launch {
             e.events.collect { ev ->
-                if (ev is EngineEvent.Failure) { Log.w(TAG, "native: $ev"); if (ev.message.startsWith("player:")) _error.value = ev.message }
+                if (ev is EngineEvent.Failure) {
+                    Log.w(TAG, "native: $ev")
+                    val friendly = if (ev.message.contains("widevine", ignoreCase = true) || ev.message.contains("drm", ignoreCase = true)) {
+                        "Sync extensions in Settings to play on this watch"
+                    } else ev.message
+                    if (ev.message.startsWith("player:") || friendly != ev.message) _error.value = friendly
+                }
                 // The dealer closed: no command reaches the watch; the next use starts the engine again.
                 if (ev is EngineEvent.Disconnected) dropped(e)
             }
@@ -108,6 +114,8 @@ object WatchEngine : app.myspoti.spotify.sync.MirrorEngine {
     fun toggle(context: Context) = run(context) { if (_now.value?.playing == true) it.pause() else it.resume() }
     fun next(context: Context) = run(context) { it.skipNext() }
     fun previous(context: Context) = run(context) { it.previous() }
+    fun seekTo(context: Context, ms: Long) = run(context) { it.seekTo(ms) }
+    fun clearError() { _error.value = null }
     fun pause() { scope.launch { runCatching { engine?.pause() } } }
 
     /** Leaves the account's devices and frees the player (the service's end). */
@@ -133,10 +141,25 @@ class WatchPlaybackService : android.app.Service() {
         val local = WatchLocal.now.value
         val engine = WatchEngine.now.value
         val open = android.app.PendingIntent.getActivity(this, 0, Intent(this, WatchActivity::class.java), android.app.PendingIntent.FLAG_IMMUTABLE)
+        val pauseIntent = android.app.PendingIntent.getService(
+            this,
+            1,
+            Intent(this, WatchPlaybackService::class.java).setAction(ACTION_PAUSE),
+            android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val pauseAction = android.app.Notification.Action.Builder(
+            android.graphics.drawable.Icon.createWithResource(this, R.drawable.ic_bc_pause),
+            getString(R.string.wear_pause),
+            pauseIntent,
+        ).build()
         val notification = android.app.Notification.Builder(this, CHANNEL)
-            .setSmallIcon(android.R.drawable.ic_media_play)
-            .setContentTitle(local?.name ?: engine?.name ?: getString(R.string.app_name)).setContentText(local?.artists ?: engine?.artists.orEmpty())
-            .setContentIntent(open).setOngoing(true).build()
+            .setSmallIcon(R.drawable.ic_potify_mark)
+            .setContentTitle(local?.name ?: engine?.name ?: getString(R.string.app_name))
+            .setContentText(local?.artists ?: engine?.artists.orEmpty())
+            .setContentIntent(open)
+            .addAction(pauseAction)
+            .setOngoing(true)
+            .build()
         startForeground(1, notification, android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
         return START_NOT_STICKY
     }

@@ -84,8 +84,9 @@ object LocalPlayer {
             com.music.spotui.data.offline.ExtStreamCache.Factory(Graph.app)).setLoadErrorHandlingPolicy(NoAudioNotRetried))
         .setLoadControl(androidx.media3.exoplayer.DefaultLoadControl.Builder()
             // Buffer ahead sequentially on ExoPlayer's single reader thread (no competing CacheWriter
-            // locks on SimpleCache): tuned for snappy offline starts/skips and low GC pressure.
-            .setBufferDurationsMs(15_000, 60_000, 500, 1_500)
+            // locks on SimpleCache): lower initial buffer (250 ms) cuts track start/skip latency
+            // while keeping 1.5 s after rebuffer so unstable networks stay steady.
+            .setBufferDurationsMs(15_000, 60_000, 250, 1_500)
             .setTargetBufferBytes(12 * 1024 * 1024)
             .setPrioritizeTimeOverSizeThresholds(false)
             .setBackBuffer(15_000, true)
@@ -133,7 +134,7 @@ object LocalPlayer {
      */
     @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     private val PCM_BUFFER = androidx.media3.exoplayer.audio.DefaultAudioTrackBufferSizeProvider.Builder()
-        .setMinPcmBufferDurationUs(300_000).setMaxPcmBufferDurationUs(1_000_000).build()
+        .setMinPcmBufferDurationUs(250_000).setMaxPcmBufferDurationUs(1_000_000).build()
 
     /**
      * An AutoMix deck's renderers: its speed is the AudioTrack's own (set while it plays, at once and
@@ -298,6 +299,7 @@ object LocalPlayer {
             if (skipHidden(p, reason)) return
             com.music.spotui.data.offline.ExtStreamCache.activeTrackId = p.currentMediaItem?.localConfiguration?.uri
                 ?.takeIf { it.scheme == com.music.spotui.extensions.ExtensionAudio.SCHEME }?.lastPathSegment
+            rememberRadioHistory(current())
             prefetchNext(p); continueIfLast(p)
         }
 
@@ -379,9 +381,42 @@ object LocalPlayer {
         if (i == C.INDEX_UNSET) return
         val uri = p.getMediaItemAt(i).localConfiguration?.uri ?: return
         if (uri.scheme != com.music.spotui.extensions.ExtensionAudio.SCHEME) return
+        // Capture i+2 URI on main thread for lightweight JSON URL pre-resolution (no heavy bytes).
+        val uri2 = p.currentTimeline.takeIf { !it.isEmpty }
+            ?.getNextWindowIndex(i, p.repeatMode, p.shuffleModeEnabled)
+            ?.takeIf { it != C.INDEX_UNSET && it != i && it != p.currentMediaItemIndex }
+            ?.let { p.getMediaItemAt(it).localConfiguration?.uri }
+            ?.takeIf { it.scheme == com.music.spotui.extensions.ExtensionAudio.SCHEME }
         ahead = prefetch.launch {
-            kotlinx.coroutines.delay(AHEAD_DELAY_MS)
-            // Wait until the current song is comfortably buffered and no tap/download needs bandwidth.
+            // Phase 1: resolve lightweight stream URLs early (short delay so rapid skips cancel cleanly)
+            // without waiting for 12 s of audio buffer — fast 2 s skips hit a warm URL instead of 1-3 s API wait.
+            kotlinx.coroutines.delay(AHEAD_RESOLVE_DELAY_MS)
+            while (isActive) {
+                val ready = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                    exo === p && p.playbackState == Player.STATE_READY
+                }
+                val busy = com.music.spotui.extensions.ExtensionAudio.isResolvingCurrent ||
+                    com.music.spotui.data.offline.OfflineDownloader.hasActiveDownloads
+                if (ready && !busy) break
+                kotlinx.coroutines.delay(250L)
+            }
+            if (!isActive) return@launch
+            app.myspoti.host.android.PlaybackService.noteNetworkLoad()
+            val s = runCatching { com.music.spotui.extensions.ExtensionAudio.resolve(uri, ahead = true) }.getOrNull()
+            // On unmetered networks with Data Saver off, also pre-resolve i+2's tiny JSON URL
+            // so rapid double-skips stay warm too (never downloads audio bytes for i+2).
+            val cheap = !com.music.spotui.data.DataSaver.metered
+            if (uri2 != null && cheap && !com.music.spotui.data.DataSaver.active && isActive &&
+                !com.music.spotui.extensions.ExtensionAudio.isResolvingCurrent &&
+                !com.music.spotui.data.offline.OfflineDownloader.hasActiveDownloads
+            ) {
+                runCatching { com.music.spotui.extensions.ExtensionAudio.resolve(uri2, ahead = true) }
+            }
+            if (s == null || !cheap || !isActive) return@launch
+            // Phase 2: hold heavy byte transfers (StreamHead / DASH warm / cacheAhead) until current song
+            // is comfortably buffered so prefetch never steals bandwidth from the playing track.
+            val remainingDelay = (AHEAD_DELAY_MS - AHEAD_RESOLVE_DELAY_MS).coerceAtLeast(0L)
+            if (remainingDelay > 0L) kotlinx.coroutines.delay(remainingDelay)
             while (isActive) {
                 val ready = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
                     exo === p && p.playbackState == Player.STATE_READY && p.totalBufferedDuration >= AHEAD_MIN_BUFFER_MS
@@ -401,27 +436,24 @@ object LocalPlayer {
                     !com.music.spotui.extensions.ExtensionAudio.isResolvingCurrent &&
                     !com.music.spotui.data.offline.OfflineDownloader.hasActiveDownloads
             }
-            // Over the network, which no player state shows: the service's Wi-Fi lock covers it.
-            app.myspoti.host.android.PlaybackService.noteNetworkLoad()
             runCatching {
-                val s = com.music.spotui.extensions.ExtensionAudio.resolve(uri, ahead = true) ?: return@launch
                 if (!keepGoing()) return@launch
-                val cheap = !com.music.spotui.data.DataSaver.metered
                 if (s.manifest != null) {
                     val live = com.music.spotui.data.offline.DashLive.open(s.manifest!!, s.headers, com.music.spotui.data.offline.OfflineDownloader.DownloadUa)
-                    if (cheap && keepGoing()) live.warm()
-                } else if (cheap && keepGoing()) {
+                    if (keepGoing()) live.warm()
+                } else if (keepGoing()) {
                     com.music.spotui.data.offline.StreamHead.fetch(uri.lastPathSegment.orEmpty(), s.url, s.headers,
                         System.currentTimeMillis() + s.keepMs(HEAD_KEEP_MS), keepGoing)
                 }
                 // The whole next song (or its start, a long one) into the cache: it plays on if
                 // the network drops meanwhile, airplane mode included.
-                if (cheap && keepGoing() && !com.music.spotui.data.DataSaver.active)
+                if (keepGoing() && !com.music.spotui.data.DataSaver.active)
                     com.music.spotui.data.offline.ExtStreamCache.cacheAhead(Graph.app, uri, keepGoing)
             }
         }
     }
 
+    private const val AHEAD_RESOLVE_DELAY_MS = 600L
     private const val AHEAD_DELAY_MS = 6_000L
     private const val AHEAD_MIN_BUFFER_MS = 12_000L
 
@@ -587,7 +619,7 @@ object LocalPlayer {
         // a random song first). The list's order is kept for shuffle off.
         val start = index.coerceIn(0, list.lastIndex)
         val whole = shuffle && !isStation && all.size > 1
-        val order = if (whole) LocalQueueOrder.shuffledWhole(all, start, isQueued) { it.shuffled() } else all
+        val order = if (whole) LocalQueueOrder.shuffledWhole(all, start, isQueued, { ShuffleOrder.primaryArtistKey(it.artist) }) { it.shuffled() } else all
         if (whole) { tracks.clear(); tracks.addAll(order); unshuffled = all.filterNot(isQueued) }
         listName = context ?: Graph.app.getString(app.myspoti.engine.R.string.local_files_title)
         listUri = contextUri
@@ -1820,7 +1852,7 @@ object LocalPlayer {
         val cur = p.currentMediaItemIndex.coerceIn(0, tracks.lastIndex)
         if (on) {
             unshuffled = tracks.filterNot(isQueued)
-            arrange(LocalQueueOrder.shuffled(tracks.toList(), cur, isQueued) { it.shuffled() })
+            arrange(LocalQueueOrder.shuffled(tracks.toList(), cur, isQueued, { ShuffleOrder.primaryArtistKey(it.artist) }) { it.shuffled() })
         } else {
             val before = unshuffled.orEmpty()
             unshuffled = null
@@ -1922,6 +1954,65 @@ object LocalPlayer {
         publish()
     }
 
+    /**
+     * Atomically replaces the songs *after* the currently playing track (used by Smart shuffle)
+     * without stopping, seeking, re-resolving or glitching audio on the current track.
+     * User-queued items right after the current track are preserved ahead of [newUpcoming].
+     */
+    fun replaceUpcoming(newUpcoming: List<LocalTrack>) {
+        val p = exo ?: return
+        if (!active.value || tracks.isEmpty()) return
+        val cur = p.currentMediaItemIndex.coerceIn(0, tracks.lastIndex)
+        val preservedQueued = tracks.drop(cur + 1).filter(isQueued)
+        val keptIds = (listOf(tracks[cur]) + preservedQueued).map(::spotifyId).filter(String::isNotBlank).toSet()
+        val filteredNext = newUpcoming.filter { t ->
+            val id = spotifyId(t)
+            id.isBlank() || id !in keptIds
+        }
+        val tail = preservedQueued + filteredNext
+        arranging = true
+        try {
+            unshuffled = null
+            if (cur + 1 < p.mediaItemCount) p.removeMediaItems(cur + 1, p.mediaItemCount)
+            if (tail.isNotEmpty()) p.addMediaItems(cur + 1, tail.map(::item))
+            val head = tracks.take(cur + 1)
+            tracks.clear()
+            tracks.addAll(head)
+            tracks.addAll(tail)
+        } finally {
+            arranging = false
+        }
+        prefetchNext(p)
+        publish()
+    }
+
+    /**
+     * Removes unplayed non-queued tracks after the current item whose Spotify id is in [trackIds]
+     * (used when turning Smart shuffle off) without touching the playing track or user queue.
+     */
+    fun removeUpcomingMatching(trackIds: Set<String>) {
+        val p = exo ?: return
+        if (!active.value || tracks.isEmpty() || trackIds.isEmpty()) return
+        val cur = p.currentMediaItemIndex.coerceIn(0, tracks.lastIndex)
+        val removeIndices = (tracks.lastIndex downTo cur + 1).filter { idx ->
+            val t = tracks[idx]
+            !isQueued(t) && spotifyId(t) in trackIds
+        }
+        if (removeIndices.isEmpty()) return
+        arranging = true
+        try {
+            removeIndices.forEach { idx ->
+                val t = tracks.removeAt(idx)
+                unshuffled = unshuffled?.filterNot { it === t }
+                p.removeMediaItem(idx)
+            }
+        } finally {
+            arranging = false
+        }
+        prefetchNext(p)
+        publish()
+    }
+
     /** Puts the player's items in [target]'s order with moves only, so the current song keeps playing. */
     private fun arrange(target: List<LocalTrack>) {
         val p = exo ?: return
@@ -1994,6 +2085,26 @@ object LocalPlayer {
         publish()
     }
 
+    private val recentRadioIds = ArrayDeque<String>()
+    private val recentRadioKeys = ArrayDeque<String>()
+    private const val MAX_RADIO_HISTORY = 100
+
+    private fun rememberRadioHistory(t: LocalTrack?) {
+        if (t == null || t.isRadio) return
+        val id = spotifyId(t)
+        if (id.isNotBlank()) {
+            recentRadioIds.remove(id)
+            recentRadioIds.addLast(id)
+            while (recentRadioIds.size > MAX_RADIO_HISTORY) recentRadioIds.removeFirst()
+        }
+        val key = com.music.spotui.extensions.AudioRoute.canonicalKey(t.title, t.artist)
+        if (key.isNotBlank()) {
+            recentRadioKeys.remove(key)
+            recentRadioKeys.addLast(key)
+            while (recentRadioKeys.size > MAX_RADIO_HISTORY) recentRadioKeys.removeFirst()
+        }
+    }
+
     /** The Spotify id of a song an extension streams or of a downloaded one, "" for a file of the device. */
     private fun spotifyId(t: LocalTrack?): String = t?.let(::spotifyIdOf).orEmpty()
 
@@ -2023,7 +2134,13 @@ object LocalPlayer {
         if (!active.value || radioOf != id) return
         // Repeat all tapped meanwhile: the queue plays again from its first song instead.
         if (p !== exo || !radioAllowed(id) || spotifyId(current()) != id || p.hasNextMediaItem()) { forgetRadio(); return }
-        val more = com.music.spotui.extensions.AudioRoute.continuation(songs, tracks.map(::spotifyId))
+        val more = com.music.spotui.extensions.AudioRoute.continuation(
+            songs,
+            tracks.map(::spotifyId),
+            isBlocked = { com.music.spotui.data.preferences.BlockedArtists.isBlockedCredit(it.singer) },
+            recentIds = recentRadioIds,
+            recentCanonicalKeys = tracks.map { com.music.spotui.extensions.AudioRoute.canonicalKey(it.title, it.artist) } + recentRadioKeys,
+        )
         if (more.isEmpty()) {
             radioEmpty = true
             if (moveOnWhenReady) spotifyContinues()
@@ -2192,7 +2309,10 @@ object LocalPlayer {
      */
     private fun skipHidden(p: ExoPlayer, reason: Int): Boolean {
         val t = current()
-        val hidden = t != null && com.music.spotui.data.preferences.HiddenSongs.isHidden(spotifyIdOf(t))
+        val hidden = t != null && (
+            com.music.spotui.data.preferences.HiddenSongs.isHidden(spotifyIdOf(t)) ||
+                com.music.spotui.data.preferences.BlockedArtists.isBlockedCredit(t.artist)
+            )
         val ours = reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO || (hiddenRun > 0 && reason == Player.MEDIA_ITEM_TRANSITION_REASON_SEEK)
         if (!hidden || !ours || hiddenRun >= tracks.size || !p.hasNextMediaItem()) { hiddenRun = 0; return false }
         hiddenRun++

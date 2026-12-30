@@ -170,4 +170,23 @@ class RequestTest {
         assertEquals(1, rig.http.count("/melody/v1/license_url"))
         assertEquals(2, rig.http.count("/audio/license"))
     }
+
+    @Test
+    fun ordered_play_keeps_order_url_and_forces_shuffle_off() {
+        val body = Bodies.playFields(
+            firefox,
+            contextUri = "spotify:playlist:abc",
+            skipToUri = "spotify:track:1",
+            skipToIndex = null,
+            feature = "harmony",
+            order = listOf("spotify:track:1", "spotify:track:2"),
+            orderStamp = 123456L,
+            shuffle = true,
+        )
+        val ctx = body["context"]!!.jsonObject
+        assertEquals("context://spotify:playlist:abc?order=123456", ctx["url"]!!.jsonPrimitive.content)
+        assertEquals(2, ctx["pages"]!!.jsonArray[0].jsonObject["tracks"]!!.jsonArray.size)
+        val override = body["options"]!!.jsonObject["player_options_override"]!!.jsonObject
+        assertEquals("false", override["shuffling_context"]!!.jsonPrimitive.content)
+    }
 }

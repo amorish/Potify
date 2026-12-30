@@ -811,20 +811,30 @@ private fun SpotifyTopCardsRow(
                 )
             }
             Spacer(Modifier.weight(1f).heightIn(min = 12.dp))
-            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                if (topArtistName.isNotBlank()) {
-                    com.music.spotui.ui.components.ProfileAvatar(
-                        url = topArtistImage.ifBlank { null },
-                        name = topArtistName,
-                        size = 124.dp,
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(1f)
+                    .clip(CircleShape)
+                    .background(tone(0xFF282828)),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (topArtistName.isNotBlank() && topArtistImage.isNotBlank()) {
+                    GlideImage(
+                        model = topArtistImage,
+                        contentDescription = topArtistName,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                } else if (topArtistName.isNotBlank()) {
+                    Text(
+                        text = topArtistName.first().uppercase(),
+                        color = AppText,
+                        fontSize = 40.sp,
+                        fontWeight = FontWeight.Bold,
                     )
                 } else {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier.size(124.dp).clip(CircleShape).background(tone(0xFF282828)),
-                    ) {
-                        Icon(Icons.Outlined.PersonOutline, contentDescription = null, tint = StatsSubtle, modifier = Modifier.size(44.dp))
-                    }
+                    Icon(Icons.Outlined.PersonOutline, contentDescription = null, tint = StatsSubtle, modifier = Modifier.size(44.dp))
                 }
             }
         }
@@ -982,20 +992,30 @@ internal fun StatsBentoGrid(
                     )
                 }
                 Spacer(Modifier.height(12.dp))
-                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    if (topArtistName.isNotBlank()) {
-                        com.music.spotui.ui.components.ProfileAvatar(
-                            url = topArtistImage.ifBlank { null },
-                            name = topArtistName,
-                            size = 124.dp,
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(1f)
+                        .clip(CircleShape)
+                        .background(tone(0xFF282828)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (topArtistName.isNotBlank() && topArtistImage.isNotBlank()) {
+                        GlideImage(
+                            model = topArtistImage,
+                            contentDescription = topArtistName,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    } else if (topArtistName.isNotBlank()) {
+                        Text(
+                            text = topArtistName.first().uppercase(),
+                            color = AppText,
+                            fontSize = 40.sp,
+                            fontWeight = FontWeight.Bold,
                         )
                     } else {
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier.size(124.dp).clip(CircleShape).background(tone(0xFF282828)),
-                        ) {
-                            Icon(Icons.Outlined.PersonOutline, contentDescription = null, tint = StatsSubtle, modifier = Modifier.size(44.dp))
-                        }
+                        Icon(Icons.Outlined.PersonOutline, contentDescription = null, tint = StatsSubtle, modifier = Modifier.size(44.dp))
                     }
                 }
             }

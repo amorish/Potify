@@ -1,0 +1,32 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Outlined tilted stage microphone lyrics icon matching reference -->
+    <group
+        android:pivotX="12"
+        android:pivotY="12"
+        android:rotation="45">
+        <path
+            android:fillColor="#00000000"
+            android:pathData="M8.1,7.4a3.9,3.9 0 1,1 7.8,0a3.9,3.9 0 1,1 -7.8,0"
+            android:strokeColor="#FFFFFFFF"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:strokeWidth="1.9" />
+        <path
+            android:fillColor="#00000000"
+            android:pathData="M8.6,9.7 L15.4,9.7"
+            android:strokeColor="#FFFFFFFF"
+            android:strokeLineCap="round"
+            android:strokeWidth="1.9" />
+        <path
+            android:fillColor="#00000000"
+            android:pathData="M8.7,9.7 L9.8,18.2 A2.2,2.2 0 0,0 14.2,18.2 L15.3,9.7"
+            android:strokeColor="#FFFFFFFF"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:strokeWidth="1.9" />
+    </group>
+</vector>

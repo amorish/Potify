@@ -27,7 +27,6 @@ import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -86,11 +85,12 @@ fun LikedFilterHeaderButton(
     modifier: Modifier = Modifier,
 ) {
     val lit = active || selected != null
+    val bg = animatedTint(if (lit) SpotifyFilterBlue else tone(0xFF292929), label = "likedFilterBtnBg")
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
             .clip(RoundedCornerShape(50))
-            .background(if (lit) SpotifyFilterBlue else tone(0xFF292929))
+            .background(bg)
             .clickable(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 8.dp),
     ) {
@@ -137,9 +137,6 @@ fun LikedGenreChips(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .background(
-                Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.72f)))
-            )
             .horizontalScroll(rememberScrollState())
             .padding(horizontal = 16.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -174,17 +171,19 @@ fun LikedGenreChips(
         }
         available.forEach { genre ->
             val isSelected = selected == genre
+            val pillBg = animatedTint(if (isSelected) Color.White else SpotifyFilterBlue, label = "likedGenreBg")
+            val pillFg = animatedTint(if (isSelected) Color.Black else Color.White, label = "likedGenreFg")
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .clip(RoundedCornerShape(50))
-                    .background(if (isSelected) Color.White else SpotifyFilterBlue)
+                    .background(pillBg)
                     .clickable { onSelect(if (isSelected) null else genre) }
                     .padding(horizontal = 16.dp, vertical = 8.dp),
             ) {
                 Text(
                     text = stringResource(genre.label),
-                    color = if (isSelected) Color.Black else Color.White,
+                    color = pillFg,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold,
                 )

@@ -36,22 +36,30 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.border
+import androidx.compose.foundation.Image
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextField
-import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import com.music.spotui.ui.components.SongOptionsSheet
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -123,29 +131,43 @@ fun SumUpSearchScreen(
     val context = LocalContext.current
 
     val text = searchViewModel.query
-    // Recents are the *items opened from results* (songs/artists/albums), not the
-    // typed queries, and only appear once the user taps into the search bar.
-    var searchFocused by remember { mutableStateOf(false) }
+    // Active search mode replaces avatar/"Search" header with compact ← search bar (mic stays inside).
+    var searchActive by remember { mutableStateOf(text.isNotBlank()) }
+    var submitted by remember { mutableStateOf(false) }
     var recents by remember {
         mutableStateOf(com.music.spotui.data.preferences.getRecentItems(context).filter { com.music.spotui.data.api.Features.PODCASTS || it.type != "show" })
     }
+    // Live verified cache so even older saved RecentItem artists display Spotify's verified badge.
+    val recentVerified = remember { mutableStateMapOf<String, Boolean>() }
+    LaunchedEffect(searchActive, recents) {
+        if (!searchActive) return@LaunchedEffect
+        val toCheck = recents.filter { it.type == "artist" && !it.verified && it.key.length == 22 && it.key !in recentVerified }.take(10)
+        toCheck.forEach { item ->
+            runCatching { app.myspoti.host.android.MyspotiRuntime.api.catalog.artist("spotify:artist:${item.key}") }
+                .onSuccess { a -> recentVerified[item.key] = a.verified }
+        }
+    }
     var menuSong by remember { mutableStateOf<SongsModel?>(null) }
-    // Re-tapping the Search tab while already on it focuses the field (official behaviour)
-    // and shows the recents again; no query is re-run. The field lives in the sticky bar,
-    // so a focus requester is handed down to it.
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
     val searchFieldFocus = remember { androidx.compose.ui.focus.FocusRequester() }
+    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
+    val dismissKeyboard = { keyboard?.hide(); focusManager.clearFocus() }
     LaunchedEffect(Unit) {
         com.music.spotui.ui.navigation.TabReselect.search.collect {
-            // Focus first: the keyboard should be up as soon as the tab is tapped.
-            // Not attached yet (screen being torn down): the tap is simply dropped.
-            runCatching { searchFieldFocus.requestFocus() }
+            searchActive = true
             if (listState.firstVisibleItemIndex != 0 || listState.firstVisibleItemScrollOffset != 0) {
                 listState.animateScrollToItem(0)
             }
         }
     }
-    // Spotify's filter chips: Top (mixed), or one kind of result.
+    LaunchedEffect(searchActive) {
+        if (searchActive) {
+            kotlinx.coroutines.delay(40)
+            runCatching { searchFieldFocus.requestFocus() }
+            keyboard?.show()
+        }
+    }
     val filter = searchViewModel.filter
     menuSong?.let { sel ->
         SongOptionsSheet(
@@ -156,31 +178,37 @@ fun SumUpSearchScreen(
         )
     }
 
-    // A tap on a result puts the keyboard away; the query and the list stay as they are.
-    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
-    val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
-    val dismissKeyboard = { keyboard?.hide(); focusManager.clearFocus() }
     val recordRecent: (com.music.spotui.data.preferences.RecentItem) -> Unit = { item ->
         dismissKeyboard()
         com.music.spotui.data.preferences.addRecentItem(context, item)
         recents = com.music.spotui.data.preferences.getRecentItems(context).filter { com.music.spotui.data.api.Features.PODCASTS || it.type != "show" }
     }
-    // One relevance-mixed list (songs, artists, albums interleaved) instead of
-    // separate type sections — matches how most music apps present search.
     val mixed = remember(results, filter) { filterSearchResults(results, filter) }
-    // Profiles are searched only when their chip is on (Spotify keeps them out of Top).
     val profiles by androidx.compose.runtime.produceState(emptyList<app.myspoti.api.MediaCard>(), text, filter) {
         value = emptyList()
         if (filter != SearchFilter.Profiles || text.isBlank()) return@produceState
         kotlinx.coroutines.delay(150)
         value = runCatching { app.myspoti.host.android.MyspotiRuntime.api.search.users(text.trim(), limit = 30).items }.getOrDefault(emptyList())
     }
-    val suggestions by androidx.compose.runtime.produceState(emptyList<String>(), text) {
+    val suggestions by androidx.compose.runtime.produceState(emptyList<String>(), text, submitted) {
         value = emptyList()
-        if (text.isBlank()) return@produceState
-        kotlinx.coroutines.delay(150)
-        value = runCatching { app.myspoti.host.android.MyspotiRuntime.api.search.suggestions(text.trim(), 6) }.getOrDefault(emptyList())
+        if (text.isBlank() || submitted) return@produceState
+        kotlinx.coroutines.delay(140)
+        value = runCatching { app.myspoti.host.android.MyspotiRuntime.api.search.suggestions(text.trim(), 5) }.getOrDefault(emptyList())
             .filter { !it.equals(text.trim(), ignoreCase = true) }
+    }
+    val submitQuery: (String) -> Unit = { q ->
+        val trimmed = q.trim()
+        searchViewModel.search(trimmed)
+        submitted = trimmed.isNotBlank()
+        dismissKeyboard()
+    }
+    val exitSearch: () -> Unit = {
+        dismissKeyboard()
+        searchViewModel.search("")
+        searchViewModel.filter = SearchFilter.Top
+        submitted = false
+        searchActive = false
     }
 
     LazyColumn(
@@ -188,88 +216,97 @@ fun SumUpSearchScreen(
         contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = com.music.spotui.ui.components.bottomBarsSpace()),
         modifier = Modifier
             .fillMaxSize()
-            // The field and the results capped at a readable width, centred, on wide windows
-            // (they ran 1800 dp long); the browse grid spreads over that width.
             .cappedPageWidth()
             .background(com.music.spotui.ui.theme.PageFill)
             .statusBarsPadding()
-
-    ){
-        item{
-            SearchTopBar()
+    ) {
+        if (!searchActive && text.isBlank()) {
+            item(key = "search-top-bar") { SearchTopBar() }
         }
-        stickyHeader {
-            SearchStickyBar(
-                text,
-                onFocusChange = { searchFocused = it },
-                focusRequester = searchFieldFocus,
-            ) {
-                searchViewModel.search(it)
+        stickyHeader(key = "search-sticky-bar") {
+            if (!searchActive && text.isBlank()) {
+                SearchIdleBar(
+                    onActivate = {
+                        searchActive = true
+                        submitted = false
+                    },
+                )
+            } else {
+                SearchActiveBar(
+                    text = text,
+                    focusRequester = searchFieldFocus,
+                    onBack = exitSearch,
+                    onTextChange = { next ->
+                        searchViewModel.search(next)
+                        if (submitted) submitted = false
+                        if (next.isBlank()) searchViewModel.filter = SearchFilter.Top
+                    },
+                    onSubmit = { submitQuery(text) },
+                )
             }
         }
 
         if (text.isBlank()) {
-            if (searchFocused && recents.isNotEmpty()) {
-                // ── Recent searches: the items the user opened (Spotify-style),
-                // shown only once the search bar is focused ──
-                item {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp, 16.dp, 16.dp, 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Text(
-                            stringResource(R.string.assisted_curation_search_search_history_title),
-                            color = AppText,
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.Bold,
-                        )
-                        Text(
-                            stringResource(R.string.chat_content_picker_clear_recent_searches),
-                            color = AppMuted,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.pressable(0.96f) {
-                                com.music.spotui.data.preferences.clearRecentItems(context)
-                                recents = emptyList()
-                                // Spotify's own list too, so other devices forget them as well.
-                                clearSpotifyRecents()
-                            },
-                        )
+            if (searchActive) {
+                if (recents.isNotEmpty()) {
+                    item(key = "recents-header") {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp, 14.dp, 16.dp, 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                stringResource(R.string.assisted_curation_search_search_history_title),
+                                color = AppText,
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Text(
+                                stringResource(R.string.chat_content_picker_clear_recent_searches),
+                                color = AppMuted,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.pressable(0.96f) {
+                                    com.music.spotui.data.preferences.clearRecentItems(context)
+                                    recents = emptyList()
+                                    clearSpotifyRecents()
+                                },
+                            )
+                        }
+                    }
+                    items(recents.size, key = { "recent:${recents[it].type}:${recents[it].key}" }) { i ->
+                        val item = recents[i]
+                        val isVerifiedArtist = item.type == "artist" && (item.verified || recentVerified[item.key] == true)
+                        val row: @Composable () -> Unit = {
+                            RecentItemRow(
+                                item = item,
+                                verified = isVerifiedArtist,
+                                onClick = {
+                                    when (item.type) {
+                                        "song" -> item.toSong()?.let { song ->
+                                            searchViewModel.startRadioFromSong(song)
+                                            SongPlayer.playSong(song.url, context, songs = listOf(song), alone = true)
+                                        }
+                                        "artist" -> navController.navigate(artistRoute(item.name, item.key.takeIf { it != item.name }.orEmpty()))
+                                        "album" -> navController.navigate(albumRoute(item.name, item.singer, item.key.takeIf { it != item.name }.orEmpty()))
+                                        "show" -> navController.navigate(showRoute(item.key, item.name))
+                                        "playlist" -> navController.navigate(playlistRoute(item.key, item.name))
+                                    }
+                                },
+                                onRemove = {
+                                    com.music.spotui.data.preferences.removeRecentItem(context, item)
+                                    recents = com.music.spotui.data.preferences.getRecentItems(context).filter { com.music.spotui.data.api.Features.PODCASTS || it.type != "show" }
+                                },
+                            )
+                        }
+                        val song = item.toSong()
+                        if (song != null) com.music.spotui.ui.components.SwipeToQueue(song, content = row) else row()
                     }
                 }
-                items(recents.size) { i ->
-                    val item = recents[i]
-                    val row: @Composable () -> Unit = { RecentItemRow(
-                        item = item,
-                        onClick = {
-                            when (item.type) {
-                                "song" -> item.toSong()?.let { song ->
-                                    searchViewModel.startRadioFromSong(song)
-                                    SongPlayer.playSong(song.url, context, songs = listOf(song), alone = true)
-                                }
-                                "artist" -> navController.navigate(artistRoute(item.name, item.key.takeIf { it != item.name }.orEmpty()))
-                                "album" -> navController.navigate(albumRoute(item.name, item.singer, item.key.takeIf { it != item.name }.orEmpty()))
-                                "show" -> navController.navigate(showRoute(item.key, item.name))
-                                "playlist" -> navController.navigate(playlistRoute(item.key, item.name))
-                            }
-                        },
-                        onRemove = {
-                            com.music.spotui.data.preferences.removeRecentItem(context, item)
-                            recents = com.music.spotui.data.preferences.getRecentItems(context).filter { com.music.spotui.data.api.Features.PODCASTS || it.type != "show" }
-                        },
-                    ) }
-                    // A recent song slides into the queue like a result does.
-                    val song = item.toSong()
-                    if (song != null) com.music.spotui.ui.components.SwipeToQueue(song, content = row) else row()
-                }
             } else {
-                // ── Spotify-style "Browse all" category grid ──
-                item {
-                    // Real Spotify opens a genre *catalogue* (a page of curated
-                    // playlists) rather than running a keyword song search.
+                item(key = "browse-sections") {
                     BrowseAllSection { genre, title ->
                         if (genre == NEW_RELEASES_GENRE) navController.navigate(com.music.spotui.ui.navigation.Routes.NewReleases.route)
                         else navController.navigate(categoryRoute(genre, title))
@@ -277,35 +314,31 @@ fun SumUpSearchScreen(
                 }
             }
         } else {
-            // Spotify's completions for what is typed: one tap searches it.
-            if (suggestions.isNotEmpty()) item {
-                androidx.compose.foundation.lazy.LazyRow(
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.padding(top = 8.dp),
-                ) {
-                    items(suggestions.size) { i ->
-                        val q = suggestions[i]
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.clip(RoundedCornerShape(50)).background(tone(0xFF2A2A2A))
-                                .pressable(0.96f) { searchViewModel.search(q) }
-                                .padding(horizontal = 12.dp, vertical = 7.dp),
-                        ) {
-                            Icon(painterResource(R.drawable.ic_search_big), null, tint = AppMuted, modifier = Modifier.size(14.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(q, color = AppText, fontSize = 13.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                        }
-                    }
+            // Active live typing: vertical suggestion rows directly under the bar (Spotify img4).
+            if (!submitted && suggestions.isNotEmpty()) {
+                items(suggestions.size, key = { "sug:${suggestions[it]}" }) { i ->
+                    val q = suggestions[i]
+                    SearchSuggestionRow(
+                        text = q,
+                        onSelect = { submitQuery(q) },
+                        onFill = {
+                            searchViewModel.search(q)
+                            submitted = false
+                            runCatching { searchFieldFocus.requestFocus() }
+                        },
+                    )
                 }
             }
-            item { SearchFilterChips(filter) { searchViewModel.filter = it } }
+            // Submitted results: type filter chips ONLY (no suggestion pills above chips, Spotify img5).
+            if (submitted) {
+                item(key = "search-filter-chips") { SearchFilterChips(filter) { searchViewModel.filter = it } }
+            }
             // Loading, nothing found and a failure each say what they are (never an empty page).
             if (filter != SearchFilter.Profiles && mixed.isEmpty() && results.shows.isEmpty() && results.episodes.isEmpty()) item {
                 SearchStatus(text, loading, failed) { searchViewModel.retry() }
             }
             if (filter == SearchFilter.Profiles) {
-                items(profiles.size) { i ->
+                items(profiles.size, key = { "profile:${profiles[it].uri}#$it" }) { i ->
                     val u = profiles[i]
                     SearchProfileRow(u.title, u.images.firstOrNull()?.url) {
                         dismissKeyboard()
@@ -313,8 +346,28 @@ fun SumUpSearchScreen(
                     }
                 }
             }
-            items(mixed.size) { i ->
-                when (val row = mixed[i]) {
+            // When submitted on All, elevate top artist row with Follow button (Spotify img5).
+            val topArtist = if (submitted && filter == SearchFilter.Top) results.artists.firstOrNull() else null
+            val displayRows = if (topArtist != null) mixed.filterNot { it is SearchRow.Artist && it.artist.id == topArtist.id && it.artist.name == topArtist.name } else mixed
+            if (topArtist != null) {
+                item(key = "top-artist:${topArtist.id.ifBlank { topArtist.name }}") {
+                    SearchArtistRow(
+                        artist = topArtist,
+                        showFollow = true,
+                    ) {
+                        recordRecent(com.music.spotui.data.preferences.RecentItem(
+                            type = "artist",
+                            key = topArtist.id.ifBlank { topArtist.name },
+                            name = topArtist.name,
+                            image = topArtist.coverUri,
+                            verified = topArtist.verified,
+                        ))
+                        navController.navigate(artistRoute(topArtist.name, topArtist.id))
+                    }
+                }
+            }
+            items(displayRows.size) { i ->
+                when (val row = displayRows[i]) {
                     is SearchRow.Song -> com.music.spotui.ui.components.SwipeToQueue(row.song) {
                         SearchSongRow(row.song, searchViewModel, onPlayed = {
                             recordRecent(row.song.toRecentItem())
@@ -326,6 +379,7 @@ fun SumUpSearchScreen(
                             key = row.artist.id.ifBlank { row.artist.name },
                             name = row.artist.name,
                             image = row.artist.coverUri,
+                            verified = row.artist.verified,
                         ))
                         navController.navigate(artistRoute(row.artist.name, row.artist.id))
                     }
@@ -355,7 +409,7 @@ fun SumUpSearchScreen(
             if (com.music.spotui.data.api.Features.PODCASTS && (filter == SearchFilter.Top || filter == SearchFilter.Podcasts)) {
             if (results.shows.isNotEmpty()) {
                 item { SearchSectionHeader(stringResource(R.string.assisted_curation_search_filter_podcasts)) }
-                items(results.shows.size) { i ->
+                items(results.shows.size, key = { "show:${results.shows[it].id}#$it" }) { i ->
                     val show = results.shows[i]
                     SearchShowRow(show) {
                         recordRecent(com.music.spotui.data.preferences.RecentItem(
@@ -371,7 +425,7 @@ fun SumUpSearchScreen(
             }
             if (results.episodes.isNotEmpty()) {
                 item { SearchSectionHeader(stringResource(R.string.assisted_curation_search_filter_episodes)) }
-                items(results.episodes.size) { i ->
+                items(results.episodes.size, key = { "ep:${results.episodes[it].spotifyTrackId.ifBlank { results.episodes[it].url }}#$it" }) { i ->
                     val ep = results.episodes[i]
                     SearchSongRow(ep, searchViewModel, onPlayed = {
                         recordRecent(ep.toRecentItem())
@@ -439,11 +493,11 @@ private fun SearchStatus(query: String, loading: Boolean, failed: Boolean, onRet
 }
 
 enum class SearchFilter(@androidx.annotation.StringRes val label: Int) {
-    Top(R.string.assisted_curation_search_filter_top),
-    Songs(R.string.assisted_curation_search_filter_songs),
+    Top(R.string.search_filter_all),
     Artists(R.string.assisted_curation_search_filter_artists),
-    Albums(R.string.assisted_curation_search_filter_albums),
     Playlists(R.string.assisted_curation_search_filter_playlists),
+    Songs(R.string.assisted_curation_search_filter_songs),
+    Albums(R.string.assisted_curation_search_filter_albums),
     Podcasts(R.string.assisted_curation_search_filter_podcasts),
     Profiles(R.string.search_filter_profiles),
 }
@@ -465,18 +519,20 @@ private fun SearchFilterChips(selected: SearchFilter, onSelect: (SearchFilter) -
         modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
     ) {
         val filters = SearchFilter.entries.filter { it != SearchFilter.Podcasts || com.music.spotui.data.api.Features.PODCASTS }
-        items(filters.size) { i ->
+        items(filters.size, key = { filters[it].name }) { i ->
             val f = filters[i]
             val on = f == selected
+            val chipBg = com.music.spotui.ui.components.animatedTint(if (on) AppAccent else tone(0xFF2A2A2A), label = "searchChipBg")
+            val chipFg = com.music.spotui.ui.components.animatedTint(if (on) Color.Black else AppText, label = "searchChipFg")
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier.height(32.dp)
                     .clip(RoundedCornerShape(16.dp))
-                    .background(if (on) AppAccent else tone(0xFF2A2A2A))
+                    .background(chipBg)
                     .pressable(0.96f) { onSelect(if (on && f != SearchFilter.Top) SearchFilter.Top else f) }
                     .padding(horizontal = 14.dp),
             ) {
-                Text(stringResource(f.label), color = if (on) Color.Black else AppText, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                Text(stringResource(f.label), color = chipFg, fontSize = 14.sp, fontWeight = FontWeight.Medium)
             }
         }
     }
@@ -508,20 +564,22 @@ private fun mixSearchResults(results: SearchResults): List<SearchRow> {
 @Composable
 fun RecentItemRow(
     item: com.music.spotui.data.preferences.RecentItem,
+    verified: Boolean = item.verified,
     onClick: () -> Unit,
     onRemove: () -> Unit,
 ) {
+    val playlistWord = stringResource(R.string.assisted_curation_search_playlist)
+    val madeForYouWord = stringResource(R.string.playlist_made_for_you)
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.pressable(0.96f) { onClick() }
             .fillMaxWidth()
-            
             .padding(16.dp, 8.dp),
     ) {
         GlideImage(
             modifier = Modifier
                 .size(48.dp)
-                .clip(RoundedCornerShape(if (item.type == "artist") 100.dp else 6.dp)),
+                .clip(RoundedCornerShape(if (item.type == "artist") 100.dp else 4.dp)),
             model = item.image,
             contentScale = ContentScale.Crop,
             failure = placeholder(R.drawable.placeholder),
@@ -533,23 +591,39 @@ fun RecentItemRow(
                 .weight(1f)
                 .padding(start = 10.dp, end = 8.dp),
         ) {
-            Text(text = item.name, color = AppText, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = item.name,
+                    color = AppText,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (item.type == "artist" && verified) {
+                    Spacer(Modifier.width(5.dp))
+                    Image(
+                        painter = painterResource(R.drawable.ic_verified_badge),
+                        contentDescription = null,
+                        modifier = Modifier.size(14.dp),
+                    )
+                }
+            }
             val subtitle = when (item.type) {
                 "song" -> stringResource(R.string.assisted_curation_search_song) + " • ${item.singer}"
                 "artist" -> stringResource(R.string.artist_subtitle)
                 "album" -> stringResource(R.string.album) + " • ${item.singer}"
                 "show" -> stringResource(R.string.album_type_podcast) + (if (item.singer.isNotBlank()) " • ${item.singer}" else "")
-                "playlist" -> stringResource(R.string.assisted_curation_search_playlist) + (if (item.singer.isNotBlank()) " • ${item.singer}" else "")
+                "playlist" -> com.music.spotui.ui.components.PlaylistLabels.searchSubtitle(item.singer, item.name, playlistWord, madeForYouWord)
                 else -> ""
             }
-            Text(text = subtitle, color = AppMuted, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+            Text(text = subtitle, color = AppMuted, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Icon(
             imageVector = Icons.Default.Close,
             tint = AppMuted,
-            modifier = Modifier.pressable(0.96f) { onRemove() }
-                .size(20.dp)
-                ,
+            modifier = Modifier.pressable(0.96f) { onRemove() }.size(20.dp),
             contentDescription = stringResource(R.string.aligned_curation_first_save_default_row_remove_action_description),
         )
     }
@@ -574,7 +648,6 @@ fun SearchSongRow(
         modifier = Modifier
             .fillMaxWidth()
             .padding(16.dp, 8.dp)
-            // A mouse's right click opens the same menu as the long press (DeX, tablets).
             .secondaryClick(onLongClick)
             .combinedClickable(
                 interactionSource = remember { MutableInteractionSource() },
@@ -582,8 +655,6 @@ fun SearchSongRow(
                 onLongClick = onLongClick,
                 onClick = {
                     onPlayed()
-                    // Start a radio from the tapped track (queue = this song + Spotify
-                    // recommendations) rather than queuing the whole search list.
                     searchViewModel.startRadioFromSong(song)
                     SongPlayer.playSong(song.url, context, songs = listOf(song), alone = true)
                 },
@@ -598,7 +669,7 @@ fun SearchSongRow(
                 modifier = Modifier
                     .padding(0.dp, 0.dp, 10.dp, 0.dp)
                     .size(48.dp)
-                    .clip(RoundedCornerShape(6.dp)),
+                    .clip(RoundedCornerShape(4.dp)),
                 model = song.coverUri,
                 contentScale = ContentScale.Crop,
                 failure = placeholder(R.drawable.placeholder),
@@ -606,18 +677,16 @@ fun SearchSongRow(
                 contentDescription = "",
             )
             Column(modifier = Modifier.weight(1f)) {
-                Text(text = song.title, color = currentPlayingIndicatorColor, fontSize = 16.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                Text(text = song.title, color = currentPlayingIndicatorColor, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 androidx.compose.foundation.layout.Row(verticalAlignment = Alignment.CenterVertically) {
-                    com.music.spotui.ui.components.LyricsBadge(song, size = 13.dp)
                     if (song.explicit) { com.music.spotui.ui.screens.ExplicitBadge(); androidx.compose.foundation.layout.Spacer(Modifier.width(6.dp)) }
-                    Text(text = stringResource(R.string.assisted_curation_search_song) + " • ${song.singer}", color = AppMuted, fontSize = 13.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                    Text(text = stringResource(R.string.assisted_curation_search_song) + " • ${song.singer}", color = AppMuted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
 
-com.music.spotui.ui.screens.AddButton(song = { song }, liked = isLiked, size = 22.dp) {
-                    // Spotify library, per track (not the now-playing like state).
-                    com.music.spotui.di.SongPlayer.setTrackSaved(song.spotifyTrackId, !isLiked)
+        com.music.spotui.ui.screens.AddButton(song = { song }, liked = isLiked, size = 22.dp) {
+            com.music.spotui.di.SongPlayer.setTrackSaved(song.spotifyTrackId, !isLiked)
         }
     }
 }
@@ -640,14 +709,13 @@ fun SearchShowRow(show: com.music.spotui.data.entity.PodcastModel, onClick: () -
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.pressable(0.96f) { onClick() }
             .fillMaxWidth()
-            .padding(16.dp, 8.dp)
-            ,
+            .padding(16.dp, 8.dp),
     ) {
         GlideImage(
             modifier = Modifier
                 .padding(0.dp, 0.dp, 10.dp, 0.dp)
                 .size(48.dp)
-                .clip(RoundedCornerShape(6.dp)),
+                .clip(RoundedCornerShape(4.dp)),
             model = show.coverUri,
             contentScale = ContentScale.Crop,
             failure = placeholder(R.drawable.placeholder),
@@ -655,10 +723,10 @@ fun SearchShowRow(show: com.music.spotui.data.entity.PodcastModel, onClick: () -
             contentDescription = "",
         )
         Column {
-            Text(text = show.name, color = AppText, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+            Text(text = show.name, color = AppText, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(
                 text = stringResource(R.string.album_type_podcast) + (if (show.publisher.isNotBlank()) " • ${show.publisher}" else ""),
-                color = AppMuted, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                color = AppMuted, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
         }
     }
@@ -666,18 +734,33 @@ fun SearchShowRow(show: com.music.spotui.data.entity.PodcastModel, onClick: () -
 
 @OptIn(ExperimentalGlideComposeApi::class)
 @Composable
-fun SearchArtistRow(artist: com.music.spotui.data.entity.ArtistsModel, onClick: () -> Unit) {
+fun SearchArtistRow(
+    artist: com.music.spotui.data.entity.ArtistsModel,
+    showFollow: Boolean = false,
+    onClick: () -> Unit,
+) {
+    val artistUri = artist.id.takeIf { it.isNotBlank() }?.let { "spotify:artist:$it" }
+    var following by remember(artistUri) { mutableStateOf(false) }
+    LaunchedEffect(showFollow, artistUri) {
+        val uri = if (showFollow) artistUri else null
+        if (uri != null) {
+            SongPlayer.library[uri]?.let { following = it } ?: run {
+                runCatching { SongPlayer.libraryContains(listOf(uri)) }
+                    .onSuccess { res -> following = uri in res }
+            }
+        }
+    }
+    val isFollowing = artistUri?.let { SongPlayer.library[it] ?: following } ?: false
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.pressable(0.96f) { onClick() }
             .fillMaxWidth()
-            .padding(16.dp, 8.dp)
-            ,
+            .padding(16.dp, 8.dp),
     ) {
         GlideImage(
             modifier = Modifier
                 .padding(0.dp, 0.dp, 10.dp, 0.dp)
-                .size(48.dp)
+                .size(if (showFollow) 54.dp else 48.dp)
                 .clip(RoundedCornerShape(100.dp)),
             model = artist.coverUri,
             contentScale = ContentScale.Crop,
@@ -685,9 +768,53 @@ fun SearchArtistRow(artist: com.music.spotui.data.entity.ArtistsModel, onClick: 
             loading = placeholder(R.drawable.placeholder),
             contentDescription = "",
         )
-        Column {
-            Text(text = artist.name, color = AppText, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-            Text(text = stringResource(R.string.artist_subtitle), color = AppMuted, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+        Column(modifier = Modifier.weight(1f).padding(end = if (showFollow && artistUri != null) 12.dp else 0.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = artist.name,
+                    color = AppText,
+                    fontSize = if (showFollow) 16.sp else 14.sp,
+                    fontWeight = if (showFollow) FontWeight.SemiBold else FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (artist.verified) {
+                    Spacer(Modifier.width(5.dp))
+                    Image(
+                        painter = painterResource(R.drawable.ic_verified_badge),
+                        contentDescription = null,
+                        modifier = Modifier.size(if (showFollow) 16.dp else 14.dp),
+                    )
+                }
+            }
+            Text(text = stringResource(R.string.artist_subtitle), color = AppMuted, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
+        }
+        androidx.compose.animation.AnimatedVisibility(
+            visible = showFollow && artistUri != null && !isFollowing,
+            enter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(150)) +
+                androidx.compose.animation.scaleIn(androidx.compose.animation.core.tween(150), initialScale = 0.85f),
+            exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(140)) +
+                androidx.compose.animation.scaleOut(androidx.compose.animation.core.tween(140), targetScale = 0.85f),
+        ) {
+            Box(
+                modifier = Modifier
+                    .pressable(0.95f) {
+                        following = true
+                        com.music.spotui.di.Haptics.toggle(true)
+                        if (artistUri != null) SongPlayer.setSaved(artistUri, true)
+                    }
+                    .clip(RoundedCornerShape(50))
+                    .border(1.dp, Color.White.copy(alpha = 0.55f), RoundedCornerShape(50))
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.curation_button_follow_state_text),
+                    color = Color.White,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
         }
     }
 }
@@ -699,14 +826,13 @@ fun SearchAlbumRow(album: com.music.spotui.data.entity.AlbumsModel, onClick: () 
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.pressable(0.96f) { onClick() }
             .fillMaxWidth()
-            .padding(16.dp, 8.dp)
-            ,
+            .padding(16.dp, 8.dp),
     ) {
         GlideImage(
             modifier = Modifier
                 .padding(0.dp, 0.dp, 10.dp, 0.dp)
                 .size(48.dp)
-                .clip(RoundedCornerShape(6.dp)),
+                .clip(RoundedCornerShape(4.dp)),
             model = album.coverUri,
             contentScale = ContentScale.Crop,
             failure = placeholder(R.drawable.placeholder),
@@ -714,8 +840,8 @@ fun SearchAlbumRow(album: com.music.spotui.data.entity.AlbumsModel, onClick: () 
             contentDescription = "",
         )
         Column {
-            Text(text = album.name, color = AppText, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-            Text(text = stringResource(R.string.album) + " • ${album.artists}", color = AppMuted, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+            Text(text = album.name, color = AppText, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(text = stringResource(R.string.album) + " • ${album.artists}", color = AppMuted, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }
@@ -723,12 +849,17 @@ fun SearchAlbumRow(album: com.music.spotui.data.entity.AlbumsModel, onClick: () 
 @OptIn(ExperimentalGlideComposeApi::class)
 @Composable
 fun SearchPlaylistRow(playlist: com.music.spotui.data.entity.LibraryEntry, onClick: () -> Unit) {
+    val playlistWord = stringResource(R.string.assisted_curation_search_playlist)
+    val madeForYouWord = stringResource(R.string.playlist_made_for_you)
+    val subtitle = remember(playlist.subtitle, playlist.name, playlistWord, madeForYouWord) {
+        com.music.spotui.ui.components.PlaylistLabels.searchSubtitle(playlist.subtitle, playlist.name, playlistWord, madeForYouWord)
+    }
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.pressable(0.96f) { onClick() }.fillMaxWidth().padding(16.dp, 8.dp),
     ) {
         GlideImage(
-            modifier = Modifier.padding(0.dp, 0.dp, 10.dp, 0.dp).size(48.dp).clip(RoundedCornerShape(6.dp)),
+            modifier = Modifier.padding(0.dp, 0.dp, 10.dp, 0.dp).size(48.dp).clip(RoundedCornerShape(4.dp)),
             model = playlist.coverUri,
             contentScale = ContentScale.Crop,
             failure = placeholder(R.drawable.placeholder),
@@ -736,10 +867,8 @@ fun SearchPlaylistRow(playlist: com.music.spotui.data.entity.LibraryEntry, onCli
             contentDescription = "",
         )
         Column {
-            Text(text = playlist.name, color = AppText, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-            Text(text = stringResource(R.string.assisted_curation_search_playlist) +
-                (if (playlist.subtitle.isNotBlank()) " • ${playlist.subtitle}" else ""),
-                color = AppMuted, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+            Text(text = playlist.name, color = AppText, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(text = subtitle, color = AppMuted, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }
@@ -747,42 +876,61 @@ fun SearchPlaylistRow(playlist: com.music.spotui.data.entity.LibraryEntry, onCli
 /** Genre key of the "New releases" tile, opened in its own screen. */
 const val NEW_RELEASES_GENRE = "new-releases"
 
-/** One "Browse all" tile: Spotify's own category (title, colour, artwork). */
+/** One browse category tile: Spotify's own category (title, colour, artwork). */
 private data class BrowseTile(val key: String, val title: String, val color: Color, val image: String)
+private data class BrowseSectionUi(val title: String?, val items: List<BrowseTile>)
 
 @Composable
 fun BrowseAllSection(onCategoryClick: (genre: String, title: String) -> Unit) {
     val newReleases = stringResource(R.string.browse_new_releases)
     var retryTick by remember { androidx.compose.runtime.mutableIntStateOf(0) }
-    // Spotify's real categories (the Web Player's "Browse all"), New releases first when all categories are available.
-    val tiles by androidx.compose.runtime.produceState<List<BrowseTile>?>(initialValue = null, newReleases, retryTick) {
+    val sections by androidx.compose.runtime.produceState<List<BrowseSectionUi>?>(initialValue = null, newReleases, retryTick) {
         value = null
         val cached = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             com.music.spotui.data.api.ScreenCache.browseCategories.read().orEmpty()
         }
-        fun toTiles(raw: List<com.music.spotui.data.api.CachedBrowseCategory>): List<BrowseTile> {
+        fun toFlatSection(raw: List<com.music.spotui.data.api.CachedBrowseCategory>): List<BrowseSectionUi> {
             val filtered = raw.filter {
                 com.music.spotui.data.api.Features.PODCASTS || !it.title.contains("odcast", ignoreCase = true)
             }
             if (filtered.isEmpty()) return emptyList()
-            return listOf(BrowseTile(NEW_RELEASES_GENRE, newReleases, Color(0xFFE8115B), "")) +
+            val tiles = listOf(BrowseTile(NEW_RELEASES_GENRE, newReleases, Color(0xFFE8115B), "")) +
                 filtered.map { c ->
                     val color = runCatching { Color(android.graphics.Color.parseColor(c.color ?: "#333333")) }
                         .getOrDefault(tone(0xFF333333))
                     BrowseTile(c.uri, c.title, color, c.image)
                 }
+            return listOf(BrowseSectionUi(null, tiles))
         }
-        // Show cached categories right away so offline mode still shows the full grid when available.
-        if (cached.isNotEmpty()) value = toTiles(cached)
+        if (cached.isNotEmpty()) value = toFlatSection(cached)
 
-        var categories = emptyList<app.myspoti.api.Category>()
+        var apiSections = emptyList<app.myspoti.api.BrowseCategorySection>()
         for (attempt in 0 until 3) {
-            categories = runCatching { app.myspoti.host.android.MyspotiRuntime.api.home.categories() }.getOrDefault(emptyList())
-            if (categories.isNotEmpty()) break
+            apiSections = runCatching { app.myspoti.host.android.MyspotiRuntime.api.home.categorySections() }.getOrDefault(emptyList())
+            if (apiSections.isNotEmpty()) break
+            val flat = runCatching { app.myspoti.host.android.MyspotiRuntime.api.home.categories() }.getOrDefault(emptyList())
+            if (flat.isNotEmpty()) {
+                apiSections = listOf(app.myspoti.api.BrowseCategorySection(null, flat))
+                break
+            }
             if (attempt < 2) kotlinx.coroutines.delay(if (attempt == 0) 600L else 1200L)
         }
-        if (categories.isNotEmpty()) {
-            val mapped = categories.map { c ->
+        if (apiSections.isNotEmpty()) {
+            val ui = apiSections.mapNotNull { sec ->
+                val tiles = sec.items
+                    .filter { com.music.spotui.data.api.Features.PODCASTS || !it.title.contains("odcast", ignoreCase = true) }
+                    .map { c ->
+                        val color = runCatching { Color(android.graphics.Color.parseColor(c.color ?: "#333333")) }
+                            .getOrDefault(tone(0xFF333333))
+                        BrowseTile(c.uri, c.title, color, c.images.firstOrNull()?.url.orEmpty())
+                    }
+                if (tiles.isEmpty()) null else BrowseSectionUi(sec.title?.takeIf { it.isNotBlank() && !it.equals("Browse all", ignoreCase = true) }, tiles)
+            }
+            val firstList = ui.firstOrNull()?.let { first ->
+                first.copy(items = listOf(BrowseTile(NEW_RELEASES_GENRE, newReleases, Color(0xFFE8115B), "")) + first.items)
+            }
+            value = if (firstList != null) listOf(firstList) + ui.drop(1) else emptyList()
+            val mapped = apiSections.flatMap { it.items }.map { c ->
                 com.music.spotui.data.api.CachedBrowseCategory(
                     uri = c.uri,
                     title = c.title,
@@ -791,34 +939,24 @@ fun BrowseAllSection(onCategoryClick: (genre: String, title: String) -> Unit) {
                 )
             }
             com.music.spotui.data.api.ScreenCache.browseCategories.write(mapped)
-            value = toTiles(mapped)
         } else if (cached.isEmpty()) {
-            // Never show a lone full-width "New releases" card when categories failed or device is offline.
             value = emptyList()
         }
     }
     Column(modifier = Modifier.fillMaxWidth()) {
-        Text(
-            text = stringResource(R.string.browse_all),
-            color = AppText,
-            fontSize = 22.sp,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.padding(16.dp, 12.dp, 16.dp, 8.dp),
-        )
-        // Wide windows: more tiles per row (two on phones), counted in the list's own width
-        // (capped on wide windows), not the window's.
+        // No "Browse all" heading (matches Spotify img3 LEFT).
         androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
             val cols = com.music.spotui.ui.components.WindowSize.columnsIn(maxWidth, 2, 220.dp)
             Crossfade(
-                targetState = tiles,
+                targetState = sections,
                 animationSpec = tween(220),
                 label = "browse_all_grid",
-            ) { currentTiles ->
+            ) { currentSections ->
                 when {
-                    currentTiles == null -> {
+                    currentSections == null -> {
                         com.music.spotui.ui.components.SkeletonBrowseGrid(cols = cols, rows = 5)
                     }
-                    currentTiles.isEmpty() -> {
+                    currentSections.isEmpty() -> {
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             modifier = Modifier
@@ -850,18 +988,28 @@ fun BrowseAllSection(onCategoryClick: (genre: String, title: String) -> Unit) {
                     }
                     else -> {
                         Column(Modifier.fillMaxWidth()) {
-                            currentTiles.chunked(cols).forEach { rowItems ->
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(8.dp, 4.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                ) {
-                                    rowItems.forEach { t ->
-                                        BrowseCategoryTile(t.title, t.color, t.image, Modifier.weight(1f)) { onCategoryClick(t.key, t.title) }
+                            currentSections.forEachIndexed { secIdx, sec ->
+                                if (!sec.title.isNullOrBlank()) {
+                                    Text(
+                                        text = sec.title,
+                                        color = AppText,
+                                        fontSize = 19.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = if (secIdx == 0) 8.dp else 18.dp, bottom = 6.dp),
+                                    )
+                                }
+                                sec.items.chunked(cols).forEach { rowItems ->
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 12.dp, vertical = 4.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        rowItems.forEach { t ->
+                                            BrowseCategoryTile(t.title, t.color, t.image, Modifier.weight(1f)) { onCategoryClick(t.key, t.title) }
+                                        }
+                                        repeat(cols - rowItems.size) { Spacer(Modifier.weight(1f)) }
                                     }
-                                    // Keep the tiles' width on a last row that is not full.
-                                    repeat(cols - rowItems.size) { Spacer(Modifier.weight(1f)) }
                                 }
                             }
                         }
@@ -883,8 +1031,8 @@ private fun BrowseCategoryTile(
 ) {
     Box(
         modifier = modifier
-            .height(96.dp)
-            .clip(RoundedCornerShape(8.dp))
+            .height(68.dp)
+            .clip(RoundedCornerShape(4.dp))
             .background(color)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
@@ -898,8 +1046,8 @@ private fun BrowseCategoryTile(
                 contentDescription = null,
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .size(64.dp)
-                    .offset(x = 16.dp, y = 10.dp)
+                    .size(54.dp)
+                    .offset(x = 14.dp, y = 8.dp)
                     .rotate(25f)
                     .clip(RoundedCornerShape(4.dp)),
             )
@@ -907,11 +1055,57 @@ private fun BrowseCategoryTile(
         Text(
             text = name,
             color = AppText,
-            fontSize = 16.sp,
+            fontSize = 14.5.sp,
             fontWeight = FontWeight.Bold,
-            maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-            modifier = Modifier.padding(12.dp),
+            lineHeight = 17.sp,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier
+                .fillMaxWidth(0.74f)
+                .padding(horizontal = 10.dp, vertical = 10.dp),
         )
+    }
+}
+
+@Composable
+private fun SearchSuggestionRow(text: String, onSelect: () -> Unit, onFill: () -> Unit) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onSelect)
+            .padding(start = 16.dp, end = 8.dp, top = 11.dp, bottom = 11.dp),
+    ) {
+        Icon(
+            painter = painterResource(R.drawable.ic_search_big),
+            contentDescription = null,
+            tint = AppMuted,
+            modifier = Modifier.size(18.dp),
+        )
+        Text(
+            text = text,
+            color = AppText,
+            fontSize = 15.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier
+                .weight(1f)
+                .padding(horizontal = 14.dp),
+        )
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .size(36.dp)
+                .clip(CircleShape)
+                .clickable(onClick = onFill),
+        ) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                contentDescription = null,
+                tint = AppMuted,
+                modifier = Modifier.size(18.dp).rotate(45f),
+            )
+        }
     }
 }
 
@@ -921,18 +1115,19 @@ fun SearchTopBar() {
     remember { com.music.spotui.data.api.ProfileCache.seed(ctx); true }
     androidx.compose.runtime.LaunchedEffect(Unit) { com.music.spotui.data.api.ProfileCache.ensure(ctx) }
     val sidebar = com.music.spotui.ui.components.LocalSidebarController.current
-    Row(horizontalArrangement = Arrangement.Start,
+    Row(
+        horizontalArrangement = Arrangement.Start,
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .fillMaxWidth()
-            .padding(16.dp)
+            .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 8.dp),
     ) {
         if (sidebar != null) {
             Box(
                 modifier = Modifier
                     .padding(end = 12.dp)
                     .clickable(
-                        interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                        interactionSource = remember { MutableInteractionSource() },
                         indication = null,
                     ) { sidebar.open() },
             ) {
@@ -945,10 +1140,133 @@ fun SearchTopBar() {
         }
         Text(text = stringResource(R.string.navigationbar_musicappitems_search_title), color = AppText, fontSize = 22.sp, fontWeight = FontWeight.Bold)
     }
-
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+/** Idle white Spotify search bar (`img3` LEFT). */
+@Composable
+private fun SearchIdleBar(onActivate: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(com.music.spotui.ui.theme.PageFill)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(46.dp)
+                .clip(RoundedCornerShape(4.dp))
+                .background(Color.White)
+                .clickable(onClick = onActivate)
+                .padding(horizontal = 14.dp),
+        ) {
+            Icon(
+                painter = painterResource(R.drawable.ic_search_big),
+                contentDescription = null,
+                tint = Color(0xFF121212),
+                modifier = Modifier.size(20.dp),
+            )
+            Spacer(Modifier.width(10.dp))
+            Text(
+                text = stringResource(R.string.search_header_field_hint),
+                color = Color(0xFF121212).copy(alpha = 0.78f),
+                fontSize = 15.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+/** Active dark search bar (`img4`/`img5`/`img6`): ← back, query, × clear, and mic kept inside. */
+@Composable
+private fun SearchActiveBar(
+    text: String,
+    focusRequester: androidx.compose.ui.focus.FocusRequester,
+    onBack: () -> Unit,
+    onTextChange: (String) -> Unit,
+    onSubmit: () -> Unit,
+) {
+    val context = LocalContext.current
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(com.music.spotui.ui.theme.PageFill)
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(46.dp)
+                .clip(RoundedCornerShape(6.dp))
+                .background(tone(0xFF2A2A2A))
+                .padding(start = 4.dp, end = 6.dp),
+        ) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .clickable(onClick = onBack),
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = stringResource(R.string.accessibility_navigate_back),
+                    tint = AppText,
+                    modifier = Modifier.size(22.dp),
+                )
+            }
+            BasicTextField(
+                value = text,
+                onValueChange = onTextChange,
+                singleLine = true,
+                textStyle = androidx.compose.material3.LocalTextStyle.current.copy(color = AppText, fontSize = 15.5.sp, fontWeight = FontWeight.Medium),
+                cursorBrush = SolidColor(AppPalette),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { onSubmit() }),
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = 4.dp)
+                    .focusRequester(focusRequester),
+                decorationBox = { inner ->
+                    Box(contentAlignment = Alignment.CenterStart) {
+                        if (text.isEmpty()) {
+                            Text(
+                                text = stringResource(R.string.search_header_field_hint),
+                                color = AppMuted,
+                                fontSize = 15.5.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        inner()
+                    }
+                },
+            )
+            if (text.isNotEmpty()) {
+                SearchClearButton(focusRequester, AppText.copy(alpha = 0.85f)) { onTextChange("") }
+            }
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .pressable(0.9f) { launchVoiceSearch(context) },
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Mic,
+                    contentDescription = stringResource(R.string.voice_search),
+                    tint = AppText,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+        }
+    }
+}
+
 @Composable
 fun SearchStickyBar(
     text: String,
@@ -956,89 +1274,16 @@ fun SearchStickyBar(
     focusRequester: androidx.compose.ui.focus.FocusRequester? = null,
     onTextChange: (String) -> Unit,
 ) {
-
-    // The field is always attached to a requester, so the clear button can put the cursor back in it.
     val ownFocus = remember { androidx.compose.ui.focus.FocusRequester() }
     val fieldFocus = focusRequester ?: ownFocus
-    val context = LocalContext.current
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(10.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier
-                .weight(1f)
-                .clip(RoundedCornerShape(10.dp))
-                .height(55.dp)
-                .background(tone(0xFF2A2A2A))
-                .padding(10.dp, 0.dp)
-        ){
-            Icon(
-                painterResource(id = R.drawable.ic_search_big),
-                tint = AppText,
-                contentDescription = "")
-
-            TextField(
-                enabled = true,
-                // The rest of the bar, so the clear button sits at its end and not after a 280 dp field.
-                modifier = Modifier
-                    .weight(1f)
-                    .focusRequester(fieldFocus)
-                    .onFocusChanged { onFocusChange(it.isFocused) },
-                value = text,
-                textStyle = TextStyle.Default.copy(fontSize = 16.sp, color = AppText, fontWeight = FontWeight(500)),
-                colors = TextFieldDefaults.colors(
-                    unfocusedContainerColor = Color.Transparent,
-                    disabledContainerColor = Color.Transparent,
-                    focusedContainerColor = Color.Transparent,
-                    disabledIndicatorColor = Color.Transparent,
-                    focusedIndicatorColor = Color.Transparent,
-                    unfocusedIndicatorColor = Color.Transparent,
-                    focusedTextColor = AppText,
-                    unfocusedTextColor = AppText,
-                    cursorColor = AppPalette
-
-                ),
-                singleLine = true,
-                onValueChange = onTextChange,
-                placeholder = {
-                    // At the field's start, after the magnifier, where the typed text goes, and on
-                    // one line: a hint longer than the field is cut short, never wrapped onto two
-                    // lines centred in the bar.
-                    Text(
-                        textAlign = TextAlign.Start,
-                        color = AppMuted,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                        text = stringResource(R.string.search_header_field_hint),
-                    )
-                },
-                trailingIcon = if (text.isEmpty()) null else {
-                    { SearchClearButton(fieldFocus, AppText) { onTextChange("") } }
-                },
-            )
-        }
-        Spacer(Modifier.width(10.dp))
-        // Voice search: the Google app's own "Search with your voice" for music, one tap away.
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier
-                .size(55.dp)
-                .clip(CircleShape)
-                .background(tone(0xFF2A2A2A))
-                .pressable(0.9f) { launchVoiceSearch(context) },
-        ) {
-            Icon(
-                imageVector = Icons.Outlined.Mic,
-                contentDescription = stringResource(R.string.voice_search),
-                tint = AppText,
-                modifier = Modifier.size(24.dp),
-            )
-        }
-    }
+    LaunchedEffect(Unit) { onFocusChange(false) }
+    SearchActiveBar(
+        text = text,
+        focusRequester = fieldFocus,
+        onBack = { onTextChange("") },
+        onTextChange = onTextChange,
+        onSubmit = {},
+    )
 }
 
 

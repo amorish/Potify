@@ -129,6 +129,23 @@ object AppShufflePref {
 }
 
 /**
+ * "Smart shuffle" (on by default): allows the shuffle button in the player, playlists and queue to
+ * cycle OFF → Shuffle → Smart shuffle → OFF, mixing Spotify recommendations into playlists and
+ * Liked Songs. Off: the shuffle button toggles simply between OFF and Shuffle.
+ */
+object SmartShufflePref {
+    private const val KEY = "smart_shuffle_enabled"
+    var on by androidx.compose.runtime.mutableStateOf(prefs(com.music.spotui.di.Graph.app).getBoolean(KEY, true))
+        private set
+
+    fun set(c: Context, value: Boolean) {
+        on = value
+        prefs(c).edit().putBoolean(KEY, value).apply()
+        if (!value) com.music.spotui.ui.screens.SmartShuffle.on.value = null
+    }
+}
+
+/**
  * "Count extension plays on your music account": a song an extension streams live is played by the
  * chosen account provider's web player too ([AccountProviderPref]: Spotify's Web Player, YouTube
  * Music's web app), unheard, so the provider counts it (and Spotify Connect sees and controls it; see
@@ -624,6 +641,107 @@ object LibraryLayoutPref {
 }
 
 /**
+ * Show Apple Music motion video in the Artist page header when available. On by default.
+ */
+object ArtistVideoPref {
+    private const val KEY = "show_artist_video"
+    var on by androidx.compose.runtime.mutableStateOf(
+        runCatching { prefs(com.music.spotui.di.Graph.app).getBoolean(KEY, true) }.getOrDefault(true),
+    )
+        private set
+
+    fun set(c: Context, value: Boolean) {
+        on = value
+        prefs(c).edit().putBoolean(KEY, value).apply()
+    }
+}
+
+/**
+ * Welcome-guide preference controlling default audio source priority:
+ * - true ("Yes"): Melzo Spotify Pro → Melzo JioSaavn → Qobuz → Spotify
+ * - false ("No"): Spotify → Melzo Spotify Pro → Melzo JioSaavn → Qobuz
+ */
+object CacheSongsChoicePref {
+    private const val KEY = "welcome_cache_songs_choice"
+    var chosen by androidx.compose.runtime.mutableStateOf(
+        runCatching { prefs(com.music.spotui.di.Graph.app).contains(KEY) }.getOrDefault(false),
+    )
+        private set
+
+    var enabled by androidx.compose.runtime.mutableStateOf(
+        runCatching { prefs(com.music.spotui.di.Graph.app).getBoolean(KEY, true) }.getOrDefault(true),
+    )
+        private set
+
+    fun set(c: Context, value: Boolean) {
+        chosen = true
+        enabled = value
+        prefs(c).edit().putBoolean(KEY, value).apply()
+    }
+}
+
+/**
+ * Show Apple Music transparent artist logo (or signature fallback when available) in place of the
+ * plain artist name text on Artist pages. Off by default.
+ */
+object ArtistLogoPref {
+    private const val KEY = "show_artist_logo"
+    var on by androidx.compose.runtime.mutableStateOf(
+        runCatching { prefs(com.music.spotui.di.Graph.app).getBoolean(KEY, false) }.getOrDefault(false),
+    )
+        private set
+
+    fun set(c: Context, value: Boolean) {
+        on = value
+        prefs(c).edit().putBoolean(KEY, value).apply()
+    }
+}
+
+/**
+ * TV-only playback visual preferences (kept separate from mobile defaults so phone behavior is unchanged):
+ * - [showVideo]: allow music video playback/button on TV Player & Clips (default OFF).
+ * - [defaultVideo]: automatically start music video on TV tracks when [showVideo] is ON (default OFF).
+ * - [defaultCanvas]: automatically play Spotify Canvas in the TV Player backdrop (default OFF).
+ * Animated album covers use [CoverAnimationPref], which defaults to [CoverAnimationPref.Mode.APPLE_ANIMATED] (ON).
+ */
+object TvMediaPrefs {
+    private const val KEY_SHOW_VIDEO = "tv_show_video"
+    private const val KEY_DEFAULT_VIDEO = "tv_default_video"
+    private const val KEY_DEFAULT_CANVAS = "tv_default_canvas"
+
+    var showVideo by androidx.compose.runtime.mutableStateOf(
+        runCatching { prefs(com.music.spotui.di.Graph.app).getBoolean(KEY_SHOW_VIDEO, false) }.getOrDefault(false),
+    )
+        private set
+
+    var defaultVideo by androidx.compose.runtime.mutableStateOf(
+        runCatching { prefs(com.music.spotui.di.Graph.app).getBoolean(KEY_DEFAULT_VIDEO, false) }.getOrDefault(false),
+    )
+        private set
+
+    var defaultCanvas by androidx.compose.runtime.mutableStateOf(
+        runCatching { prefs(com.music.spotui.di.Graph.app).getBoolean(KEY_DEFAULT_CANVAS, false) }.getOrDefault(false),
+    )
+        private set
+
+    fun setShowVideo(c: Context, value: Boolean) {
+        showVideo = value
+        prefs(c).edit().putBoolean(KEY_SHOW_VIDEO, value).apply()
+        if (!value && defaultVideo) setDefaultVideo(c, false)
+    }
+
+    fun setDefaultVideo(c: Context, value: Boolean) {
+        defaultVideo = value
+        prefs(c).edit().putBoolean(KEY_DEFAULT_VIDEO, value).apply()
+    }
+
+    fun setDefaultCanvas(c: Context, value: Boolean) {
+        defaultCanvas = value
+        prefs(c).edit().putBoolean(KEY_DEFAULT_CANVAS, value).apply()
+    }
+}
+
+/**
  * Compact live lyric strip below the player artwork and above the song title.
  * Kept independent from [PlayerLyricsCardPref] so users can hide the mini strip while keeping
  * the full lyrics card underneath the playback controls active.
@@ -638,5 +756,117 @@ object PlayerMiniLyricsPref {
     fun set(c: Context, value: Boolean) {
         on = value
         prefs(c).edit().putBoolean(KEY, value).apply()
+    }
+}
+
+/**
+ * Tints the mobile player seekbar with an opposite-contrast shade derived from the active album
+ * palette so it remains highly visible against light or dark backdrops. Off by default.
+ */
+object ProgressAlbumColorPref {
+    private const val KEY = "player_progress_album_color"
+    var on by androidx.compose.runtime.mutableStateOf(
+        runCatching { prefs(com.music.spotui.di.Graph.app).getBoolean(KEY, false) }.getOrDefault(false),
+    )
+        private set
+
+    fun set(c: Context, value: Boolean) {
+        on = value
+        prefs(c).edit().putBoolean(KEY, value).apply()
+    }
+
+    /** Computes a shade keeping [albumColor]'s exact hue with opposite-luminance contrast against [bgColor]. */
+    fun contrastColor(albumColor: androidx.compose.ui.graphics.Color, bgColor: androidx.compose.ui.graphics.Color): androidx.compose.ui.graphics.Color {
+        val bgArgb = android.graphics.Color.rgb(
+            (bgColor.red * 255).toInt().coerceIn(0, 255),
+            (bgColor.green * 255).toInt().coerceIn(0, 255),
+            (bgColor.blue * 255).toInt().coerceIn(0, 255),
+        )
+        val albumArgb = android.graphics.Color.rgb(
+            (albumColor.red * 255).toInt().coerceIn(0, 255),
+            (albumColor.green * 255).toInt().coerceIn(0, 255),
+            (albumColor.blue * 255).toInt().coerceIn(0, 255),
+        )
+        val fgHsl = FloatArray(3)
+        androidx.core.graphics.ColorUtils.colorToHSL(albumArgb, fgHsl)
+        val bgLum = androidx.core.graphics.ColorUtils.calculateLuminance(bgArgb)
+        // Preserve the album cover's exact hue; preserve neutral tint on monochrome covers.
+        if (fgHsl[1] >= 0.12f) {
+            fgHsl[1] = fgHsl[1].coerceIn(0.45f, 0.90f)
+        } else {
+            fgHsl[1] = fgHsl[1].coerceAtMost(0.10f)
+        }
+        val darkBg = bgLum < 0.35
+        var l = if (darkBg) 0.72f else 0.28f
+        repeat(8) {
+            fgHsl[2] = l
+            val cand = androidx.core.graphics.ColorUtils.HSLToColor(fgHsl)
+            if (androidx.core.graphics.ColorUtils.calculateContrast(cand, bgArgb) >= 4.5) {
+                return androidx.compose.ui.graphics.Color(cand)
+            }
+            l = if (darkBg) (l + 0.04f).coerceAtMost(0.96f) else (l - 0.04f).coerceAtLeast(0.06f)
+        }
+        return if (darkBg) androidx.compose.ui.graphics.Color.White else androidx.compose.ui.graphics.Color.Black
+    }
+}
+
+/**
+ * Tracks one-time "NEW" badges on recently added Settings options.
+ * - **Brand-new install:** sees zero badges (OS `lastUpdateTime == firstInstallTime`).
+ * - **APK update:** existing users (`lastUpdateTime > firstInstallTime` or stored version bump)
+ *   see "NEW" during their first visit to Settings after updating, then badges clear on exit.
+ */
+object SettingsNewBadges {
+    private const val PREFS = "settings_new_badges"
+    private const val KEY_INITIALIZED = "initialized"
+    private const val KEY_LAST_VERSION = "last_version_code"
+    private const val KEY_ACTIVE = "active_keys"
+
+    const val KEY_ARTIST_VIDEO = "show_artist_video"
+    const val KEY_ARTIST_LOGO = "show_artist_logo"
+    const val KEY_PROGRESS_COLOR = "player_progress_album_color"
+
+    val RELEASE_NEW_KEYS: Set<String> = setOf(
+        KEY_ARTIST_VIDEO,
+        KEY_ARTIST_LOGO,
+        KEY_PROGRESS_COLOR,
+    )
+
+    private fun badgePrefs(c: Context) = c.getSharedPreferences(PREFS, 0)
+
+    private fun isApkUpdateInstall(c: Context): Boolean = runCatching {
+        val info = c.packageManager.getPackageInfo(c.packageName, 0)
+        info.lastUpdateTime > info.firstInstallTime
+    }.getOrDefault(false)
+
+    /** Returns badge keys active for this Settings visit (empty for brand-new installs). */
+    fun loadForVisit(c: Context, currentVersionCode: Int = app.myspoti.engine.BuildConfig.VERSION_CODE): Set<String> {
+        val sp = badgePrefs(c)
+        val initialized = sp.getBoolean(KEY_INITIALIZED, false)
+        val lastVer = sp.getInt(KEY_LAST_VERSION, -1)
+        return when {
+            !initialized -> {
+                val seeded = if (isApkUpdateInstall(c)) RELEASE_NEW_KEYS else emptySet()
+                sp.edit()
+                    .putBoolean(KEY_INITIALIZED, true)
+                    .putInt(KEY_LAST_VERSION, currentVersionCode)
+                    .putStringSet(KEY_ACTIVE, seeded)
+                    .apply()
+                seeded
+            }
+            lastVer < currentVersionCode -> {
+                sp.edit()
+                    .putInt(KEY_LAST_VERSION, currentVersionCode)
+                    .putStringSet(KEY_ACTIVE, RELEASE_NEW_KEYS)
+                    .apply()
+                RELEASE_NEW_KEYS
+            }
+            else -> sp.getStringSet(KEY_ACTIVE, emptySet())?.toSet().orEmpty()
+        }
+    }
+
+    /** Clears all displayed badges after the user's first Settings visit post-update. */
+    fun markSeen(c: Context) {
+        badgePrefs(c).edit().putStringSet(KEY_ACTIVE, emptySet()).apply()
     }
 }

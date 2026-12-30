@@ -262,7 +262,7 @@ object AppleAnimatedArtwork {
         return extractEditorialVideoUrl(ev, preferTall)
     }
 
-    private fun ampGet(pathAndQuery: String): String? {
+    internal fun ampGet(pathAndQuery: String): String? {
         val token = obtainJwt(forceRefresh = false)
         val url = "$AMP_BASE_URL$pathAndQuery"
         val first = httpGetWithStatus(
@@ -432,7 +432,7 @@ object AppleAnimatedArtwork {
         return extractEditorialVideoUrl(editorial)
     }
 
-    private fun enc(v: String) = URLEncoder.encode(v, "UTF-8")
+    internal fun enc(v: String) = URLEncoder.encode(v, "UTF-8")
 
     private fun httpGet(spec: String, timeoutMs: Int, headers: Map<String, String> = emptyMap()): String? =
         httpGetWithStatus(spec, timeoutMs, headers).second

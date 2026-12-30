@@ -415,16 +415,37 @@ fun FolderScreen(navController: NavController, uri: String, initialName: String)
     }
     Column(Modifier.fillMaxSize().background(com.music.spotui.ui.theme.PageFill)) {
         val n = entries?.size
+        var folderFind by remember(uri) { mutableStateOf("") }
         PageHeader(name, n?.let { pluralStringResource(R.plurals.add_to_playlist_folder_subtitle_playlists_count, it, it.toString()) }, navController) { menu = true }
+        if (!entries.isNullOrEmpty()) {
+            com.music.spotui.ui.components.FindInListField(
+                query = folderFind,
+                onQuery = { folderFind = it },
+                hint = stringResource(R.string.find_in_folder),
+                compact = true,
+                containerColor = AppText.copy(alpha = 0.12f),
+                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 8.dp),
+            )
+        }
         when (val list = entries) {
             null -> Loader(SkeletonKind.Header)
             else -> {
                 com.music.spotui.data.local.LibraryOrder.version
-                val arranged = com.music.spotui.data.local.LibraryOrder.run { arrange(list, sort, custom(uri), 0) }
+                val filtered = remember(list, folderFind) {
+                    if (folderFind.isBlank()) list
+                    else list.filter { com.music.spotui.ui.components.matchesFind(folderFind, it.name, it.subtitle) }
+                }
+                val arranged = com.music.spotui.data.local.LibraryOrder.run { arrange(filtered, sort, custom(uri), 0) }
                 androidx.compose.material3.pulltorefresh.PullToRefreshBox(
                     isRefreshing = refreshing, onRefresh = { refreshing = true; generation++ }, modifier = Modifier.fillMaxSize(),
                 ) {
-                    SumUpLibraryScreen(PaddingValues(0.dp), arranged, emptyList(), navController, reorderLevel = uri, onChanged = { generation++ })
+                    if (arranged.isEmpty() && folderFind.isNotBlank()) {
+                        com.music.spotui.ui.components.FindInListEmpty(
+                            stringResource(R.string.assisted_curation_search_empty_view_no_result_title, folderFind.trim()),
+                        )
+                    } else {
+                        SumUpLibraryScreen(PaddingValues(0.dp), arranged, emptyList(), navController, reorderLevel = uri, onChanged = { generation++ })
+                    }
                 }
             }
         }

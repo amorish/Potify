@@ -1,4 +1,5 @@
 package com.music.spotui.ui.components
+import androidx.compose.animation.togetherWith
 import app.myspoti.host.android.AppLog
 
 import com.music.spotui.ui.theme.tone
@@ -625,6 +626,8 @@ fun QueueSheet(contextName: String, onDismiss: () -> Unit) {
     // The queue rows are all ONE LazyColumn item, so a drag can only scroll the sheet
     // through this state.
     val listState = rememberLazyListState()
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val smartScope = androidx.compose.runtime.rememberCoroutineScope()
 
     com.music.spotui.ui.components.LookSheet(
         onDismissRequest = onDismiss,
@@ -680,11 +683,35 @@ fun QueueSheet(contextName: String, onDismiss: () -> Unit) {
                     painter = androidx.compose.ui.res.painterResource(
                         if (smartOn) R.drawable.ic_shuffle_smart_active else R.drawable.ic_player_shuffle,
                     ),
-                    label = stringResource(R.string.play_mode_item_shuffle_title),
+                    label = stringResource(
+                        if (smartOn) R.string.smart_shuffle_title else R.string.play_mode_item_shuffle_title,
+                    ),
                     active = shuffle || smartOn,
                     modifier = Modifier.weight(1f),
                 ) {
-                    SongPlayer.setShuffle(!shuffle); state.shuffle.value = !shuffle
+                    // Same cycle as Player & Playlist: Off → Shuffle → Smart shuffle → Off.
+                    val ctx = SongPlayer.nowPlaying.value.contextUri
+                    when {
+                        smartOn -> {
+                            com.music.spotui.ui.screens.SmartShuffle.on.value = null
+                            SongPlayer.setShuffle(false)
+                            state.shuffle.value = false
+                        }
+                        shuffle && com.music.spotui.ui.screens.SmartShuffle.isEnabledFor(ctx) -> {
+                            com.music.spotui.ui.screens.SmartShuffle.on.value = ctx
+                            android.widget.Toast.makeText(context, context.getString(R.string.smart_shuffle_on), android.widget.Toast.LENGTH_SHORT).show()
+                            smartScope.launch {
+                                if (!com.music.spotui.ui.screens.SmartShuffle.startFor(ctx)) {
+                                    com.music.spotui.ui.screens.SmartShuffle.on.value = null
+                                    android.widget.Toast.makeText(context, context.getString(R.string.page_load_failed), android.widget.Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        }
+                        else -> {
+                            SongPlayer.setShuffle(!shuffle)
+                            state.shuffle.value = !shuffle
+                        }
+                    }
                 }
                 val mode = SongPlayer.repeatMode.value
                 QueueAction(
@@ -721,7 +748,16 @@ private fun PillButton(label: String, onClick: () -> Unit) {
             .background(tone(0xFF3E3E3E))
             .clickable(onClick = onClick)
             .padding(horizontal = 18.dp, vertical = 8.dp),
-    ) { Text(label, color = AppText, fontSize = 14.sp, fontWeight = FontWeight.Bold) }
+    ) {
+        androidx.compose.animation.AnimatedContent(
+            targetState = label,
+            transitionSpec = {
+                androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(140)) togetherWith
+                    androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(110))
+            },
+            label = "queueEditPill",
+        ) { text -> Text(text, color = AppText, fontSize = 14.sp, fontWeight = FontWeight.Bold) }
+    }
 }
 
 private val QueueHeaderHeight = 48.dp
@@ -1008,29 +1044,38 @@ private fun QueueList(
                         dragOffset += dy
                         syncHoveredSlot(index)
                     }
+                    val dragBg = animatedTint(if (isDragged) tone(0xFF3A3A3A) else RowGround, label = "queueSheetDragBg")
                     Box(
                         modifier = Modifier
                             .graphicsLayer { translationY = if (isDragged) dragOffset else 0f }
                             .zIndex(if (isDragged) 1f else 0f)
-                            .background(if (isDragged) tone(0xFF3A3A3A) else RowGround)
+                            .background(dragBg)
                     ) {
                         SwipeLeftToRemove(enabled = !editing && dragging == null, onRemove = {
                             if (e.queued) queued = queued - item else nextUp = nextUp - item
                             SongPlayer.removeFromQueue(item)
                         }) {
                             QueueSheetRow(item.song, current = false, leading = {
-                                if (editing) Icon(
-                                    Icons.Default.RemoveCircleOutline,
-                                    contentDescription = stringResource(R.string.aligned_curation_first_save_default_row_remove_action_description),
-                                    tint = AppText.copy(alpha = 0.8f),
-                                    modifier = Modifier
-                                        .padding(end = 12.dp)
-                                        .size(24.dp)
-                                        .clickable {
-                                            if (e.queued) queued = queued - item else nextUp = nextUp - item
-                                            SongPlayer.removeFromQueue(item)
-                                        },
-                                )
+                                androidx.compose.animation.AnimatedVisibility(
+                                    visible = editing,
+                                    enter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(160)) +
+                                        androidx.compose.animation.expandHorizontally(androidx.compose.animation.core.tween(160), expandFrom = Alignment.Start),
+                                    exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(120)) +
+                                        androidx.compose.animation.shrinkHorizontally(androidx.compose.animation.core.tween(120), shrinkTowards = Alignment.Start),
+                                ) {
+                                    Icon(
+                                        Icons.Default.RemoveCircleOutline,
+                                        contentDescription = stringResource(R.string.aligned_curation_first_save_default_row_remove_action_description),
+                                        tint = AppText.copy(alpha = 0.8f),
+                                        modifier = Modifier
+                                            .padding(end = 12.dp)
+                                            .size(24.dp)
+                                            .clickable {
+                                                if (e.queued) queued = queued - item else nextUp = nextUp - item
+                                                SongPlayer.removeFromQueue(item)
+                                            },
+                                    )
+                                }
                             }, trailing = {
                                 Icon(
                                     Icons.Default.DragHandle,
@@ -1184,6 +1229,7 @@ private fun QueueAction(
     modifier: Modifier,
     onClick: () -> Unit,
 ) {
+    val tint = animatedTint(if (active) Green else AppText, label = "queueActionTint")
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
@@ -1194,11 +1240,11 @@ private fun QueueAction(
             .clickable(onClick = onClick)
             .padding(horizontal = 8.dp, vertical = 14.dp),
     ) {
-        Icon(painter, contentDescription = null, tint = if (active) Green else AppText, modifier = Modifier.size(26.dp))
+        Icon(painter, contentDescription = null, tint = tint, modifier = Modifier.size(26.dp))
         Spacer(Modifier.height(6.dp))
         Text(
             label,
-            color = if (active) Green else AppText,
+            color = tint,
             fontSize = 11.5.sp,
             fontWeight = FontWeight.Medium,
             maxLines = 1,

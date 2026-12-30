@@ -348,7 +348,7 @@ private fun CategoryShelfCard(card: MediaCard, onClick: () -> Unit) {
             failure = placeholder(R.drawable.placeholder),
             modifier = Modifier
                 .size(cardWidth)
-                .clip(if (isArtist) CircleShape else RoundedCornerShape(6.dp)),
+                .clip(if (isArtist) CircleShape else RoundedCornerShape(4.dp)),
         )
         Spacer(Modifier.height(8.dp))
         if (isArtist) {
@@ -403,7 +403,7 @@ private fun CategorySpotlightRow(card: MediaCard, navController: NavController) 
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp)
-            .clip(RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(6.dp))
             .background(Color(0xFF1A1A1A))
             .pressable(0.97f) { navController.navigate(categoryCardRoute(card)) }
             .padding(12.dp),
@@ -414,7 +414,7 @@ private fun CategorySpotlightRow(card: MediaCard, navController: NavController) 
             contentScale = ContentScale.Crop,
             loading = placeholder(R.drawable.placeholder),
             failure = placeholder(R.drawable.placeholder),
-            modifier = Modifier.size(104.dp).clip(RoundedCornerShape(6.dp)),
+            modifier = Modifier.size(104.dp).clip(RoundedCornerShape(4.dp)),
         )
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
@@ -461,7 +461,7 @@ private fun CategoryGenreSubGrid(items: List<MediaCard>, navController: NavContr
                         modifier = Modifier
                             .weight(1f)
                             .height(88.dp)
-                            .clip(RoundedCornerShape(8.dp))
+                            .clip(RoundedCornerShape(4.dp))
                             .clipToBounds()
                             .background(tileColor)
                             .clickable(
@@ -528,7 +528,7 @@ private fun CategoryGrid(entries: List<LibraryEntry>, navController: NavControll
                     modifier = Modifier
                         .fillMaxWidth()
                         .aspectRatio(1f)
-                        .clip(RoundedCornerShape(6.dp)),
+                        .clip(RoundedCornerShape(4.dp)),
                     model = entry.coverUri,
                     contentScale = ContentScale.Crop,
                     failure = placeholder(R.drawable.placeholder),

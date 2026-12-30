@@ -179,9 +179,10 @@ object ExtensionAudio {
     private val warming = ConcurrentHashMap.newKeySet<String>()
     /** How long a song asked right after launch waits for the extensions to finish starting. */
     private const val START_WAIT_MS = 5_000L
-    /** Taps being answered ([playList]): asking ahead waits, the extension's one thread is theirs. */
+    /** Taps being answered ([playList]) or active-track resolves: asking ahead waits, the extension's one thread is theirs. */
     private val picking = java.util.concurrent.atomic.AtomicInteger()
-    internal val isResolvingCurrent: Boolean get() = picking.get() > 0
+    private val activeResolves = java.util.concurrent.atomic.AtomicInteger()
+    internal val isResolvingCurrent: Boolean get() = picking.get() > 0 || activeResolves.get() > 0
 
     /**
      * A page just opened: the first of its [songs] are asked ahead, and a DASH answer's index and
@@ -256,6 +257,7 @@ object ExtensionAudio {
         }
         val mine = java.util.concurrent.CompletableFuture<AudioStream?>()
         asking[key] = mine
+        if (!ahead) activeResolves.incrementAndGet()
         return try {
             val info = track(u)
             Extensions.audioBlocking(info, ahead)?.also {
@@ -267,6 +269,7 @@ object ExtensionAudio {
         } catch (t: Throwable) {
             mine.complete(null); throw t
         } finally {
+            if (!ahead) activeResolves.decrementAndGet()
             asking.remove(key, mine)
         }
     }
@@ -307,7 +310,7 @@ object ExtensionAudio {
             val wasStarting = Extensions.starting()
             val info = Extensions.trackInfo(picked.spotifyTrackId, picked.title, picked.singer, picked.album, picked.durationMs.toLong(), picked.coverUri)
             val first = try {
-                cached ?: withTimeoutOrNull(Extensions.PICK_AUDIO_MS + 2_000L) {
+                cached ?: withTimeoutOrNull(Extensions.PICK_AUDIO_MS + 800L) {
                     Extensions.audio(info, timeoutMs = Extensions.AUDIO_MS)
                         ?: if (wasStarting && Extensions.awaitStarted(START_WAIT_MS)) Extensions.audio(info, timeoutMs = Extensions.AUDIO_MS) else null
                 }

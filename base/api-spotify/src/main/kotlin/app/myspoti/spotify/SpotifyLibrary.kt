@@ -133,7 +133,8 @@ class SpotifyLibrary(private val bridge: Bridge, private val gql: Gql) : Library
                     ?: d.int("content.totalCount")
                     ?: d.int("tracksV2.totalCount")
                     ?: d.int("tracks.totalCount"),
-                ownerUri = d.str("ownerV2.data.uri"),
+                ownerUri = d.str("ownerV2.data.uri")?.takeIf { it.isNotBlank() }
+                    ?: d.str("ownerV2.data.username")?.takeIf { it.isNotBlank() }?.let { "spotify:user:$it" }.orEmpty(),
             )
         }
         val total = lib.int("totalCount") ?: items.size

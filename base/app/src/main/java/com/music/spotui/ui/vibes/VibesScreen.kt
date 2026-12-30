@@ -124,6 +124,7 @@ import com.music.spotui.ui.theme.AppMuted
 import com.music.spotui.ui.theme.AppText
 import com.music.spotui.ui.theme.tone
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -172,6 +173,8 @@ fun VibesScreen(navController: NavController) {
     val noPreviewIds = remember { mutableStateMapOf<String, Boolean>() }
     val fallbackAudioTried = remember { mutableStateMapOf<String, Boolean>() }
     val audioResolvingIds = remember { mutableStateMapOf<String, Boolean>() }
+    val videoResumeAtMsMap = remember { mutableStateMapOf<String, Long>() }
+    val videoResumeElapsedMap = remember { mutableStateMapOf<String, Long>() }
 
     var loading by remember { mutableStateOf(initialCached.isEmpty()) }
     var loadingMore by remember { mutableStateOf(false) }
@@ -237,7 +240,11 @@ fun VibesScreen(navController: NavController) {
                             previewUrls[id] = fb
                             noPreviewIds.remove(id)
                             if (items.getOrNull(pagerState.settledPage)?.song?.spotifyTrackId == id && !playerOpen && !pausedByFullPlayer && !userPaused && !usingVideoAudio) {
-                                previewPlayer.loadAndPlay(id, fb, muted)
+                                previewPlayer.loadAndPlay(
+                                    id, fb, muted,
+                                    preferredStartMs = VibesRepository.bestStartHintMs(failingSong, lyricsMap[id]),
+                                    expectedDurationMs = failingSong.durationMs.toLong(),
+                                )
                             }
                         } else {
                             noPreviewIds[id] = true
@@ -408,8 +415,8 @@ fun VibesScreen(navController: NavController) {
 
     /**
      * Resolves the highest-priority moving visual for [song] lazily (stops as soon as a winner is found!):
-     * - Default (Canvas first): Canvas -> Video -> Lyrics animation -> Animated album cover -> Album cover.
-     * - Video first: Video -> Canvas -> Lyrics animation -> Animated album cover -> Album cover.
+     * - Default (Canvas first): Canvas -> Video -> Animated album cover -> Album cover (wave fallback).
+     * - Video first: Video -> Canvas -> Animated album cover -> Album cover (wave fallback).
      */
     suspend fun resolveVisualChain(song: SongsModel): ClipVisualKind {
         val id = song.spotifyTrackId
@@ -426,24 +433,33 @@ fun VibesScreen(navController: NavController) {
             } else null
             if (video != null) return ClipVisualKind.VIDEO
         } else {
-            val video = videoSources[id] ?: if (noVideoIds[id] != true) {
-                VibesRepository.resolveVideoStream(song)?.also { videoSources[id] = it }
-                    ?: run { noVideoIds[id] = true; null }
-            } else null
-            if (video != null) return ClipVisualKind.VIDEO
-
-            val canvas = canvasUrls[id] ?: if (noCanvasIds[id] != true) {
-                VibesRepository.resolveCanvasUrl(id)?.also { canvasUrls[id] = it }
-                    ?: run { noCanvasIds[id] = true; null }
-            } else null
-            if (canvas != null) return ClipVisualKind.CANVAS
+            // In video-first mode, probe Canvas alongside YouTube video search so a video miss
+            // falls through to Canvas immediately instead of serializing two slow network calls.
+            val hit = kotlinx.coroutines.coroutineScope {
+                val videoJob = async {
+                    videoSources[id] ?: if (noVideoIds[id] != true) {
+                        VibesRepository.resolveVideoStream(song)?.also { videoSources[id] = it }
+                            ?: run { noVideoIds[id] = true; null }
+                    } else null
+                }
+                val canvasJob = async {
+                    canvasUrls[id] ?: if (noCanvasIds[id] != true) {
+                        VibesRepository.resolveCanvasUrl(id)?.also { canvasUrls[id] = it }
+                            ?: run { noCanvasIds[id] = true; null }
+                    } else null
+                }
+                val video = videoJob.await()
+                if (video != null) {
+                    canvasJob.cancel()
+                    ClipVisualKind.VIDEO
+                } else if (canvasJob.await() != null) {
+                    ClipVisualKind.CANVAS
+                } else {
+                    null
+                }
+            }
+            if (hit != null) return hit
         }
-
-        val lyrics = lyricsMap[id] ?: if (noLyricsIds[id] != true) {
-            VibesRepository.resolveLyrics(song)?.also { lyricsMap[id] = it }
-                ?: run { noLyricsIds[id] = true; null }
-        } else null
-        if (lyrics != null) return ClipVisualKind.LYRICS
 
         val animated = animatedCoverUrls[id] ?: if (noAnimatedCoverIds[id] != true) {
             VibesRepository.resolveAnimatedCoverUrl(song)?.also { animatedCoverUrls[id] = it }
@@ -461,7 +477,6 @@ fun VibesScreen(navController: NavController) {
         videoFirst,
         noCanvasIds[items.getOrNull(pagerState.settledPage)?.song?.spotifyTrackId],
         noVideoIds[items.getOrNull(pagerState.settledPage)?.song?.spotifyTrackId],
-        noLyricsIds[items.getOrNull(pagerState.settledPage)?.song?.spotifyTrackId],
         noAnimatedCoverIds[items.getOrNull(pagerState.settledPage)?.song?.spotifyTrackId],
     ) {
         val idx = pagerState.settledPage
@@ -472,6 +487,8 @@ fun VibesScreen(navController: NavController) {
         lastCardIdx = idx
         if (pageChanged) {
             userPaused = false
+            videoResumeAtMsMap.remove(curId)
+            videoResumeElapsedMap.remove(curId)
             // Stop ONLY media belonging to a previous card so pre-warmed Canvas/Video that just mounted on
             // this card is NEVER aborted mid-prepare!
             previewPlayer.stopIfNot(curId)
@@ -523,14 +540,22 @@ fun VibesScreen(navController: NavController) {
             }
         }
 
-        // Start audio lookup in parallel with visual lookup when not in Video-first mode.
-        if (isResumed && !playerOpen && !pausedByFullPlayer && !userPaused && !videoFirst) {
+        // Start audio lookup in parallel with visual lookup: in Canvas-first mode start playing
+        // right away; in Video-first mode warm the fallback audio URL silently so video misses switch
+        // to Canvas/Cover audio with zero extra API wait.
+        if (isResumed && !playerOpen && !pausedByFullPlayer && !userPaused) {
             launch {
                 val pUrl = resolvePlayableAudio(cur.song)
-                if (pUrl != null && pagerState.settledPage == idx && isResumed && !playerOpen && !pausedByFullPlayer && !userPaused && !usingVideoAudio) {
-                    previewPlayer.loadAndPlay(curId, pUrl, muted)
-                } else if (pUrl == null && previewPlayer.activeTrackId == curId) {
-                    previewPlayer.stop()
+                if (!videoFirst) {
+                    if (pUrl != null && pagerState.settledPage == idx && isResumed && !playerOpen && !pausedByFullPlayer && !userPaused && !usingVideoAudio) {
+                        previewPlayer.loadAndPlay(
+                            curId, pUrl, muted,
+                            preferredStartMs = VibesRepository.bestStartHintMs(cur.song, lyricsMap[curId]),
+                            expectedDurationMs = cur.song.durationMs.toLong(),
+                        )
+                    } else if (pUrl == null && previewPlayer.activeTrackId == curId) {
+                        previewPlayer.stop()
+                    }
                 }
             }
         }
@@ -552,32 +577,52 @@ fun VibesScreen(navController: NavController) {
         if (pagerState.settledPage != idx || !isResumed || playerOpen || pausedByFullPlayer || userPaused) return@LaunchedEffect
 
         if (winner == ClipVisualKind.VIDEO) {
-            // Video owns both visual & synced audio — stop separate preview & canvas loops.
+            // If preview audio was already playing, preserve its exact current time so video continues seamlessly.
+            if (previewPlayer.activeTrackId == curId && previewPlayer.isReadyAndPlaying) {
+                val elapsed = previewPlayer.currentElapsedSnippetMs()
+                if (elapsed > 0L) videoResumeElapsedMap[curId] = elapsed
+                if (previewPlayer.isFullStream) {
+                    val pos = previewPlayer.currentPositionMs()
+                    if (pos > 0L) videoResumeAtMsMap[curId] = pos
+                }
+            }
             previewPlayer.stop()
             canvasController.stop()
             usingVideoAudio = true
         } else {
-            // Canvas / Lyrics / Apple Music Animated cover / Cover -> run isolated audio.
+            // Canvas / Lyrics / Apple Music Animated cover / Cover -> run isolated audio seamlessly.
             videoController.stop()
             usingVideoAudio = false
+            val alreadyPlayingThisTrack = previewPlayer.activeTrackId == curId &&
+                previewPlayer.isReadyAndPlaying &&
+                previewPlayer.currentElapsedSnippetMs() > 800L
             val lyricsHit = if (winner == ClipVisualKind.LYRICS) lyricsMap[curId] else null
-            // For Lyrics cards, prefer the full YouTube audio stream so timestamps match real lyrics 100% accurately.
-            val fullForLyrics = if (lyricsHit != null && lyricsHit.synced) {
+            // Only swap to the full YouTube stream for Lyrics if audio hasn't already progressed past the start.
+            val fullForLyrics = if (lyricsHit != null && lyricsHit.synced && !alreadyPlayingThisTrack) {
                 val dur = cur.song.durationMs.toLong()
-                val startMs = pickLyricStartOffsetMs(lyricsHit, dur)
                 val ytUrl = VibesRepository.resolveAudioFallbackUrl(cur.song)
+                val startMs = VibesRepository.bestStartHintMs(cur.song, lyricsHit)
+                    ?: pickLyricStartOffsetMs(lyricsHit, dur)
                 if (ytUrl != null) ytUrl to startMs else null
             } else null
             if (fullForLyrics != null) {
                 previewUrls[curId] = fullForLyrics.first
                 noPreviewIds.remove(curId)
                 if (pagerState.settledPage == idx && isResumed && !playerOpen && !pausedByFullPlayer && !userPaused) {
-                    previewPlayer.loadAndPlay(curId, fullForLyrics.first, muted, preferredStartMs = fullForLyrics.second)
+                    previewPlayer.loadAndPlay(
+                        curId, fullForLyrics.first, muted,
+                        preferredStartMs = fullForLyrics.second,
+                        expectedDurationMs = cur.song.durationMs.toLong(),
+                    )
                 }
-            } else {
+            } else if (!alreadyPlayingThisTrack) {
                 val pUrl = resolvePlayableAudio(cur.song)
                 if (pUrl != null && pagerState.settledPage == idx && isResumed && !playerOpen && !pausedByFullPlayer && !userPaused) {
-                    previewPlayer.loadAndPlay(curId, pUrl, muted)
+                    previewPlayer.loadAndPlay(
+                        curId, pUrl, muted,
+                        preferredStartMs = VibesRepository.bestStartHintMs(cur.song, lyricsMap[curId]),
+                        expectedDurationMs = cur.song.durationMs.toLong(),
+                    )
                 } else if (pUrl == null) {
                     previewPlayer.stop()
                 }
@@ -702,17 +747,15 @@ fun VibesScreen(navController: NavController) {
                     val liked = SongPlayer.library[uri] == true
 
                     // Compute winning visual cleanly from resolved caches according to priority order:
-                    // Canvas -> Video -> Lyrics animation -> Apple Music animated cover -> Normal cover.
+                    // Canvas -> Video -> Apple Music animated cover -> Normal cover (with wave loader).
                     val hasCanvas = noCanvasIds[id] != true && canvasUrls[id] != null
                     val hasVideo = noVideoIds[id] != true && videoSources[id] != null
-                    val hasLyrics = noLyricsIds[id] != true && lyricsMap[id] != null
                     val hasAnimCover = noAnimatedCoverIds[id] != true && animatedCoverUrls[id] != null
 
                     val winKind = if (!videoFirst) {
                         when {
                             hasCanvas -> ClipVisualKind.CANVAS
                             hasVideo -> ClipVisualKind.VIDEO
-                            hasLyrics -> ClipVisualKind.LYRICS
                             hasAnimCover -> ClipVisualKind.ANIMATED_COVER
                             else -> ClipVisualKind.COVER
                         }
@@ -720,14 +763,13 @@ fun VibesScreen(navController: NavController) {
                         when {
                             hasVideo -> ClipVisualKind.VIDEO
                             hasCanvas -> ClipVisualKind.CANVAS
-                            hasLyrics -> ClipVisualKind.LYRICS
                             hasAnimCover -> ClipVisualKind.ANIMATED_COVER
                             else -> ClipVisualKind.COVER
                         }
                     }
 
                     val activeVideo = if (winKind == ClipVisualKind.VIDEO) videoSources[id] else null
-                    val activeLyrics = if (winKind == ClipVisualKind.LYRICS) lyricsMap[id] else null
+                    val activeLyrics: Lyrics? = null
                     val activeLoopUrl = when (winKind) {
                         ClipVisualKind.CANVAS -> canvasUrls[id]
                         ClipVisualKind.ANIMATED_COVER -> animatedCoverUrls[id]
@@ -748,6 +790,8 @@ fun VibesScreen(navController: NavController) {
                         userPaused = userPaused,
                         pausedByFullPlayer = pausedByFullPlayer,
                         videoSource = activeVideo,
+                        videoResumeAtMs = videoResumeAtMsMap[id],
+                        videoResumeElapsedMs = videoResumeElapsedMap[id] ?: 0L,
                         videoController = videoController,
                         lyrics = activeLyrics,
                         loopUrl = activeLoopUrl,
@@ -786,7 +830,13 @@ fun VibesScreen(navController: NavController) {
                                     if (activeVideo != null) {
                                         usingVideoAudio = true
                                     } else {
-                                        previewUrls[id]?.let { previewPlayer.loadAndPlay(id, it, muted) }
+                                        previewUrls[id]?.let {
+                                            previewPlayer.loadAndPlay(
+                                                id, it, muted,
+                                                preferredStartMs = VibesRepository.bestStartHintMs(song, lyricsMap[id]),
+                                                expectedDurationMs = song.durationMs.toLong(),
+                                            )
+                                        }
                                     }
                                     true
                                 }
@@ -809,7 +859,11 @@ fun VibesScreen(navController: NavController) {
                                                 previewUrls[id] = fb
                                                 noPreviewIds.remove(id)
                                                 if (items.getOrNull(pagerState.settledPage)?.song?.spotifyTrackId == id && !playerOpen && !pausedByFullPlayer && !userPaused) {
-                                                    previewPlayer.loadAndPlay(id, fb, muted)
+                                                    previewPlayer.loadAndPlay(
+                                                        id, fb, muted,
+                                                        preferredStartMs = VibesRepository.bestStartHintMs(song, lyricsMap[id]),
+                                                        expectedDurationMs = song.durationMs.toLong(),
+                                                    )
                                                 }
                                             }
                                         }
@@ -818,8 +872,13 @@ fun VibesScreen(navController: NavController) {
                                         val nowPlaying = userPaused
                                         userPaused = !nowPlaying
                                         if (nowPlaying) {
-                                            urlForCard?.let { previewPlayer.loadAndPlay(id, it, muted) }
-                                                ?: previewPlayer.togglePause(expectedTrackId = id)
+                                            urlForCard?.let {
+                                                previewPlayer.loadAndPlay(
+                                                    id, it, muted,
+                                                    preferredStartMs = VibesRepository.bestStartHintMs(song, lyricsMap[id]),
+                                                    expectedDurationMs = song.durationMs.toLong(),
+                                                )
+                                            } ?: previewPlayer.togglePause(expectedTrackId = id)
                                         } else {
                                             previewPlayer.pause()
                                             canvasController.setPlaying(false)
@@ -1011,6 +1070,8 @@ private fun VibeCardPage(
     userPaused: Boolean,
     pausedByFullPlayer: Boolean,
     videoSource: VibeVideoSource?,
+    videoResumeAtMs: Long?,
+    videoResumeElapsedMs: Long,
     videoController: VibesVideoController,
     lyrics: Lyrics?,
     loopUrl: String?,
@@ -1114,7 +1175,14 @@ private fun VibeCardPage(
                             onVideoFailed()
                         }
                     }
-                    videoController.play(videoSource, view, muted, autoPlay = !userPaused)
+                    videoController.play(
+                        videoSource,
+                        view,
+                        muted,
+                        autoPlay = !userPaused,
+                        resumeAtMs = videoResumeAtMs,
+                        resumeElapsedMs = videoResumeElapsedMs,
+                    )
                 },
                 modifier = Modifier.fillMaxSize(),
             )
@@ -1139,34 +1207,39 @@ private fun VibeCardPage(
             )
         }
 
-        // Crisp full-screen center-cropped album cover OR editorial non-controllable Lyrics fallback.
+        // Grace window so fast/cached Canvas or Video transitions straight in without flashing the wave pattern.
+        var patternGraceElapsed by remember(song.spotifyTrackId, isActive) { mutableStateOf(false) }
+        LaunchedEffect(song.spotifyTrackId, isActive, isShowingMovingMedia) {
+            if (!isActive || isShowingMovingMedia) {
+                patternGraceElapsed = false
+            } else {
+                delay(320L)
+                if (!isShowingMovingMedia) patternGraceElapsed = true
+            }
+        }
         val coverAlpha by animateFloatAsState(
             targetValue = if (isShowingMovingMedia) 0f else 1f,
-            animationSpec = tween(320),
+            animationSpec = tween(480, easing = androidx.compose.animation.core.FastOutSlowInEasing),
             label = "coverFadeOut",
         )
-        if (showLyrics && lyrics != null && coverAlpha > 0.01f) {
-            ClipsLyricsView(
-                lyrics = lyrics,
+        val coverScale by animateFloatAsState(
+            targetValue = if (isShowingMovingMedia) 1.035f else 1f,
+            animationSpec = tween(480, easing = androidx.compose.animation.core.FastOutSlowInEasing),
+            label = "coverSettleScale",
+        )
+        if (coverAlpha > 0.01f) {
+            ClipsWaveCoverFallback(
                 coverUri = song.coverUri,
                 trackId = song.spotifyTrackId,
-                positionMsState = positionMsState,
-                progressState = progressState,
-                isFullStream = isFullStream,
-                snippetDurationMs = VibesFeedLogic.SNIPPET_MS,
+                playing = isActive && isResumed && !userPaused && !pausedByFullPlayer && (isAudioPlaying || isMediaBuffering),
+                showWaves = patternGraceElapsed && !isShowingMovingMedia,
                 modifier = Modifier
                     .fillMaxSize()
-                    .graphicsLayer { alpha = coverAlpha },
-            )
-        } else if (coverAlpha > 0.01f) {
-            GlideImage(
-                model = song.coverUri,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                failure = placeholder(R.drawable.placeholder),
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer { alpha = coverAlpha },
+                    .graphicsLayer {
+                        alpha = coverAlpha
+                        scaleX = coverScale
+                        scaleY = coverScale
+                    },
             )
         }
 

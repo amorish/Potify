@@ -9,6 +9,7 @@ import app.myspoti.extensions.ExtensionRuntime
 import app.myspoti.extensions.Hook
 import app.myspoti.extensions.HookBudgets
 import app.myspoti.extensions.Host
+import app.myspoti.extensions.LyricsResult
 import app.myspoti.extensions.Storage
 import app.myspoti.extensions.TrackInfo
 import app.myspoti.pass.PassExtension
@@ -32,6 +33,8 @@ import java.util.concurrent.ConcurrentHashMap
  */
 object WatchExtensions : Host {
     private const val TAG = "Potify"
+    private const val ORDER_FILE = "order.json"
+    private const val MAX_LYRIC_LINES = 250
     class Installed(val id: String, val pkg: ExtensionPackage, val granted: Set<String>)
 
     private lateinit var dir: File
@@ -61,14 +64,22 @@ object WatchExtensions : Host {
     }
 
     private fun load() {
-        _installed.value = dir.listFiles { f -> f.isDirectory }.orEmpty().sortedBy { it.name }.mapNotNull { d ->
-            val enabled = File(d, "off").exists().not()
-            if (!enabled) return@mapNotNull null
-            runCatching {
-                Installed(d.name, ExtensionPackage.read(File(d, "package.zip").readBytes()),
-                    File(d, "granted").takeIf { it.isFile }?.readLines()?.filter { it.isNotBlank() }?.toSet().orEmpty())
-            }.onFailure { Log.w(TAG, "extension ${d.name} left out: ${it.message}") }.getOrNull()
-        }
+        val order = runCatching {
+            val raw = File(dir, ORDER_FILE).takeIf { it.isFile }?.readText() ?: return@runCatching emptyList()
+            PassPayload.JSON.decodeFromString(ListSerializer(String.serializer()), raw)
+        }.getOrDefault(emptyList())
+        val rank = order.withIndex().associate { (i, id) -> id to i }
+        _installed.value = dir.listFiles { f -> f.isDirectory }.orEmpty()
+            .sortedWith(compareBy<File>({ rank[it.name] ?: Int.MAX_VALUE }, { it.name }))
+            .mapNotNull { d ->
+                val enabled = File(d, "off").exists().not()
+                if (!enabled) return@mapNotNull null
+                val zip = File(d, "package.zip").takeIf { it.isFile } ?: return@mapNotNull null
+                runCatching {
+                    Installed(d.name, ExtensionPackage.read(zip.readBytes()),
+                        File(d, "granted").takeIf { it.isFile }?.readLines()?.filter { it.isNotBlank() }?.toSet().orEmpty())
+                }.onFailure { Log.w(TAG, "extension ${d.name} left out: ${it.message}") }.getOrNull()
+            }
     }
 
     /** Takes the phone's extensions in place of those here; how many are on. */
@@ -78,6 +89,7 @@ object WatchExtensions : Host {
         close()
         dir.listFiles().orEmpty().forEach { it.deleteRecursively() }
         val d64 = Base64.getDecoder()
+        val copiedIds = mutableListOf<String>()
         for (x in list) runCatching {
             if (!x.id.all { it.isLetterOrDigit() || it == '.' || it == '-' || it == '_' }) return@runCatching
             val d = File(dir, x.id).apply { mkdirs() }
@@ -86,7 +98,11 @@ object WatchExtensions : Host {
             if (!x.enabled) File(d, "off").writeText("")
             x.storage?.let { File(d, "storage.json").writeText(it) }
             x.settings?.let { File(d, "settings.json").writeText(it) }
+            copiedIds += x.id
         }.onFailure { Log.w(TAG, "extension ${x.id} not copied: ${it.message}") }
+        runCatching {
+            File(dir, ORDER_FILE).writeText(PassPayload.JSON.encodeToString(ListSerializer(String.serializer()), copiedIds))
+        }
         stores.clear(); settings.clear()
         load()
         _installed.value.size
@@ -102,27 +118,56 @@ object WatchExtensions : Host {
     }
 
     /** Whether an extension here can give audio. */
-    fun hasAudio(): Boolean = _installed.value.any { x -> runCatching { runtime(x)?.provides(Hook.AUDIO_SOURCE) == true }.getOrDefault(false) }
+    fun hasAudio(): Boolean = audioCount() > 0
+
+    /** How many enabled extensions on the watch provide audio playback. */
+    fun audioCount(): Int = _installed.value.count { x -> runCatching { runtime(x)?.provides(Hook.AUDIO_SOURCE) == true }.getOrDefault(false) }
+
+    /** Whether an extension here can give lyrics. */
+    fun hasLyrics(): Boolean = lyricsCount() > 0
+
+    /** How many enabled extensions on the watch provide lyrics. */
+    fun lyricsCount(): Int = _installed.value.count { x -> runCatching { runtime(x)?.provides(Hook.LYRICS) == true }.getOrDefault(false) }
 
     /**
      * The audio of [t] from the first extension that has it, with that extension's name; null when
      * none has. A stream the app would have to decrypt itself is not taken (the watch does not).
      */
     suspend fun audio(t: WatchTrack, ahead: Boolean = false): Pair<AudioStream, String>? = withContext(Dispatchers.IO) {
-        val info = TrackInfo(
-            id = t.uri.substringAfterLast(':'), uri = t.uri, title = t.name, artist = t.artists.firstOrNull().orEmpty(),
-            artists = t.artists, album = t.album, durationMs = t.durationMs, cover = t.cover,
-        )
+        val info = trackInfoOf(t)
         val input = AudioQuery.toJson(info, ahead)
         for (x in _installed.value) {
             val rt = runtime(x)?.takeIf { it.provides(Hook.AUDIO_SOURCE) } ?: continue
             val stream = runCatching { rt.call(Hook.AUDIO_SOURCE, input, HookBudgets.of(Hook.AUDIO_SOURCE))?.let(AudioStream::parse) }
                 .onFailure { Log.d(TAG, "extension ${x.id}: ${it.message}") }.getOrNull() ?: continue
-            if (stream.transform != null) continue
+            if (stream.transform != null || (stream.url.isBlank() && stream.manifest == null)) continue
             return@withContext stream to x.pkg.manifest.name
         }
         null
     }
+
+    /** Offline/standalone lyrics for [t] from the first lyrics extension on the watch that has them. */
+    suspend fun lyrics(t: WatchTrack): WatchLyrics? = withContext(Dispatchers.IO) {
+        val input = trackInfoOf(t).toJson()
+        for (x in _installed.value) {
+            val rt = runtime(x)?.takeIf { it.provides(Hook.LYRICS) } ?: continue
+            val parsed = runCatching {
+                rt.call(Hook.LYRICS, input, HookBudgets.of(Hook.LYRICS))?.let { LyricsResult.parse(it, x.pkg.manifest.name) }
+            }.onFailure { Log.d(TAG, "extension ${x.id} lyrics: ${it.message}") }.getOrNull() ?: continue
+            val lines = parsed.lines.take(MAX_LYRIC_LINES).map { line ->
+                val words = line.words.orEmpty().map { WatchLyricWord(it.startMs, it.endMs ?: 0L, it.text) }
+                WatchLyricLine(line.startMs, line.text, words)
+            }
+            if (lines.none { it.text.isNotBlank() }) continue
+            return@withContext WatchLyrics(synced = parsed.synced, lines = lines, provider = parsed.provider)
+        }
+        null
+    }
+
+    private fun trackInfoOf(t: WatchTrack) = TrackInfo(
+        id = t.uri.substringAfterLast(':'), uri = t.uri, title = t.name, artist = t.artists.firstOrNull().orEmpty(),
+        artists = t.artists, album = t.album, durationMs = t.durationMs, cover = t.cover,
+    )
 
     fun close() { runtimes.values.forEach { runCatching { it.close() } }; runtimes.clear() }
 

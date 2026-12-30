@@ -22,6 +22,7 @@ data class RecentItem(
     val spotifyTrackId: String = "",
     val explicit: Boolean = false,
     val durationMs: Int = 0,
+    val verified: Boolean = false,
 )
 
 /** [this], a search's song the user played, as the recent search to keep. */
@@ -65,7 +66,7 @@ private fun RecentItem.toJson(): JSONObject = JSONObject().apply {
     put("type", type); put("key", key); put("name", name); put("singer", singer)
     put("image", image); put("songId", songId); put("songAlbum", songAlbum)
     put("songUrl", songUrl); put("spotifyTrackId", spotifyTrackId)
-    put("explicit", explicit); put("durationMs", durationMs)
+    put("explicit", explicit); put("durationMs", durationMs); put("verified", verified)
 }
 
 private fun JSONObject.toRecentItem(): RecentItem = RecentItem(
@@ -74,6 +75,7 @@ private fun JSONObject.toRecentItem(): RecentItem = RecentItem(
     songId = optInt("songId", -1), songAlbum = optString("songAlbum"),
     songUrl = optString("songUrl"), spotifyTrackId = optString("spotifyTrackId"),
     explicit = optBoolean("explicit", false), durationMs = optInt("durationMs", 0),
+    verified = optBoolean("verified", false),
 )
 
 fun getRecentItems(context: Context): List<RecentItem> {

@@ -125,7 +125,26 @@ fun Modifier.pressScale(source: MutableInteractionSource, pressedScale: Float = 
  */
 object Motion {
     const val FADE_MS = 150
+    const val COLOR_MS = 160
+    const val FILTER_IN_MS = 180
+    const val FILTER_OUT_MS = 140
     const val CONTENT_MS = 220
+}
+
+/** Smoothly transitions a tint/chip/button color, snapping instantly under "Remove animations". */
+@Composable
+fun animatedTint(
+    target: Color,
+    durationMs: Int = Motion.COLOR_MS,
+    label: String = "animatedTint",
+): Color {
+    val reduce = com.music.spotui.ui.look.rememberReduceMotion()
+    return androidx.compose.animation.animateColorAsState(
+        targetValue = target,
+        animationSpec = if (reduce) androidx.compose.animation.core.snap()
+        else tween(durationMs, easing = androidx.compose.animation.core.FastOutSlowInEasing),
+        label = label,
+    ).value
 }
 
 /**
@@ -268,6 +287,22 @@ fun LazyItemScope.animatedInsertRow(): Modifier =
         placementSpec = spring(
             stiffness = Spring.StiffnessMediumLow,
             dampingRatio = Spring.DampingRatioLowBouncy,
+            visibilityThreshold = androidx.compose.ui.unit.IntOffset.VisibilityThreshold,
+        ),
+    )
+
+/**
+ * Crisp fade + spring placement for filtered, sorted, or deletable lazy list rows.
+ * Use ONLY on items with unique stable keys; becomes a no-op under "Remove animations".
+ */
+@Composable
+fun LazyItemScope.animatedFilterRow(): Modifier =
+    if (com.music.spotui.ui.look.rememberReduceMotion()) Modifier
+    else Modifier.animateItem(
+        fadeInSpec = tween(Motion.FILTER_IN_MS, easing = androidx.compose.animation.core.FastOutSlowInEasing),
+        fadeOutSpec = tween(Motion.FILTER_OUT_MS, easing = androidx.compose.animation.core.FastOutSlowInEasing),
+        placementSpec = spring(
+            stiffness = Spring.StiffnessMediumLow,
             visibilityThreshold = androidx.compose.ui.unit.IntOffset.VisibilityThreshold,
         ),
     )
@@ -436,6 +471,7 @@ fun SlidingSegmentedTabs(
     }
 
     Box(
+        contentAlignment = Alignment.Center,
         modifier = modifier
             .clip(RoundedCornerShape(50))
             .background(containerColor)
@@ -458,7 +494,9 @@ fun SlidingSegmentedTabs(
                 )
             }
         }
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             for (i in 0 until count) {
                 val itemModifier = if (equalWidth) Modifier.weight(1f) else Modifier
                 Box(

@@ -8,7 +8,12 @@ import app.myspoti.engine.AccessToken
 import app.myspoti.engine.ClientToken
 import app.myspoti.engine.EngineConfig
 import app.myspoti.engine.TokenSource
+import app.myspoti.pass.PassInvite
 import app.myspoti.pass.PassLink
+import java.io.BufferedReader
+import java.io.InputStreamReader
+import java.net.InetSocketAddress
+import java.net.Socket
 import com.google.android.gms.wearable.Wearable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -24,11 +29,32 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.long
+import kotlinx.serialization.json.longOrNull
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import java.util.Base64
 import kotlin.coroutines.resume
 
+/** One word (or syllable) timestamp for karaoke-style lyrics on the watch. */
+class WatchLyricWord(val startMs: Long, val endMs: Long, val text: String)
+
+/** Mobile/Spotify lyrics card palette ints (ARGB). */
+class WatchLyricsColors(val background: Int, val text: Int, val highlight: Int)
+
+/** A single line of lyrics shown on the watch, with optional word-level timings. */
+class WatchLyricLine(val timeMs: Long, val text: String, val words: List<WatchLyricWord> = emptyList())
+
+/** Lyrics for the active track, either from the phone bridge or a watch extension. */
+class WatchLyrics(
+    val synced: Boolean,
+    val lines: List<WatchLyricLine>,
+    val provider: String = "",
+    val colors: WatchLyricsColors? = null,
+)
+
 /** A playlist (or Liked Songs) of the account, as the phone lists it for the watch. */
-class WatchList(val uri: String, val name: String, val subtitle: String)
+class WatchList(val uri: String, val name: String, val subtitle: String, val cover: String? = null)
 
 /**
  * The phone's app: asked over the Wearable Data Layer (the link between the user's own phone and
@@ -119,6 +145,58 @@ class PhoneLink(private val context: Context) : TokenSource {
         session
     }
 
+    /** True when at least one phone node is currently reachable over Wearable Data Layer. */
+    suspend fun hasConnectedNode(): Boolean = runCatching {
+        withTimeoutOrNull(2_000L) {
+            Wearable.getNodeClient(context).connectedNodes.await().isNotEmpty()
+        } == true
+    }.getOrDefault(false)
+
+    /** The last paired phone IP over Wi-Fi, or empty when none has been paired yet. */
+    fun lastLanHost(): String = runCatching {
+        store.secret(LINK)?.let { Json.parseToJsonElement(it).jsonObject.text("host") }.orEmpty()
+    }.getOrDefault("")
+
+    /**
+     * Pairs directly with the phone's temporary `WatchLan` pairing endpoint over local Wi-Fi using
+     * a 6-digit PIN — works even when Google's Wear OS companion app is unavailable or signing keys differ.
+     */
+    suspend fun pairOverWifi(address: String, code: String) = withContext(Dispatchers.IO) {
+        val cleanAddr = address.trim()
+        val host = cleanAddr.substringBefore(':').trim()
+        val port = cleanAddr.substringAfter(':', "").trim().toIntOrNull() ?: DEFAULT_PAIR_PORT
+        require(PassInvite.isPrivate(host)) { "Enter a local Wi-Fi IP (e.g. 192.168.x.x)" }
+        require(port in 1..65535) { "Invalid port" }
+        val pin = code.filter { it.isDigit() }
+        require(pin.length == 6) { "Enter the 6-digit code" }
+
+        val line = Socket().use { s ->
+            s.connect(InetSocketAddress(host, port), 5_000)
+            s.soTimeout = 10_000
+            val req = buildJsonObject { put("code", pin) }.toString() + "\n"
+            s.getOutputStream().apply { write(req.encodeToByteArray()); flush() }
+            BufferedReader(InputStreamReader(s.getInputStream())).readLine()
+                ?: error("No reply from phone")
+        }
+        val obj = Json.parseToJsonElement(line).jsonObject
+        val err = obj.text("error")
+        if (err.isNotBlank()) error(err)
+        val secret = obj.text("lanSecret")
+        val lanPort = obj["lanPort"]?.jsonPrimitive?.content?.toIntOrNull() ?: obj["lanPort"]?.jsonPrimitive?.longOrNull?.toInt() ?: 0
+        require(secret.isNotBlank() && lanPort > 0) { "Incomplete pairing reply" }
+        store.putSecret(
+            LINK,
+            buildJsonObject {
+                put("secret", secret)
+                put("port", lanPort.toString())
+                put("id", obj.text("lanId"))
+                put("host", host)
+            }.toString(),
+        )
+        cached = null
+        refreshSession()
+    }
+
     /** The session read (from the phone, or kept here): it also says whether the listen mirror is on. */
     suspend fun refreshSession() { session() }
 
@@ -142,8 +220,72 @@ class PhoneLink(private val context: Context) : TokenSource {
     /** The playlists, from the phone; the last ones read when it is not there. */
     suspend fun library(): List<WatchList> {
         val text = runCatching { ask(LIBRARY).also { store.put("library", it) } }.getOrElse { e -> store.get("library") ?: throw e }
-        return Json.parseToJsonElement(text).jsonArray.map { e -> e.jsonObject.let { WatchList(it.text("uri"), it.text("name"), it.text("subtitle")) } }
+        return Json.parseToJsonElement(text).jsonArray.map { e ->
+            e.jsonObject.let { WatchList(it.text("uri"), it.text("name"), it.text("subtitle"), it.text("cover").ifBlank { null }) }
+        }
     }
+
+    /** Saves or removes [uri] in the user's Spotify library via the phone. */
+    suspend fun setSaved(uri: String, saved: Boolean) {
+        ask(LIKE, "${if (saved) "+" else "-"}$uri")
+    }
+
+    /** Checks whether [uri] is currently saved in the user's Spotify library. */
+    suspend fun isSaved(uri: String): Boolean {
+        if (!uri.startsWith("spotify:track:")) return false
+        return ask(LIKED, uri).trim() == "true"
+    }
+
+    /** Fetches lyrics for [t] from the phone (cached locally on the watch once found). */
+    suspend fun lyrics(t: WatchTrack): WatchLyrics? {
+        val key = "lyrics-${t.uri.substringAfterLast(':').ifBlank { t.name }}"
+        val raw = runCatching {
+            val req = buildJsonObject {
+                put("id", t.uri.substringAfterLast(':'))
+                put("title", t.name)
+                put("artist", t.artists.firstOrNull().orEmpty())
+                put("album", t.album)
+                put("durationMs", t.durationMs)
+            }.toString()
+            ask(LYRICS, req).also { resp ->
+                if (resp.contains("\"lines\"")) store.put(key, resp)
+            }
+        }.getOrElse { store.get(key) ?: return null }
+        return parseLyrics(raw)
+    }
+
+    private fun parseLyrics(raw: String): WatchLyrics? = runCatching {
+        val o = Json.parseToJsonElement(raw).jsonObject
+        val arr = o["lines"]?.jsonArray ?: return null
+        val lines = arr.mapNotNull { el ->
+            val lo = el.jsonObject
+            val text = lo.text("text")
+            val words = lo["words"]?.jsonArray?.mapNotNull { wel ->
+                val wo = wel.jsonObject
+                val wt = wo.text("text")
+                if (wt.isEmpty()) null
+                else WatchLyricWord(
+                    wo["startMs"]?.jsonPrimitive?.longOrNull ?: 0L,
+                    wo["endMs"]?.jsonPrimitive?.longOrNull ?: 0L,
+                    wt,
+                )
+            }.orEmpty()
+            WatchLyricLine(lo["timeMs"]?.jsonPrimitive?.longOrNull ?: 0L, text, words)
+        }
+        if (lines.none { it.text.isNotBlank() }) return null
+        val colors = o["colors"]?.jsonObject?.let { co ->
+            val bg = co["background"]?.jsonPrimitive?.longOrNull?.toInt()
+            val tx = co["text"]?.jsonPrimitive?.longOrNull?.toInt()
+            val hi = co["highlight"]?.jsonPrimitive?.longOrNull?.toInt()
+            if (bg != null && tx != null && hi != null) WatchLyricsColors(bg, tx, hi) else null
+        }
+        WatchLyrics(
+            synced = o["synced"]?.jsonPrimitive?.booleanOrNull == true,
+            lines = lines,
+            provider = o.text("provider"),
+            colors = colors,
+        )
+    }.getOrNull()
 
     /** The songs of the list [uri], from the phone; the last ones read when it is not there. */
     suspend fun tracks(uri: String): List<WatchTrack> {
@@ -181,6 +323,10 @@ class PhoneLink(private val context: Context) : TokenSource {
         const val TRACKS = "/orpheon/tracks"
         const val EXTENSIONS = "/orpheon/extensions"
         const val LISTEN = "/orpheon/listen"
+        const val LIKE = "/orpheon/like"
+        const val LIKED = "/orpheon/liked"
+        const val LYRICS = "/orpheon/lyrics"
+        const val DEFAULT_PAIR_PORT = 47923
         private const val TAG = "Potify"
         private const val SESSION_FILE = "session"
         private const val LINK = "link"

@@ -12,8 +12,43 @@ internal object ShuffleOrder {
     fun songOver(waitedOut: String?, now: String, songPrefix: String): Boolean =
         waitedOut != null && now != waitedOut && now.startsWith(songPrefix)
 
-    /** Fisher-Yates over [songs]; [first] (one of them) opens the order. */
-    fun <T> draw(songs: List<T>, first: T?, random: Random = Random.Default): List<T> {
+    /** Primary artist normalized for shuffle artist spacing. */
+    fun primaryArtistKey(singer: String): String =
+        singer.substringBefore(',').trim().lowercase()
+
+    /**
+     * Greedily reorders [songs] so the same primary artist is spaced apart (preferring distance >= 2,
+     * relaxing to >= 1, then falling back cleanly when one artist dominates). Never drops or duplicates.
+     */
+    fun <T> spaceByArtist(songs: List<T>, artistKey: (T) -> String, keepFirst: Boolean = true): List<T> {
+        if (songs.size <= 2) return songs
+        val pool = ArrayList(songs)
+        val out = ArrayList<T>(songs.size)
+        if (keepFirst) out += pool.removeAt(0)
+        while (pool.isNotEmpty()) {
+            val prev1 = out.lastOrNull()?.let(artistKey).orEmpty()
+            val prev2 = if (out.size >= 2) artistKey(out[out.size - 2]) else ""
+            val pickIdx = pool.indexOfFirst { item ->
+                val a = artistKey(item)
+                a.isBlank() || (a != prev1 && a != prev2)
+            }.takeIf { it >= 0 }
+                ?: pool.indexOfFirst { item ->
+                    val a = artistKey(item)
+                    a.isBlank() || a != prev1
+                }.takeIf { it >= 0 }
+                ?: 0
+            out += pool.removeAt(pickIdx)
+        }
+        return out
+    }
+
+    /** Fisher-Yates over [songs]; [first] (one of them) opens the order. Optional [artistKey] spaces same artists apart. */
+    fun <T> draw(
+        songs: List<T>,
+        first: T?,
+        random: Random = Random.Default,
+        artistKey: ((T) -> String)? = null,
+    ): List<T> {
         val order = songs.toMutableList()
         for (i in order.lastIndex downTo 1) {
             val j = random.nextInt(i + 1)
@@ -21,7 +56,7 @@ internal object ShuffleOrder {
         }
         val from = if (first == null) -1 else order.indexOf(first)
         if (from > 0) order.add(0, order.removeAt(from))
-        return order
+        return if (artistKey != null) spaceByArtist(order, artistKey, keepFirst = first != null) else order
     }
 
     /**

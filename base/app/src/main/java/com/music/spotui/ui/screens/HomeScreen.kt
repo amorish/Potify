@@ -446,7 +446,15 @@ private fun HomeOfflineSection(navController: NavController) {
                 modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 4.dp),
             )
             LazyRow(contentPadding = PaddingValues(10.dp, 0.dp)) {
-                items(offlineCards.size) { i ->
+                items(offlineCards.size, key = { i ->
+                    val item = offlineCards[i].first
+                    val keyId = when (item) {
+                        is HomeItem.Album -> "album:${item.id}"
+                        is HomeItem.Playlist -> "playlist:${item.id}"
+                        else -> item.name
+                    }
+                    "$keyId#$i"
+                }) { i ->
                     val (item, onClick) = offlineCards[i]
                     HomeFeedCard(item, onClick = onClick)
                 }
@@ -564,15 +572,23 @@ private fun HomePill(
     shape: androidx.compose.ui.graphics.Shape = RoundedCornerShape(50),
     onClick: () -> Unit,
 ) {
+    val bg = com.music.spotui.ui.components.animatedTint(
+        if (selected) AppAccent else if (containerColor == Color.Transparent) Color.Transparent else tone(0xFF2A2A2A),
+        label = "homePillBg",
+    )
+    val fg = com.music.spotui.ui.components.animatedTint(
+        if (selected) Color.Black else AppText,
+        label = "homePillFg",
+    )
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
             .clip(shape)
-            .background(if (selected) AppAccent else if (containerColor == Color.Transparent) Color.Transparent else tone(0xFF2A2A2A))
+            .background(bg)
             .clickable(onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 8.dp),
     ) {
-        Text(text = label, color = if (selected) Color.Black else AppText, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+        Text(text = label, color = fg, fontSize = 14.sp, fontWeight = FontWeight.Bold)
     }
 }
 
@@ -987,19 +1003,17 @@ private fun HomeRecentCard(item: HomeItem, onClick: () -> Unit) {
             if (item.id == com.music.spotui.data.api.Api.LIKED_SONGS_ID) {
                 playlistLabel
             } else {
-                val creator = item.owner.ifBlank {
-                    item.subtitle
-                        .removePrefix("$playlistLabel • ")
-                        .removePrefix("Playlist • ")
-                        .trim()
-                        .takeIf {
-                            it.isNotBlank() &&
-                                !it.equals(playlistLabel, ignoreCase = true) &&
-                                !it.equals("Playlist", ignoreCase = true) &&
-                                !it.equals(item.description, ignoreCase = true)
-                        }.orEmpty()
+                val creator = com.music.spotui.ui.components.PlaylistLabels.extractOwner(
+                    item.owner.ifBlank { item.subtitle.takeUnless { it.equals(item.description, ignoreCase = true) }.orEmpty() },
+                    playlistLabel,
+                )
+                val madeForYouLabel = stringResource(R.string.playlist_made_for_you)
+                when {
+                    com.music.spotui.ui.components.PlaylistLabels.isSpotifyMadeForYou(item.name, creator) ->
+                        "$playlistLabel • $madeForYouLabel"
+                    creator.isNotBlank() -> "$playlistLabel • $creator"
+                    else -> playlistLabel
                 }
-                if (creator.isNotBlank()) "$playlistLabel • $creator" else playlistLabel
             }
         }
         is HomeItem.Album -> {
@@ -1024,7 +1038,7 @@ private fun HomeRecentCard(item: HomeItem, onClick: () -> Unit) {
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(1f)
-                .clip(if (isArtist) CircleShape else RoundedCornerShape(6.dp)),
+                .clip(if (isArtist) CircleShape else RoundedCornerShape(4.dp)),
             contentScale = ContentScale.Crop,
             model = item.imageUrl,
             loading = placeholder(R.drawable.placeholder),
@@ -1266,7 +1280,7 @@ private fun SinglePlaylistSpotlightCard(
                     com.music.spotui.ui.components.HomePlaylistPreview.stopIfMatch(cardKey)
                 }
             }
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(8.dp))
             .background(cardBg)
             .clickable { onHomeItemClick(navController, item) }
             .padding(14.dp),
@@ -1278,7 +1292,7 @@ private fun SinglePlaylistSpotlightCard(
                 contentScale = ContentScale.Crop,
                 loading = placeholder(R.drawable.placeholder),
                 failure = placeholder(R.drawable.placeholder),
-                modifier = Modifier.size(86.dp).clip(RoundedCornerShape(8.dp)),
+                modifier = Modifier.size(86.dp).clip(RoundedCornerShape(4.dp)),
             )
             Column(
                 modifier = Modifier
@@ -1538,7 +1552,7 @@ private fun PodcastAudiobookSpotlightCard(
                     com.music.spotui.ui.components.HomePlaylistPreview.stopIfMatch(cardKey)
                 }
             }
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(8.dp))
             .background(cardBg)
             .clickable { onHomeItemClick(navController, item) }
             .padding(14.dp),
@@ -1550,7 +1564,7 @@ private fun PodcastAudiobookSpotlightCard(
                 contentScale = ContentScale.Crop,
                 loading = placeholder(R.drawable.placeholder),
                 failure = placeholder(R.drawable.placeholder),
-                modifier = Modifier.size(82.dp).clip(RoundedCornerShape(10.dp)),
+                modifier = Modifier.size(82.dp).clip(RoundedCornerShape(4.dp)),
             )
             Column(
                 modifier = Modifier
@@ -1710,6 +1724,9 @@ internal fun HomeFeedCard(item: HomeItem, onClick: () -> Unit) {
                 ?.subtitle?.removePrefix("$playlistTypeLabel • ")?.removePrefix("Playlist • ")?.trim()
                 ?.takeUnless { it.isBlank() || it.equals(playlistTypeLabel, ignoreCase = true) }
     }.orEmpty()
+    val madeForYouLabel = stringResource(R.string.playlist_made_for_you)
+    val isMadeForYou = item is HomeItem.Playlist &&
+        com.music.spotui.ui.components.PlaylistLabels.isSpotifyMadeForYou(item.name, playlistCreator)
     val isSpotifyCreatedPlaylist = playlistCreator.equals("Spotify", ignoreCase = true)
     // Description-only cards are exclusively for Spotify-created editorial playlists; user/others'
     // playlists always display their title and creator.
@@ -1719,16 +1736,18 @@ internal fun HomeFeedCard(item: HomeItem, onClick: () -> Unit) {
         is HomeItem.Album -> item.subtitle
         is HomeItem.Playlist -> when {
             hidePlaylistTitle -> playlistDescription
+            isMadeForYou -> "$playlistTypeLabel • $madeForYouLabel"
             playlistCreator.isNotBlank() -> "$playlistTypeLabel • $playlistCreator"
             else -> playlistDescription.ifBlank { playlistTypeLabel }
         }
         is HomeItem.Artist -> stringResource(R.string.artist_subtitle)
         is HomeItem.Show -> item.subtitle
     }
+    val cardWidth = (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp * 0.425f).dp.coerceIn(168.dp, 216.dp)
     Column(
         horizontalAlignment = if (isArtist) Alignment.CenterHorizontally else Alignment.Start,
         modifier = Modifier.pressable(0.96f, onPressHint = { prefetchHomeItem(item) }) { onClick() }
-            .width(156.dp)
+            .width(cardWidth)
             .padding(6.dp),
     ) {
         Box {
@@ -1736,7 +1755,7 @@ internal fun HomeFeedCard(item: HomeItem, onClick: () -> Unit) {
                 modifier = Modifier
                     .fillMaxWidth()
                     .aspectRatio(1f)
-                    .clip(if (isArtist) CircleShape else RoundedCornerShape(8.dp)),
+                    .clip(if (isArtist) CircleShape else RoundedCornerShape(4.dp)),
                 contentScale = ContentScale.Crop,
                 model = item.imageUrl,
                 loading = placeholder(R.drawable.placeholder),

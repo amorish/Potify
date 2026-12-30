@@ -175,7 +175,11 @@ object AppShuffle {
                 }
                 // Deal immediately and preview in Queue view so the user sees the shuffled order in real time
                 // without cutting or restarting the currently playing song.
-                val dealtOrder = ShuffleOrder.draw(uris, curUri)
+                val dealtOrder = ShuffleOrder.draw(
+                    uris,
+                    curUri,
+                    artistKey = { u -> ShuffleOrder.primaryArtistKey(songs[u]?.singer.orEmpty()) },
+                )
                 synchronized(this@AppShuffle) {
                     order = dealtOrder
                     at = 0
@@ -242,7 +246,11 @@ object AppShuffle {
                 val same = list == uri && landed && order.isNotEmpty() && SongPlayer.nowPlaying.value.contextUri == uri
                 val kept = if (same) ShuffleOrder.refresh(order, at, uris) else null
                 val picked = kept?.let { (o, a) -> ShuffleOrder.pick(o, a, first) }
-                picked ?: (ShuffleOrder.draw(uris, first) to 0)
+                picked ?: (ShuffleOrder.draw(
+                    uris,
+                    first,
+                    artistKey = { u -> ShuffleOrder.primaryArtistKey(songs[u]?.singer.orEmpty()) },
+                ) to 0)
             }
             list = uri; order = dealt.first; at = dealt.second; plain = back
             landed = presetOrder == null && list == uri && order.isNotEmpty() && SongPlayer.nowPlaying.value.contextUri == uri

@@ -21,6 +21,8 @@ data class CachedTrack(
     val durationMs: Long,
     val cachedAt: Long,
     val cachedBytes: Long = 0L,
+    val totalBytes: Long = -1L,
+    val isComplete: Boolean = false,
 )
 
 /**
@@ -100,11 +102,17 @@ object CachedSongsStore {
         val iter = map.entries.iterator()
         while (iter.hasNext()) {
             val (id, item) = iter.next()
-            val bytes = runCatching { cache.getCachedBytes("ext:$id", 0L, Long.MAX_VALUE) }.getOrDefault(0L)
+            val key = "ext:$id"
+            val bytes = runCatching { cache.getCachedBytes(key, 0L, Long.MAX_VALUE) }.getOrDefault(0L)
             if (bytes > 0L) {
-                live += item.copy(cachedBytes = bytes)
+                val total = runCatching {
+                    androidx.media3.datasource.cache.ContentMetadata.getContentLength(cache.getContentMetadata(key))
+                }.getOrDefault(-1L)
+                val contiguous = contiguousCachedBytes(cache, key)
+                val complete = total > 0L && contiguous >= total
+                live += item.copy(cachedBytes = bytes, totalBytes = total, isComplete = complete)
             } else {
-                val hasKey = runCatching { "ext:$id" in cache.keys }.getOrDefault(false)
+                val hasKey = runCatching { key in cache.keys }.getOrDefault(false)
                 // Keep very fresh records (< 30 s) or keys still present in SimpleCache.
                 if (!hasKey && System.currentTimeMillis() - item.cachedAt > 30_000L) {
                     iter.remove()
@@ -114,6 +122,25 @@ object CachedSongsStore {
         }
         if (pruned) synchronized(this) { saveMap(context, map) }
         return live.sortedByDescending { it.cachedAt }
+    }
+
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    private fun contiguousCachedBytes(
+        cache: androidx.media3.datasource.cache.SimpleCache,
+        key: String,
+    ): Long {
+        val spans = runCatching {
+            cache.getCachedSpans(key)
+                .filter { it.isCached && it.length > 0L }
+                .sortedBy { it.position }
+        }.getOrDefault(emptyList())
+        var pos = 0L
+        for (span in spans) {
+            if (span.position > pos) break
+            val end = span.position + span.length
+            if (end > pos) pos = end
+        }
+        return pos
     }
 
     @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)

@@ -222,6 +222,7 @@ interface Home {
     suspend fun feed(facet: String, itemsPerShelf: Int = 10): HomeFeed =
         feed(HomeFilter.entries.firstOrNull { it.facet == facet } ?: HomeFilter.ALL, itemsPerShelf)
     suspend fun categories(): List<Category>
+    suspend fun categorySections(): List<BrowseCategorySection> = emptyList()
     suspend fun category(uri: Uri): BrowsePage
     /** New releases from the artists the user follows, newest first ("What's new"). */
     suspend fun whatsNew(offset: Int = 0, limit: Int = 50): Page<Album>

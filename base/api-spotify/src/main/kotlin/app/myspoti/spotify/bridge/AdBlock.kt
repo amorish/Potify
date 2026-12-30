@@ -102,6 +102,22 @@ object AdBlock {
             fun stateAt(i: Int) = states.getOrNull(i) as? JsonObject
             fun trackOf(i: Int) = index(stateAt(i), "track")?.let { tracks.getOrNull(it) as? JsonObject }
             fun isAd(i: Int) = AdSchedule.isAdTrack(trackOf(i))
+            fun createsCycle(fromIdx: Int, skipIdx: Int): Boolean {
+                if (skipIdx == fromIdx) return true
+                val seen = HashSet<Int>()
+                seen += fromIdx
+                var cur = skipIdx
+                for (ignored in 0 until 16) {
+                    if (!seen.add(cur)) return cur == fromIdx
+                    val st = stateAt(cur) ?: return false
+                    val tr = st["transitions"] as? JsonObject ?: return false
+                    val next = index(tr["advance"] as? JsonObject, "state_index")
+                        ?: index(tr["skip_next"] as? JsonObject, "state_index")
+                        ?: return false
+                    cur = next
+                }
+                return false
+            }
             var changed = false
             val newStates = states.mapIndexed { idx, el ->
                 val st = el as? JsonObject ?: return@mapIndexed el
@@ -112,7 +128,7 @@ object AdBlock {
                 if (!isAd(advIdx)) return@mapIndexed el
                 val skipNext = transitions["skip_next"] as? JsonObject ?: return@mapIndexed el
                 val skipIdx = index(skipNext, "state_index") ?: return@mapIndexed el
-                if (isAd(skipIdx)) return@mapIndexed el
+                if (isAd(skipIdx) || createsCycle(idx, skipIdx)) return@mapIndexed el
                 changed = true
                 val newTransitions = LinkedHashMap(transitions).apply { put("advance", skipNext) }
                 JsonObject(LinkedHashMap(st).apply { put("transitions", JsonObject(newTransitions)) })

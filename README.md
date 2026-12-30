@@ -7,7 +7,7 @@
 <h1 align="center">Potify</h1>
 
 <p align="center">
-  <strong>A modern, Classic-UI Spotify music client for Android, Android TV, and Wear OS.</strong>
+  <strong>A modern SpotUI music client for Android, Android TV, and Wear OS.</strong>
 </p>
 
 <p align="center">
@@ -34,19 +34,21 @@
 
 ## Features
 
-- **Familiar Spotify Interface** — Home shelves, Recents, Search categories, customizable Library views (list, grid, compact) with replaying animated folder covers and a **Pins** shelf, playlists, **Room** (Listen Together), and Connect playback.
-- **Clips (Beta)** — Full-screen vertical discovery feed cycling **Canvas**, **Video**, boxless **Lyrics**, **Apple animated covers**, and **Cover**, with best-part previews, daily rotating taste mixes (**For your taste**, **You may know**, **Trending**, **Deep cuts**, **Explore**), duplicate/variant filtering, Like/Play/Share/More actions, optional tab & visual-priority settings, and listening time counted toward **On this phone** minutes without cluttering Recents.
-- **Podcasts & Free Audiobooks** — Dedicated show, episode, and audiobook pages, a podcast player with short-paragraph read-along captions, playback speed, and sleep timer, plus a **Free / Free + Paid** audiobook setting (powered by LibriVox).
-- **Live Radio** — Browse and search radio-browser.info with region (including India) and genre filters, swipe-down search, reorderable favorites, HTTP stream support, and stream quality inspection.
-- **Cached Songs & Offline Downloads** — Automatic **Cached** folder with dynamic/Auto limit and oldest-first eviction, fast Cache-to-Downloads promotion with partial HTTP Range resume, greyed non-tappable unplayable rows in offline **Liked Songs**, smooth progress badges, bottom-up menus, sorting, and swipe-down search.
-- **Lyrics, Animated Covers & Share Cards** — Word-synced lyrics with **Spotify** and **Apple Music** animations, inline **Genius** toggle, smooth backing-vocal timing, background-derived shading, **Apple animated covers** on album and player pages, dynamic quote cards, and shareable **Song** and **Listening Stats** story cards.
+- **Familiar SpotUI Interface** — Home shelves, Recents, streamlined Search with live suggestions and filter pills, customizable Library views (list, grid, compact) with animated folder covers and **Pins**, playlists with underlined linked descriptions, **Room** (Listen Together), and Connect playback.
+- **Clips (Beta)** — Full-screen vertical discovery feed cycling **Canvas**, **Video**, **Apple animated covers**, and **Cover**, with best-part previews, smooth fallback animations, daily rotating mixes (**For your taste**, **You may know**, **Trending**, **Deep cuts**, **Explore**), optional tab & visual-priority settings, and listening time counted toward **On this phone** minutes without cluttering Recents.
+- **Smart Shuffle & Track Credits** — Toggle **Normal → Shuffle → Smart Shuffle** across Player, Playlists, and Queue to weave in fresh recommendations with clear star badges, plus a scrollable **Credits** card below lyrics.
+- **Rich Artist Pages** — Optional looping **Artist header videos**, **Artist logo & signature** headers, **#rank in Top Artists** inside uncropped **About** cards with expandable bios, **Featuring** and **Artist Playlists** shelves, and verified badges.
+- **Podcasts & Free Audiobooks** — Dedicated show, episode, and audiobook pages across mobile and TV, podcast players with short-paragraph read-along captions, `±15s` skip, playback speed, sleep timer, chapters/episodes drawers, and creator credits, plus a **Free / Free + Paid** audiobook setting (powered by LibriVox).
+- **Live Radio** — Browse and search radio-browser.info on mobile and TV with region (including India) and genre filters, reorderable favorites, heart **Favourite** controls, live elapsed timer, **LIVE** jump button, and stream quality display.
+- **Cached Songs & Offline Downloads** — **Songs | Artists | Albums** tabs with locked grid/list views, **2-layer album stacks**, dynamic cover-matched headers, **Complete cache** for partial tracks, Cache-to-Downloads promotion with range resume, greyed unplayable offline rows in **Liked Songs**, and swipe-down search.
+- **Lyrics, Animated Covers & Share Cards** — Word-synced lyrics with **Spotify** and **Apple Music** animations, inline **Genius** toggle, smooth backing-vocal timing, **Apple animated covers** on album and player pages, dynamic quote cards, and shareable **Song** and **Listening Stats** story cards.
 - **Listening Stats & History Import** — **On Spotify** rankings with Top 5 previews alongside **On this phone** online/offline tracking with animated bar charts and Spotify JSON history import.
-- **Audio Controls & Customization** — Curve **Equalizer**, **AutoMix** and Crossfade, long-press pinned `2×3` menu actions, fill-style navbar tap animations, unified `#1F1F1F` sheets/menus, themes, image/video wallpapers, and searchable **Settings** with jump-to highlight.
-- **Smart Data Saver & Offline Screen** — Automatic mobile **Data Saver** that blocks streaming, Canvas, music videos, animated album covers, lossless downloads, and uncached covers on metered data, plus a redesigned offline/error screen featuring a smooth flickering **Potify** wave-signal logo with **Try again** and **Go to Your Downloads**.
-- **Two-Way Liked Music Sync** — Sync newly liked and removed tracks cleanly between Spotify and YouTube Music, including in the background, with YouTube Music account profile display and an unmatched-tracks viewer.
-- **Extensible & Self-Updating** — Install extensions for audio sources, downloads, and lyrics with auto-update control, inline translation, bundled audio defaults (**Lossless FLAC**, **Melzo**, **Qobuz**), formatted GitHub-style Markdown update notes, automatic **same-version hotfix detection**, and **No account** mode for local files.
+- **Audio Controls & Customization** — Curve **Equalizer**, **AutoMix** and Crossfade, optional **Album-colored progress bar**, long-press pinned `2×3` menu actions, fill-style navbar tap animations, unified `#1F1F1F` sheets/menus, themes, image/video wallpapers, and searchable **Settings**.
+- **Smart Data Saver & Offline Screen** — Automatic mobile **Data Saver** that blocks streaming, Canvas, music videos, animated artwork, and lossless downloads on metered data, plus a clean offline/error screen featuring an animated **Potify** wave-signal logo with **Try again** and **Go to Your Downloads**.
+- **Two-Way Liked Music Sync** — Sync newly liked and removed tracks cleanly between Spotify and YouTube Music, including in the background, with YouTube Music profile display and an unmatched-tracks viewer.
+- **Extensible & Self-Updating** — Install extensions for audio sources, downloads, and lyrics with priority ordering in **Sources**, a global translation toggle, bundled audio defaults (**Melzo — Spotify Pro**, **Melzo — JioSaavn**, **Qobuz**), clean in-app update notes, automatic update alerts, and **No account** mode for local files.
 - **Custom Icons & Adaptive Widget** — Switch launcher icons (including **Christmas**, **Spoty**, **OG**, and more) in Appearance settings and resize the Now Playing home-screen widget across 4 layouts.
-- **Every Form Factor** — Built for phones, tablets, Android Auto, Android TV, and Wear OS.
+- **Every Form Factor** — Redesigned experiences for phones, tablets, Android Auto, Android TV (**SpotUI TV**), and Wear OS (**SpotUI Watch**).
 
 ## Star History
 

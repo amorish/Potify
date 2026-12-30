@@ -1,5 +1,7 @@
 package com.music.spotui.ui.screens
 
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.animation.togetherWith
 import com.music.spotui.ui.components.verticalScrollbar
 
 import app.myspoti.host.android.AppLog
@@ -127,40 +129,24 @@ internal data class TranslationUiState(
 
 @Composable
 internal fun rememberDescriptionTranslation(raw: String): TranslationUiState {
-    val ctx = LocalContext.current
-    val scope = rememberCoroutineScope()
+    val autoTranslate = com.music.spotui.extensions.ExtensionUpdates.autoTranslate
     val eligible = remember(raw) { raw.isNotBlank() && com.music.spotui.data.api.LyricTranslate.isLikelyNonEnglish(raw) }
     var translated by remember(raw) { mutableStateOf<String?>(null) }
-    var shown by remember(raw) { mutableStateOf(false) }
     var loading by remember(raw) { mutableStateOf(false) }
+    LaunchedEffect(raw, autoTranslate, eligible) {
+        if (!autoTranslate || !eligible || translated != null) return@LaunchedEffect
+        loading = true
+        val res = com.music.spotui.data.api.LyricTranslate.translateDescription(raw)
+        if (res != null && res.text.isNotBlank()) translated = res.text
+        loading = false
+    }
+    val active = autoTranslate && !translated.isNullOrBlank()
     return TranslationUiState(
         eligible = eligible,
-        text = (if (shown && !translated.isNullOrBlank()) translated!! else raw).cleanExtDashes(),
-        translatedActive = shown,
+        text = (if (active) translated!! else raw).cleanExtDashes(),
+        translatedActive = active,
         loading = loading,
-        toggle = {
-            if (!loading) {
-                if (translated != null) {
-                    shown = !shown
-                } else {
-                    loading = true
-                    scope.launch {
-                        val res = com.music.spotui.data.api.LyricTranslate.translateDescription(raw)
-                        loading = false
-                        if (res != null) {
-                            translated = res.text
-                            shown = true
-                        } else {
-                            Toast.makeText(
-                                ctx,
-                                ctx.getString(R.string.couldnt_load, ctx.getString(R.string.extension_translate)),
-                                Toast.LENGTH_SHORT,
-                            ).show()
-                        }
-                    }
-                }
-            }
-        },
+        toggle = {},
     )
 }
 
@@ -583,16 +569,28 @@ internal fun StateButton(action: StoreAction, busy: Boolean, large: Boolean = fa
             maxLines = 1,
         )
     }
-    when {
-        busy -> Box(mod, contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(20.dp), color = AppAccent, strokeWidth = 2.dp) }
-        action == StoreAction.INSTALL -> Button(onInstall, mod, shape = RoundedCornerShape(50), contentPadding = pad,
-            colors = ButtonDefaults.buttonColors(containerColor = AppAccent, contentColor = Color.Black)) { text(R.string.extensions_install, true) }
-        action == StoreAction.UPDATE -> FilledTonalButton(onInstall, mod, shape = RoundedCornerShape(50), contentPadding = pad,
-            colors = ButtonDefaults.filledTonalButtonColors(containerColor = AppAccent.copy(alpha = 0.22f), contentColor = AppAccent)) { text(R.string.extensions_update, true) }
-        action == StoreAction.INSTALLED -> OutlinedButton(onOpen, mod, shape = RoundedCornerShape(50), contentPadding = pad,
-            border = BorderStroke(1.dp, tone(0xFF3A3A3A)), colors = ButtonDefaults.outlinedButtonColors(contentColor = AppText)) { text(R.string.extensions_up_to_date, false) }
-        else -> OutlinedButton({}, mod, enabled = false, shape = RoundedCornerShape(50), contentPadding = pad,
-            border = BorderStroke(1.dp, AppMuted.copy(alpha = 0.3f))) { text(R.string.extensions_install, false) }
+    val reduce = com.music.spotui.ui.look.rememberReduceMotion()
+    androidx.compose.animation.AnimatedContent(
+        targetState = if (busy) null else action,
+        transitionSpec = {
+            if (reduce) androidx.compose.animation.EnterTransition.None togetherWith androidx.compose.animation.ExitTransition.None
+            else androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(150)) togetherWith
+                androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(120))
+        },
+        contentAlignment = Alignment.Center,
+        label = "extStateBtn",
+    ) { state ->
+        when (state) {
+            null -> Box(mod, contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(20.dp), color = AppAccent, strokeWidth = 2.dp) }
+            StoreAction.INSTALL -> Button(onInstall, mod, shape = RoundedCornerShape(50), contentPadding = pad,
+                colors = ButtonDefaults.buttonColors(containerColor = AppAccent, contentColor = Color.Black)) { text(R.string.extensions_install, true) }
+            StoreAction.UPDATE -> FilledTonalButton(onInstall, mod, shape = RoundedCornerShape(50), contentPadding = pad,
+                colors = ButtonDefaults.filledTonalButtonColors(containerColor = AppAccent.copy(alpha = 0.22f), contentColor = AppAccent)) { text(R.string.extensions_update, true) }
+            StoreAction.INSTALLED -> OutlinedButton(onOpen, mod, shape = RoundedCornerShape(50), contentPadding = pad,
+                border = BorderStroke(1.dp, tone(0xFF3A3A3A)), colors = ButtonDefaults.outlinedButtonColors(contentColor = AppText)) { text(R.string.extensions_up_to_date, false) }
+            else -> OutlinedButton({}, mod, enabled = false, shape = RoundedCornerShape(50), contentPadding = pad,
+                border = BorderStroke(1.dp, AppMuted.copy(alpha = 0.3f))) { text(R.string.extensions_install, false) }
+        }
     }
 }
 

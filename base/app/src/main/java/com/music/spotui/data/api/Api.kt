@@ -300,7 +300,7 @@ class Api constructor(
         type = a.type,
     )
 
-    private fun artistOf(a: Artist) = ArtistsModel(name = a.name, coverUri = cover(a.images), id = idOf(a.uri))
+    private fun artistOf(a: Artist) = ArtistsModel(name = a.name, coverUri = cover(a.images), id = idOf(a.uri), verified = a.verified)
 
     private fun playlistEntry(p: Playlist) = LibraryEntry(
         spotifyId = p.uri.substringAfterLast(':'),
@@ -726,14 +726,16 @@ class Api constructor(
         emit(Response.Loading())
         if (query.isBlank()) { emit(Response.Success(SearchResults())); return@flow }
         if (!readyToRead()) { emit(Response.Error(notSignedIn())); return@flow }
-        val (base, showsRes, episodesRes) = coroutineScope {
+        val (base, showsRes, episodesRes, booksRes) = coroutineScope {
             val t = async { searchRequest { api.search.tracks(query, limit = 15) } }
             val ar = async { searchRequest { api.search.artists(query, limit = 15) } }
             val al = async { searchRequest { api.search.albums(query, limit = 15) } }
             val p = async { searchRequest { api.search.playlists(query, limit = 15) } }
             val wantPodcasts = Features.PODCASTS
+            val wantBooks = !com.music.spotui.data.preferences.HideAudiobooksPref.on
             val s = if (wantPodcasts) async { searchRequest { api.search.shows(query, limit = 10).items }.getOrDefault(emptyList()) } else null
             val e = if (wantPodcasts) async { searchRequest { api.search.episodes(query, limit = 10).items }.getOrDefault(emptyList()) } else null
+            val b = if (wantBooks) async { searchRequest { api.search.audiobooks(query, limit = 10).items }.getOrDefault(emptyList()) } else null
 
             // Emit songs as soon as tracks arrive so typing feels instant even if other tabs lag.
             val tracksPage = t.await()
@@ -748,7 +750,7 @@ class Api constructor(
                 val err = tracksPage.exceptionOrNull() ?: Exception("error")
                 Log.e("Api", "searchEverything failed", err)
                 emit(Response.Error(err.message ?: "error"))
-                Triple(null, emptyList(), emptyList())
+                SearchExtras(null, emptyList(), emptyList(), emptyList())
             } else {
                 val merged = SearchResults(
                     songs = fastSongs,
@@ -756,22 +758,44 @@ class Api constructor(
                     artists = artistsPage.getOrNull()?.items?.map(::artistOf).orEmpty(),
                     playlists = playlistsPage.getOrNull()?.items?.map(::playlistEntry).orEmpty(),
                 )
-                Triple(merged, s?.await().orEmpty(), e?.await().orEmpty())
+                // Emit music results immediately before waiting on slower podcast/episode/audiobook calls.
+                emit(Response.Success(merged))
+                SearchExtras(merged, s?.await().orEmpty(), e?.await().orEmpty(), b?.await().orEmpty())
             }
         }
         val music = base ?: return@flow
-        emit(Response.Success(music))
-        if (showsRes.isNotEmpty() || episodesRes.isNotEmpty()) {
+        if (showsRes.isNotEmpty() || episodesRes.isNotEmpty() || booksRes.isNotEmpty()) {
+            val mappedBooks = booksRes.map {
+                PodcastModel(
+                    id = it.uri.substringAfterLast(':'),
+                    name = it.title,
+                    publisher = it.subtitle.orEmpty(),
+                    coverUri = cover(it.images),
+                    description = it.description.orEmpty(),
+                    audiobook = true,
+                    isPaid = it.isPaid,
+                )
+            }
             emit(
                 Response.Success(
                     music.copy(
-                        shows = showsRes.map { PodcastModel(it.uri.substringAfterLast(':'), it.title, it.subtitle.orEmpty(), cover(it.images)) },
+                        shows = showsRes.map {
+                            PodcastModel(it.uri.substringAfterLast(':'), it.title, it.subtitle.orEmpty(), cover(it.images), description = it.description.orEmpty())
+                        },
                         episodes = episodesRes.map(::episodeSong),
+                        audiobooks = mappedBooks,
                     ),
                 ),
             )
         }
     }
+
+    private data class SearchExtras(
+        val base: SearchResults?,
+        val shows: List<app.myspoti.api.MediaCard>,
+        val episodes: List<app.myspoti.api.Episode>,
+        val books: List<app.myspoti.api.MediaCard>,
+    )
 
     // ── Podcasts ──
 
@@ -1184,6 +1208,7 @@ class Api constructor(
             name = page.artist.name.ifBlank { artistName },
             verified = page.artist.verified,
             monthlyListeners = page.artist.monthlyListeners,
+            worldRank = page.artist.worldRank,
             biography = page.biography,
             headerImage = big(page.headerImages).ifBlank { avatar },
             avatarImage = avatar,
@@ -1192,6 +1217,8 @@ class Api constructor(
             popularReleases = app.myspoti.api.Releases.newestFirst(page.popularReleases, emptyList()).map(::albumOf),
             appearsOn = page.appearsOn.map(::albumOf),
             relatedArtists = page.related.map(::artistOf),
+            featuring = page.featuring.map(::playlistEntry),
+            artistPlaylists = page.artistPlaylists.map(::playlistEntry),
         )
         emit(Response.Success(model))
         ArtistCache.map[uri] = System.currentTimeMillis() to model
@@ -1488,7 +1515,7 @@ class Api constructor(
             type = "playlist",
             name = pl.name,
             coverUri = big(pl.images),
-            description = stripHtml(pl.description),
+            description = com.music.spotui.ui.components.DescriptionText.preserveHtmlLinks(pl.description),
             ownerName = pl.owner.orEmpty(),
             ownerAvatar = cover(pl.ownerImages),
             ownerUri = pl.ownerUri.orEmpty(),
@@ -1511,7 +1538,7 @@ class Api constructor(
             // numbers that grow together as pages arrive stay next to each other.
             val durationAndCount = if (songs.isNotEmpty()) {
                 val count = context.resources.getQuantityString(R.plurals.liked_songs_header_metadata_text, songs.size, songs.size)
-                if (total > 0) "${durationLabel(total)} / $count" else count
+                if (total > 0) "${durationLabel(total)} • $count" else count
             } else ""
             val meta = listOf(saves, durationAndCount).filter { it.isNotBlank() }.joinToString(" • ")
             // A playlist without a cover of its own shows the mosaic of its songs' albums, as in the official app.

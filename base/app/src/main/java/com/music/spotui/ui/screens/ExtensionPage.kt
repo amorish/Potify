@@ -99,12 +99,24 @@ fun ExtensionPageScreen(navController: NavController, id: String) {
 @SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
 @Composable
 internal fun ExtensionPageBody(id: String, loaded: Result<PageContent?>?, hosts: List<String>, network: Boolean, any: Boolean, shielded: Boolean) {
+    val page = loaded?.getOrNull()
+    val state = when {
+        loaded == null -> 0
+        page == null -> 1
+        else -> 2
+    }
+    val reduce = com.music.spotui.ui.look.rememberReduceMotion()
+    androidx.compose.animation.Crossfade(
+        targetState = state,
+        animationSpec = if (reduce) androidx.compose.animation.core.snap() else androidx.compose.animation.core.tween(com.music.spotui.ui.components.Motion.CONTENT_MS),
+        label = "extPageState",
+        modifier = Modifier.fillMaxSize(),
+    ) { s ->
     Box(Modifier.fillMaxSize()) {
-        val page = loaded?.getOrNull()
-        when {
-            loaded == null -> CircularProgressIndicator(Modifier.align(Alignment.Center), color = AppAccent)
-            page == null -> Text(stringResource(R.string.ext_page_failed), color = AppMuted, modifier = Modifier.padding(20.dp))
-            else -> {
+        when (s) {
+            0 -> CircularProgressIndicator(Modifier.align(Alignment.Center), color = AppAccent)
+            1 -> Text(stringResource(R.string.ext_page_failed), color = AppMuted, modifier = Modifier.padding(20.dp))
+            else -> if (page != null) {
                 val html = remember(page) { PageNetwork.wrap(page.html, PageNetwork.csp(hosts, network, any)) }
                 val web = remember { arrayOfNulls<WebView>(1) }
                 AndroidView(
@@ -142,6 +154,7 @@ internal fun ExtensionPageBody(id: String, loaded: Result<PageContent?>?, hosts:
                 }
             }
         }
+    }
     }
 }
 

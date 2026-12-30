@@ -32,22 +32,39 @@ internal object LocalQueueOrder {
         return (order.take(cur + 1) + skipped + order[target] + between.filter(isQueued) + order.drop(target + 1)) to cur + 1 + skipped.size
     }
 
-    /** Shuffle on: the queued songs keep their place and order, the rest of the list is [shuffle]d. */
-    fun <T> shuffled(order: List<T>, cur: Int, isQueued: (T) -> Boolean, shuffle: (List<T>) -> List<T>): List<T> {
+    /** Shuffle on: the queued songs keep their place and order, the rest of the list is [shuffle]d (and spaced if [artistKey] given). */
+    fun <T> shuffled(
+        order: List<T>,
+        cur: Int,
+        isQueued: (T) -> Boolean,
+        artistKey: ((T) -> String)? = null,
+        shuffle: (List<T>) -> List<T>,
+    ): List<T> {
         val tail = order.drop(cur + 1)
-        return order.take(cur + 1) + tail.filter(isQueued) + shuffle(tail.filterNot(isQueued))
+        val mixed = shuffle(tail.filterNot(isQueued)).let {
+            if (artistKey != null) ShuffleOrder.spaceByArtist(it, artistKey, keepFirst = false) else it
+        }
+        return order.take(cur + 1) + tail.filter(isQueued) + mixed
     }
 
     /**
      * A list played from the song at [cur] with shuffle on: that song first, the queued songs right
-     * after it, then every other song of the list [shuffle]d, those before [cur] too (as Spotify's
-     * shuffle plays a whole list from a picked song). [shuffled] alone left the songs above the
-     * pick out: a tap low in a 40-song list queued 5 to 10 of them (reported, B6).
+     * after it, then every other song of the list [shuffle]d (and artist-spaced if [artistKey] given),
+     * those before [cur] too.
      */
-    fun <T> shuffledWhole(order: List<T>, cur: Int, isQueued: (T) -> Boolean, shuffle: (List<T>) -> List<T>): List<T> {
+    fun <T> shuffledWhole(
+        order: List<T>,
+        cur: Int,
+        isQueued: (T) -> Boolean,
+        artistKey: ((T) -> String)? = null,
+        shuffle: (List<T>) -> List<T>,
+    ): List<T> {
         val current = order.getOrNull(cur) ?: return order
         val others = order.filterIndexed { i, _ -> i != cur }
-        return listOf(current) + order.drop(cur + 1).filter(isQueued) + shuffle(others.filterNot(isQueued))
+        val mixed = shuffle(others.filterNot(isQueued)).let {
+            if (artistKey != null) ShuffleOrder.spaceByArtist(it, artistKey, keepFirst = false) else it
+        }
+        return listOf(current) + order.drop(cur + 1).filter(isQueued) + mixed
     }
 
     /**

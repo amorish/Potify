@@ -53,13 +53,15 @@ fun ArtistOptionsSheet(artistId: String, artistName: String, artistImage: String
     val context = LocalContext.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val uri = "spotify:artist:$artistId"
-    // null = not known yet (or the call failed): the ban row stays disabled rather than lying.
+    // null = not known yet from Spotify: fall back to local BlockedArtists so blocking works offline too.
     val banned by produceState<Boolean?>(null, uri) {
         if (artistId.isBlank()) return@produceState
         value = runCatching {
             app.myspoti.host.android.MyspotiRuntime.api.extras.isArtistBanned(listOf(uri)).single()
         }.getOrNull()
     }
+    val localBlocked = com.music.spotui.data.preferences.BlockedArtists.isBlockedCredit(artistName, artistId)
+    val isBannedNow = banned ?: localBlocked
     LookSheet(onDismissRequest = onDismiss, sheetState = sheetState, containerColor = tone(0xFF1F1F1F)) {
         Column(Modifier.navigationBarsPadding().verticalScroll(rememberScrollState())) {
             Text(
@@ -78,12 +80,15 @@ fun ArtistOptionsSheet(artistId: String, artistName: String, artistImage: String
             }
             ArtistMenuRow(
                 Icons.Default.Block,
-                stringResource(if (banned == true) R.string.artist_unban else R.string.artist_ban),
-                enabled = banned != null,
+                stringResource(if (isBannedNow) R.string.artist_unban else R.string.artist_ban),
+                enabled = artistId.isNotBlank() || artistName.isNotBlank(),
             ) {
-                // The button shows the action it will do, so the flip is derived from the state.
-                val keepOut = banned != true
-                app.myspoti.host.android.MyspotiRuntime.scope.launch {
+                // Mirror locally right away (for extension playback, radio, Smart Shuffle, Clips)
+                // and sync to Spotify's taste profile in the background when available.
+                val keepOut = !isBannedNow
+                if (keepOut) com.music.spotui.data.preferences.BlockedArtists.block(context, artistId, artistName, artistImage)
+                else com.music.spotui.data.preferences.BlockedArtists.unblock(context, artistId, artistName)
+                if (artistId.isNotBlank()) app.myspoti.host.android.MyspotiRuntime.scope.launch {
                     runCatching { app.myspoti.host.android.MyspotiRuntime.api.extras.setArtistBanned(uri, keepOut) }
                 }
                 Toast.makeText(

@@ -1014,7 +1014,7 @@ object LyricsEmbedder {
         val stamp = System.currentTimeMillis()
         val rand = Random.nextInt().toString(16)
         val parent = file.parentFile ?: File(".")
-        return File(parent, "${file.name}.$stamp-$rand.orpheon.tmp")
+        return File(parent, "${file.name}.$stamp-$rand.potify.tmp")
     }
 
     /** Deletes temp files of earlier writes on this track that a kill or crash left behind (older than ten minutes). */
@@ -1022,10 +1022,9 @@ object LyricsEmbedder {
         try {
             val parent = file.parentFile ?: return
             val prefix = "${file.name}."
-            val suffix = ".orpheon.tmp"
             val cutoff = System.currentTimeMillis() - 10 * 60 * 1000
             parent.listFiles()?.forEach { f ->
-                if (f.name.startsWith(prefix) && f.name.endsWith(suffix) && f.lastModified() < cutoff) {
+                if (f.name.startsWith(prefix) && (f.name.endsWith(".potify.tmp") || f.name.endsWith(".orpheon.tmp")) && f.lastModified() < cutoff) {
                     runCatching { f.delete() }
                 }
             }

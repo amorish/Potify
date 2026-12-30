@@ -67,6 +67,8 @@ import com.music.spotui.data.local.LocalMusic
 import com.music.spotui.data.local.LocalTrack
 import com.music.spotui.di.LocalPlayer
 import com.music.spotui.di.SongPlayer
+import com.music.spotui.ui.components.animatedFilterRow
+import com.music.spotui.ui.components.animatedTint
 import com.music.spotui.ui.components.pressable
 import com.music.spotui.ui.theme.AppBackground
 
@@ -96,9 +98,21 @@ fun LocalFilesScreen(navController: NavController) {
         onDismiss = { choosingFolders = false },
     )
 
+    val reduce = com.music.spotui.ui.look.rememberReduceMotion()
     Box(Modifier.fillMaxSize().background(com.music.spotui.ui.theme.PageFill)) {
-        when {
-            !granted -> EmptyState(
+        val viewState = when {
+            !granted -> 0
+            tracks == null -> 1
+            tracks?.isEmpty() == true -> 2
+            else -> 3
+        }
+        androidx.compose.animation.Crossfade(
+            targetState = viewState,
+            animationSpec = if (reduce) androidx.compose.animation.core.snap() else androidx.compose.animation.core.tween(com.music.spotui.ui.components.Motion.CONTENT_MS),
+            label = "localFilesState",
+        ) { state ->
+        when (state) {
+            0 -> EmptyState(
                 title = stringResource(R.string.local_files_empty_section_title),
                 subtitle = stringResource(R.string.local_files_empty_section_subtitle),
                 button = stringResource(if (askedOnce) R.string.local_files_empty_section_button_go_to_settings else R.string.local_files_empty_section_dialog_permission_rationale_accept),
@@ -106,13 +120,16 @@ fun LocalFilesScreen(navController: NavController) {
                 if (askedOnce) context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")))
                 else launcher.launch(LocalMusic.permission)
             }
-            tracks?.isEmpty() == true -> EmptyState(
+            1 -> Box(Modifier.fillMaxSize().statusBarsPadding().padding(top = 64.dp)) {
+                com.music.spotui.ui.components.SkeletonList(count = 8)
+            }
+            2 -> EmptyState(
                 title = stringResource(R.string.local_files_empty_section_no_files_title),
                 subtitle = stringResource(R.string.local_files_none_subtitle),
                 button = null,
             ) {}
             else -> LazyColumn(Modifier.fillMaxSize()) {
-                item {
+                item(key = "header") {
                     Column(
                         Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(headerTint(Color(0xFF202F72), 0f), com.music.spotui.ui.theme.PageFade)))
                             .statusBarsPadding().padding(horizontal = 16.dp),
@@ -163,14 +180,20 @@ fun LocalFilesScreen(navController: NavController) {
                 }
                 val shown = tracks.orEmpty().filter { com.music.spotui.ui.components.matchesFind(find, it.title, it.artist, it.album) }
                 if (shown.isEmpty() && find.isNotBlank()) item(key = "find-empty") {
-                    com.music.spotui.ui.components.FindInListEmpty(stringResource(R.string.assisted_curation_search_empty_view_no_result_title, find.trim()))
+                    Box(animatedFilterRow()) {
+                        com.music.spotui.ui.components.FindInListEmpty(stringResource(R.string.assisted_curation_search_empty_view_no_result_title, find.trim()))
+                    }
                 }
                 itemsIndexed(shown, key = { _, t -> t.id }) { _, t ->
                     val current = playingLocal && np.uri == "local:${t.id}"
+                    val rowTitleColor = animatedTint(
+                        if (current) com.music.spotui.ui.theme.AppAccent else AppText,
+                        label = "localTitleTint",
+                    )
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         // The whole folder plays from this song, even when the list is filtered.
-                        modifier = Modifier.fillMaxWidth().pressable(0.97f) { tracks?.let { all -> LocalPlayer.play(all, all.indexOf(t).coerceAtLeast(0)) } }
+                        modifier = animatedFilterRow().fillMaxWidth().pressable(0.97f) { tracks?.let { all -> LocalPlayer.play(all, all.indexOf(t).coerceAtLeast(0)) } }
                             .padding(horizontal = 16.dp, vertical = 8.dp),
                     ) {
                         GlideImage(
@@ -179,15 +202,16 @@ fun LocalFilesScreen(navController: NavController) {
                             modifier = Modifier.size(48.dp).clip(RoundedCornerShape(4.dp)),
                         )
                         Column(Modifier.padding(start = 12.dp).weight(1f)) {
-                            Text(t.title, color = if (current) com.music.spotui.ui.theme.AppAccent else AppText, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(t.title, color = rowTitleColor, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             if (t.artist.isNotBlank()) Text(t.artist, color = AppMuted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                         Icon(painterResource(R.drawable.ic_add), stringResource(R.string.context_menu_add_to_playlist), tint = AppText,
                             modifier = Modifier.size(24.dp).pressable(0.92f) { adding = t })
                     }
                 }
-                item { Spacer(Modifier.height(com.music.spotui.ui.components.bottomBarsSpace())) }
+                item(key = "bottom-space") { Spacer(Modifier.height(com.music.spotui.ui.components.bottomBarsSpace())) }
             }
+        }
         }
         Box(
             contentAlignment = Alignment.Center,
@@ -241,7 +265,7 @@ internal fun LocalFoldersSheet(onChanged: () -> Unit, onDismiss: () -> Unit) {
             Text(stringResource(R.string.local_folders_detail), color = AppMuted, fontSize = 13.sp,
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp))
             LazyColumn {
-                items(folders.size) { i ->
+                items(folders.size, key = { folders[it].first }) { i ->
                     val (folder, count) = folders[i]
                     @Suppress("UNUSED_EXPRESSION") version
                     val shown = !com.music.spotui.data.local.LocalFolders.isExcluded(context, folder)

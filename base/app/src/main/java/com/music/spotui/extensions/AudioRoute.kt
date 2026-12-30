@@ -60,9 +60,60 @@ object AudioRoute {
     fun continues(fromExtensions: Boolean, lastId: String?, repeatAll: Boolean, autoplay: Boolean): Boolean =
         fromExtensions && !repeatAll && autoplay && !lastId.isNullOrBlank()
 
-    /** The songs the queue goes on with: [radio]'s playable ones with an id, once each, none of [queued] again. */
-    fun continuation(radio: List<SongsModel>, queued: Collection<String>): List<SongsModel> =
-        radio.filter { it.spotifyTrackId.isNotBlank() && it.playable && it.spotifyTrackId !in queued }.distinctBy { it.spotifyTrackId }
+    /** Canonical title + primary artist key for de-duplicating alternate releases (remaster, deluxe, single) in radio queues. */
+    fun canonicalKey(title: String, artist: String): String {
+        val normTitle = title.lowercase()
+            .replace(Regex("""\s*[\(\[][^)\]]*(remaster|deluxe|edition|live|mono|stereo|version|acoustic|instrumental|edit|mix)[^)\]]*[\)\]]"""), "")
+            .replace(Regex("""\s+-\s+.*(remaster|deluxe|edition|live|mono|stereo|version|acoustic|instrumental|edit|mix).*$"""), "")
+            .trim()
+            .replace(Regex("""\s+"""), " ")
+        val primaryArtist = artist.substringBefore(',').substringBefore(" feat").substringBefore(" ft.").lowercase().trim()
+        return if (normTitle.isBlank() || primaryArtist.isBlank()) "" else "$normTitle|$primaryArtist"
+    }
+
+    /**
+     * The songs the queue goes on with: [radio]'s playable ones with an id, once each, none of [queued] or [isBlocked] again.
+     * Songs matching [recentIds] or [recentCanonicalKeys] (e.g. remasters or recently played radio tracks) are excluded first;
+     * duplicate canonical releases inside [radio] are collapsed.
+     */
+    fun continuation(
+        radio: List<SongsModel>,
+        queued: Collection<String>,
+        recentIds: Collection<String> = emptyList(),
+        recentCanonicalKeys: Collection<String> = emptyList(),
+        isBlocked: (SongsModel) -> Boolean = { false },
+    ): List<SongsModel> {
+        val seenKeys = HashSet<String>()
+        seenKeys.addAll(recentCanonicalKeys.filter { it.isNotBlank() })
+        return radio.filter {
+            it.spotifyTrackId.isNotBlank() &&
+                it.playable &&
+                it.spotifyTrackId !in queued &&
+                it.spotifyTrackId !in recentIds &&
+                !isBlocked(it)
+        }.distinctBy { it.spotifyTrackId }.filter { song ->
+            val key = canonicalKey(song.title, song.singer)
+            key.isBlank() || seenKeys.add(key)
+        }
+    }
+
+    /** Picks the first unseen track URI for autoplay from [candidates], excluding [seed] and [recentUris] / [recentCanonicalKeys]. */
+    fun pickAutoplayTrack(
+        seed: String,
+        candidates: List<Triple<String, String, String>>,
+        recentUris: Collection<String>,
+        recentCanonicalKeys: Collection<String> = emptyList(),
+    ): String? {
+        val excluded = recentUris.toSet()
+        val excludedKeys = recentCanonicalKeys.filter { it.isNotBlank() }.toSet()
+        for ((uri, title, artist) in candidates) {
+            if (!uri.startsWith("spotify:track:") || uri == seed || uri in excluded) continue
+            val key = canonicalKey(title, artist)
+            if (key.isNotBlank() && key in excludedKeys) continue
+            return uri
+        }
+        return null
+    }
 
     /**
      * Opens the stream an extension gave: [ask] answers it (`again`: the cached answer is dropped

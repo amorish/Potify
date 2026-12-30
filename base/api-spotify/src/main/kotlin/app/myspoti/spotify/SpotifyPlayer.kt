@@ -1789,7 +1789,7 @@ class SpotifyPlayer(private val bridge: Bridge, private val scope: CoroutineScop
             userMoveAt = clock()
             // It could not play (it did not start, the licence was refused): the page plays, as before it existed.
             // The shuffle goes with the play: a set_shuffling sent just before was undone by it.
-            val shuffle = shuffleChosen ?: _state.value?.shuffle
+            val shuffle = if (!order.isNullOrEmpty()) false else (shuffleChosen ?: _state.value?.shuffle)
             val played = runCatching { a.play(contextUri, trackUri, index, positionMs, order, shuffle) }
                 .onFailure {
                     if (it is kotlinx.coroutines.CancellationException) throw it
@@ -2345,7 +2345,7 @@ class SpotifyPlayer(private val bridge: Bridge, private val scope: CoroutineScop
         outside()?.let { a ->
             val ctx = _shown.value?.contextUri ?: _state.value?.contextUri
             val order = ctx?.let { c -> lastOrder?.takeIf { it.first == c }?.second }
-            val shuffle = shuffleChosen ?: _state.value?.shuffle
+            val shuffle = if (!order.isNullOrEmpty()) false else (shuffleChosen ?: _state.value?.shuffle)
             val skipped = runCatching { a.skipTo(item, ctx, order, shuffle) }
                 .onFailure {
                     if (it is kotlinx.coroutines.CancellationException) throw it

@@ -67,6 +67,8 @@ data class TvPlayerState(
     val shuffle: Boolean = false,
     /** Smart shuffle is on for the list that plays. */
     val smart: Boolean = false,
+    /** The currently playing song was inserted by Smart Shuffle (shows the star badge). */
+    val isSmartPick: Boolean = false,
     /** [TvRepeat]. */
     val repeatMode: Int = TvRepeat.OFF,
     val liked: Boolean = false,
@@ -173,6 +175,7 @@ fun rememberTvPlayer(navController: NavController): TvPlayerBridge {
         seekLengthMs = SongPlayer::getDuration,
         shuffle = shuffle,
         smart = smart,
+        isSmartPick = SmartShuffle.isRecommendation(com.music.spotui.ui.viewmodel.confirmedTrackIdForDisplay(np.uri, songId)),
         repeatMode = repeat,
         liked = liked,
         isEpisode = episode,
@@ -212,7 +215,7 @@ fun rememberTvPlayer(navController: NavController): TvPlayerBridge {
                 val ctx = SongPlayer.nowPlaying.value.contextUri
                 when {
                     SmartShuffle.on.value != null && SmartShuffle.on.value == ctx -> { SmartShuffle.on.value = null; vm.updateShuffleState(false) }
-                    vm.shuffleState.value && SmartShuffle.canPlay(ctx) -> {
+                    vm.shuffleState.value && SmartShuffle.isEnabledFor(ctx) -> {
                         SmartShuffle.on.value = ctx
                         Toast.makeText(context, context.getString(R.string.smart_shuffle_on), Toast.LENGTH_SHORT).show()
                         smartScope.launch {

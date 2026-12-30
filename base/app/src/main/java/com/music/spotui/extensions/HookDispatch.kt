@@ -21,9 +21,70 @@ import kotlinx.coroutines.withTimeoutOrNull
 object HookDispatch {
     /** Grace window letting a higher-priority source finish before accepting a faster lower-priority hit. */
     internal const val AUDIO_RACE_GRACE_MS = 1_200L
+    /** Shortened grace when every pending higher-priority source recently timed out or lagged badly. */
+    internal const val DEGRADED_RACE_GRACE_MS = 250L
 
     suspend fun <C, R : Any> audioSource(candidates: List<C>, ask: suspend (C) -> R?): Pair<C, R>? =
         firstInOrderWithin(candidates, AUDIO_RACE_GRACE_MS, ask)
+
+    /**
+     * Adaptive, accuracy-ranked audio race:
+     * - Asks all candidates concurrently.
+     * - Picks the highest-scoring plausible answer (ties keep user priority order).
+     * - Returns immediately if priority #0 answers with a tight/exact match.
+     * - Uses [graceMsFor] on the still-pending higher-priority candidates so degraded sources
+     *   cannot stall playback for the full [AUDIO_RACE_GRACE_MS].
+     */
+    suspend fun <C, R : Any> audioSourceRanked(
+        candidates: List<C>,
+        graceMsFor: (pendingAbove: List<C>) -> Long = { AUDIO_RACE_GRACE_MS },
+        score: (index: Int, answer: R) -> Int,
+        isExactTopMatch: (answer: R) -> Boolean = { true },
+        ask: suspend (C) -> R?,
+    ): Pair<C, R>? = coroutineScope {
+        if (candidates.isEmpty()) return@coroutineScope null
+        val asked = candidates.map { c -> async { answer { ask(c) } } }
+        val done = BooleanArray(asked.size)
+        val results = arrayOfNulls<Any>(asked.size)
+        suspend fun awaitOne() = select<Unit> {
+            asked.forEachIndexed { i, d -> if (!done[i]) d.onAwait { done[i] = true; results[i] = it } }
+        }
+        @Suppress("UNCHECKED_CAST")
+        fun bestIndex(): Int? = results.indices
+            .filter { results[it] != null }
+            .maxWithOrNull(compareBy<Int> { score(it, results[it] as R) }.thenByDescending { -it })
+        @Suppress("UNCHECKED_CAST")
+        fun settled(): Boolean {
+            val b = bestIndex() ?: return false
+            if (b == 0 && isExactTopMatch(results[0] as R)) return true
+            return (0 until b).all { done[it] } && done.all { it }
+        }
+        @Suppress("UNCHECKED_CAST")
+        fun canFinishEarly(): Boolean {
+            val b = bestIndex() ?: return false
+            if (b == 0 && isExactTopMatch(results[0] as R)) return true
+            return (0 until b).all { done[it] } && (isExactTopMatch(results[b] as R))
+        }
+        try {
+            while (bestIndex() == null && done.any { !it }) awaitOne()
+            val firstBest = bestIndex() ?: return@coroutineScope null
+            if (!settled() && !canFinishEarly()) {
+                val pendingAbove = (0 until firstBest).filter { !done[it] }.map { candidates[it] }
+                val pending = pendingAbove.ifEmpty { candidates.indices.filter { !done[it] }.map { candidates[it] } }
+                val waitMs = graceMsFor(pending).coerceAtLeast(0L)
+                if (waitMs > 0L) {
+                    withTimeoutOrNull(waitMs) {
+                        while (!settled() && !canFinishEarly() && done.any { !it }) awaitOne()
+                    }
+                }
+            }
+            val win = bestIndex()!!
+            @Suppress("UNCHECKED_CAST")
+            candidates[win] to results[win] as R
+        } finally {
+            asked.forEach { it.cancel() }
+        }
+    }
 
     /**
      * The first non-null answer in [candidates]' order. Answers behind it are not waited for
@@ -128,12 +189,112 @@ object HookDispatch {
         }
     }
 
+    /** Whether [Hook.LYRICS] should briefly defer behind active audio lookup on a shared JS thread. */
+    fun shouldDeferLyrics(providesAudio: Boolean, audioActive: Boolean): Boolean = providesAudio && audioActive
+
     private suspend fun <R> answer(block: suspend () -> R?): R? = try {
         block()
     } catch (e: CancellationException) {
         throw e
     } catch (_: Exception) {
         null
+    }
+}
+
+/**
+ * Pure JVM sanity guard and accuracy scorer for extension `AudioStream` responses:
+ * - Rejects obvious 30 s preview snippets and sped-up/slowed/extended mismatches.
+ * - Ranks valid matches by duration closeness, `recordingId`, user priority, and lossless quality.
+ */
+object ExtensionAudioGuard {
+    fun isDurationPlausible(expectedMs: Long, announcedMs: Long?): Boolean {
+        if (expectedMs < 45_000L || announcedMs == null || announcedMs <= 0L) return true
+        // Reject obvious 30 s preview clips returned for a full-length song.
+        if (announcedMs < 35_000L) return false
+        val tolerance = maxOf(18_000L, (expectedMs * 0.12).toLong())
+        return kotlin.math.abs(announcedMs - expectedMs) <= tolerance
+    }
+
+    fun isTightDurationMatch(expectedMs: Long, announcedMs: Long?): Boolean {
+        if (expectedMs <= 0L || announcedMs == null || announcedMs <= 0L) return true
+        return kotlin.math.abs(announcedMs - expectedMs) <= 4_500L
+    }
+
+    private fun isLossless(codec: String?, mimeType: String?, sourceLabel: String?): Boolean {
+        val combined = listOfNotNull(codec, mimeType, sourceLabel).joinToString(" ").lowercase()
+        return "flac" in combined || "alac" in combined || "wav" in combined || "lossless" in combined || "pcm" in combined
+    }
+
+    fun scoreStream(
+        expectedDurationMs: Long,
+        announcedDurationMs: Long?,
+        codec: String?,
+        mimeType: String?,
+        sourceLabel: String?,
+        bitDepth: Int?,
+        sampleRate: Int?,
+        hasRecordingId: Boolean,
+        priorityIndex: Int,
+        candidateCount: Int,
+    ): Int {
+        val durationScore = if (expectedDurationMs > 0L && announcedDurationMs != null && announcedDurationMs > 0L) {
+            val delta = kotlin.math.abs(announcedDurationMs - expectedDurationMs)
+            when {
+                delta <= 1_500L -> 60
+                delta <= 4_000L -> 48
+                delta <= 8_000L -> 32
+                delta <= 15_000L -> 16
+                else -> 4
+            }
+        } else 20
+        val recordingScore = if (hasRecordingId) 18 else 0
+        val priorityScore = (candidateCount - priorityIndex).coerceAtLeast(0) * 6
+        val qualityScore = when {
+            isLossless(codec, mimeType, sourceLabel) && ((bitDepth ?: 0) >= 24 || (sampleRate ?: 0) >= 48_000) -> 14
+            isLossless(codec, mimeType, sourceLabel) -> 10
+            else -> 0
+        }
+        return durationScore + recordingScore + priorityScore + qualityScore
+    }
+}
+
+/**
+ * Tracks recent transient timeouts/errors and rolling latency per audio extension so degraded
+ * top-priority sources temporarily shorten their race grace window without losing priority when healthy.
+ */
+class ProviderHealthTracker(
+    private val baseGraceMs: Long = HookDispatch.AUDIO_RACE_GRACE_MS,
+    private val degradedGraceMs: Long = HookDispatch.DEGRADED_RACE_GRACE_MS,
+    private val slowLatencyMs: Long = 2_800L,
+    private val issueThreshold: Int = 2,
+) {
+    private class Stats(var consecutiveIssues: Int = 0, var ewmaMs: Long = 0L)
+    private val map = HashMap<String, Stats>()
+
+    @Synchronized
+    fun recordSuccess(id: String, latencyMs: Long) {
+        val s = map.getOrPut(id) { Stats() }
+        s.consecutiveIssues = 0
+        val clamped = latencyMs.coerceAtLeast(1L)
+        s.ewmaMs = if (s.ewmaMs == 0L) clamped else ((s.ewmaMs * 0.65) + (clamped * 0.35)).toLong()
+    }
+
+    @Synchronized
+    fun recordIssue(id: String) {
+        val s = map.getOrPut(id) { Stats() }
+        s.consecutiveIssues = (s.consecutiveIssues + 1).coerceAtMost(10)
+    }
+
+    @Synchronized
+    fun isDegraded(id: String): Boolean {
+        val s = map[id] ?: return false
+        return s.consecutiveIssues >= issueThreshold || s.ewmaMs >= slowLatencyMs
+    }
+
+    @Synchronized
+    fun effectiveGraceMs(pendingProviderIds: List<String>): Long {
+        if (pendingProviderIds.isEmpty()) return 0L
+        return if (pendingProviderIds.all(::isDegraded)) degradedGraceMs else baseGraceMs
     }
 }
 

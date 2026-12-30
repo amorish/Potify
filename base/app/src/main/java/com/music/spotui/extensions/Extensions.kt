@@ -106,7 +106,7 @@ object Extensions {
      * a source whose server timed out held the tap silent 12 s, up to [AUDIO_MS]). The extension
      * is asked again for the next songs; one timing out several times in a row is set aside a while.
      */
-    const val PICK_AUDIO_MS = 6_500L
+    const val PICK_AUDIO_MS = 4_500L
     /** A download-source hook call (an extension may try several places). */
     const val DOWNLOAD_MS = HookBudgets.DOWNLOAD
     private const val TRACK_MS = HookBudgets.TRACK
@@ -163,73 +163,116 @@ object Extensions {
     private val failures = FailureCounter()
 
     /**
-     * Default audio extensions offered on the welcome screen and installed automatically once
-     * when updating to this release (1.4.3 only). Uninstalling afterwards sticks.
+     * Default audio extensions offered on the welcome screen and installed automatically when
+     * missing online. Uninstalling a default remembers the user's choice so it stays removed.
      */
     data class DefaultExtension(val id: String, val name: String, val repo: String)
 
+    // Default audio bundle installed automatically when missing online (shared by Mobile and TV APKs; Wear installs none).
     val DEFAULT_BUNDLE = listOf(
-        DefaultExtension("audio.lossless.flac", "Lossless FLAC", "gitlab:solidsnakeater/lossless-flac-myspoti"),
-        DefaultExtension("io.github.prakha194.melzo.stream", "Melzo - Spotify Pro", "github:prakha194/Melzo-Extension"),
+        DefaultExtension("io.github.prakha194.melzo.stream", "Melzo — Spotify Pro", "github:prakha194/Melzo-Extension"),
+        DefaultExtension("io.github.prakha194.melzo.jiosaavn", "Melzo — JioSaavn", "github:prakha194/Melzo-JioSaavn-Extension"),
         DefaultExtension("io.github.you.qobuz", "Qobuz", "github:itenai/qbz-api"),
     )
 
-    private const val AUTO_BUNDLE_PREFS = "myspoti_prefs"
-    private const val AUTO_BUNDLE_KEY_1_4_3 = "auto_bundle_1_4_3_done"
-    private const val PRIORITY_ORDER_KEY_1_4_4 = "ext_priority_order_1_4_4_done"
+    private val PREFERRED_ORDER_IDS = listOf(
+        "io.github.prakha194.melzo.stream",
+        "io.github.prakha194.melzo.jiosaavn",
+        "io.github.you.qobuz",
+    )
 
-    /** Installs any missing [DEFAULT_BUNDLE] extensions once when running version 1.4.3 online. */
-    suspend fun installDefaultBundle(onProgress: ((String) -> Unit)? = null): Int = withContext(Dispatchers.IO) {
+    private const val AUTO_BUNDLE_PREFS = "myspoti_prefs"
+    private const val UNINSTALLED_BUNDLE_KEY = "auto_bundle_uninstalled_ids"
+    private const val PRIORITY_ORDER_KEY = "ext_priority_order_1_4_5_done"
+
+    private fun uninstalledBundleIds(): Set<String> =
+        if (!isReady) emptySet()
+        else ctx.getSharedPreferences(AUTO_BUNDLE_PREFS, 0).getStringSet(UNINSTALLED_BUNDLE_KEY, emptySet()).orEmpty().toSet()
+
+    private fun recordBundleUninstalled(id: String, uninstalled: Boolean) {
+        if (!isReady || DEFAULT_BUNDLE.none { it.id == id }) return
+        val prefs = ctx.getSharedPreferences(AUTO_BUNDLE_PREFS, 0)
+        val cur = prefs.getStringSet(UNINSTALLED_BUNDLE_KEY, emptySet()).orEmpty().toMutableSet()
+        val changed = if (uninstalled) cur.add(id) else cur.remove(id)
+        if (changed) prefs.edit().putStringSet(UNINSTALLED_BUNDLE_KEY, cur).apply()
+    }
+
+    /** Returns default bundle extensions that are not installed (and not explicitly uninstalled by the user). */
+    fun missingDefaultExtensions(includeUninstalled: Boolean = false): List<DefaultExtension> {
+        val skipped = if (includeUninstalled) emptySet() else uninstalledBundleIds()
+        return DEFAULT_BUNDLE.filter { def -> _registry.value.find(def.id) == null && def.id !in skipped }
+    }
+
+    /** Installs any missing [DEFAULT_BUNDLE] extensions online, retrying once per transient failure. */
+    suspend fun installDefaultBundle(
+        force: Boolean = false,
+        onProgress: ((String) -> Unit)? = null,
+    ): Int = withContext(Dispatchers.IO) {
         var added = 0
-        for (def in DEFAULT_BUNDLE) {
-            if (_registry.value.find(def.id) != null) continue
+        val targets = missingDefaultExtensions(includeUninstalled = force)
+        for (def in targets) {
             onProgress?.invoke(def.name)
-            runCatching {
-                val repo = app.myspoti.extensions.GitHubRepo.parse(def.repo) ?: return@runCatching
-                val fetched = ExtensionUpdates.fromGitHub(repo)
-                val grants = Grants.keys(fetched.pkg.manifest)
-                install(
-                    fetched.zip, fetched.pkg, grants,
-                    fetched.origin?.page() ?: def.repo,
-                    origin = fetched.origin,
-                )
+            var installedOne = false
+            for (attempt in 0..1) {
+                runCatching {
+                    val repo = app.myspoti.extensions.GitHubRepo.parse(def.repo) ?: return@runCatching
+                    val fetched = ExtensionUpdates.fromGitHub(repo)
+                    val grants = Grants.keys(fetched.pkg.manifest)
+                    install(
+                        fetched.zip, fetched.pkg, grants,
+                        fetched.origin?.page() ?: def.repo,
+                        origin = fetched.origin,
+                    )
+                    installedOne = true
+                }.onFailure {
+                    AppLog.d("ext: default bundle ${def.name} attempt ${attempt + 1} failed: ${it.message}")
+                    if (attempt == 0) kotlinx.coroutines.delay(1_200L)
+                }
+                if (installedOne) break
+            }
+            if (installedOne) {
+                recordBundleUninstalled(def.id, false)
                 added++
-            }.onFailure { AppLog.d("ext: default bundle ${def.name} failed: ${it.message}") }
+            }
         }
+        if (added > 0) refreshProvided()
         added
     }
 
     private suspend fun installBundledDefaultsIfNeeded() {
-        val v = app.myspoti.engine.BuildConfig.VERSION_NAME
-        if (v != "1.4.4" && v != "1.4.3") return
-        val prefs = ctx.getSharedPreferences(AUTO_BUNDLE_PREFS, 0)
-        if (prefs.getBoolean(AUTO_BUNDLE_KEY_1_4_3, false)) return
         if (!isOnline()) return
-        val missingBefore = DEFAULT_BUNDLE.any { _registry.value.find(it.id) == null }
-        if (!missingBefore) {
-            prefs.edit().putBoolean(AUTO_BUNDLE_KEY_1_4_3, true).apply()
-            return
-        }
-        installDefaultBundle()
-        // Mark done only after running online so a user who uninstalls any extension keeps it removed.
-        prefs.edit().putBoolean(AUTO_BUNDLE_KEY_1_4_3, true).apply()
+        if (missingDefaultExtensions().isEmpty()) return
+        installDefaultBundle(force = false)
     }
 
-    /** One-time 1.4.4 priority order: Lossless FLAC -> Melzo -> Qobuz -> Spotify / remaining installed extensions. */
-    private fun applyPreferredOrderIfNeeded() {
-        val v = app.myspoti.engine.BuildConfig.VERSION_NAME
-        if (v != "1.4.4" && v != "1.4.3") return
-        val prefs = ctx.getSharedPreferences(AUTO_BUNDLE_PREFS, 0)
-        if (prefs.getBoolean(PRIORITY_ORDER_KEY_1_4_4, false)) return
-        val preferredIds = DEFAULT_BUNDLE.map { it.id }
-        val updated = _registry.value.applyPreferredOrder(preferredIds)
+    /**
+     * Applies source priority based on the welcome-guide "Cache songs" choice:
+     * - Yes (`cacheSongs = true`): Melzo Spotify Pro → Melzo JioSaavn → Qobuz → Spotify.
+     * - No (`cacheSongs = false`): Spotify → Melzo Spotify Pro → Melzo JioSaavn → Qobuz.
+     */
+    fun applySourceOrderForCacheChoice(cacheSongs: Boolean) {
+        if (!isReady) return
+        val accountFirst = !cacheSongs
+        val updated = _registry.value.applyPreferredOrder(PREFERRED_ORDER_IDS, accountFirst = accountFirst)
         if (updated != _registry.value) {
-            update { it.applyPreferredOrder(preferredIds) }
+            update { it.applyPreferredOrder(PREFERRED_ORDER_IDS, accountFirst = accountFirst) }
         }
-        val allPresent = preferredIds.all { _registry.value.find(it) != null }
-        val bundleDone = prefs.getBoolean(AUTO_BUNDLE_KEY_1_4_3, false)
-        if (allPresent || bundleDone) {
-            prefs.edit().putBoolean(PRIORITY_ORDER_KEY_1_4_4, true).apply()
+        ctx.getSharedPreferences(AUTO_BUNDLE_PREFS, 0).edit().putBoolean(PRIORITY_ORDER_KEY, true).apply()
+    }
+
+    /** One-time priority order migration: Melzo Spotify Pro → Melzo JioSaavn → Qobuz → Spotify (or Spotify first if chosen). */
+    private fun applyPreferredOrderIfNeeded() {
+        val prefs = ctx.getSharedPreferences(AUTO_BUNDLE_PREFS, 0)
+        if (prefs.getBoolean(PRIORITY_ORDER_KEY, false)) return
+        val accountFirst = com.music.spotui.data.preferences.CacheSongsChoicePref.chosen &&
+            !com.music.spotui.data.preferences.CacheSongsChoicePref.enabled
+        val updated = _registry.value.applyPreferredOrder(PREFERRED_ORDER_IDS, accountFirst = accountFirst)
+        if (updated != _registry.value) {
+            update { it.applyPreferredOrder(PREFERRED_ORDER_IDS, accountFirst = accountFirst) }
+        }
+        val allPresent = DEFAULT_BUNDLE.all { _registry.value.find(it.id) != null }
+        if (allPresent || missingDefaultExtensions().isEmpty()) {
+            prefs.edit().putBoolean(PRIORITY_ORDER_KEY, true).apply()
         }
     }
 
@@ -467,6 +510,7 @@ object Extensions {
             update { r -> r.put(e).let { if (before == null) it.firstOnInstall(id, p.manifest) else it } }
             e to before
         }
+        recordBundleUninstalled(id, false)
         failures.reset(id)
         clearError(id)
         log(id, if (before == null) "installed ${p.manifest.version} from $source" else "updated ${before.version} → ${p.manifest.version}")
@@ -475,6 +519,7 @@ object Extensions {
     }
 
     suspend fun uninstall(id: String) = withContext(Dispatchers.IO) {
+        recordBundleUninstalled(id, true)
         stop(id)
         update { it.remove(id) }
         packages.remove(id); stores.remove(id); settings.keys.removeAll { it.endsWith("\u0000$id") }; logs.remove(id)
@@ -974,9 +1019,21 @@ object Extensions {
         if (!isReady) return null
         val input = track.toJson()
         return HookDispatch.bestInOrder(available(Hook.LYRICS), LyricsMerge::rank) { (id, rt) ->
+            // An extension runs all hooks on one single JS thread: never let a slow lyrics call
+            // stall audio-source resolution for the playing track on that same extension.
+            if (rt.provides(Hook.AUDIO_SOURCE)) awaitAudioIdleForLyrics(id)
             ask(id, rt, Hook.LYRICS, input, LYRICS_MS) { LyricsResult.parse(it, rt.manifest.name) }.value?.let(LyricsMerge::toLyrics)
         }?.let { (c, l) -> log(c.first, "lyrics for ${track.title}: ${l.lines.size} lines"); did(Area.LYRICS, c.first, "Lyrics of ${track.title} from ${c.second.manifest.name}"); l }
     }
+
+    private suspend fun awaitAudioIdleForLyrics(id: String) {
+        val deadline = System.currentTimeMillis() + LYRICS_AUDIO_DEFER_MS
+        while (HookDispatch.shouldDeferLyrics(providesAudio = true, audioActive = isAudioActive(id)) && System.currentTimeMillis() < deadline) {
+            kotlinx.coroutines.delay(80L)
+        }
+    }
+
+    private fun isAudioActive(id: String): Boolean = (audioBusy[id] ?: 0) > 0 || ExtensionAudio.isResolvingCurrent
 
     /**
      * Romanizations of [lines] (index → text) from the extensions romanizing lyrics, in the lyrics
@@ -1048,10 +1105,51 @@ object Extensions {
         val t0 = System.currentTimeMillis()
         val answers = ConcurrentHashMap<String, PlayAttempt.Ask>()
 
-        val found = HookDispatch.audioSource(asked) { (id, rt) ->
-            val a = ask(id, rt, Hook.AUDIO_SOURCE, input, timeoutMs, AudioStream::parse)
-            answers[id] = PlayAttempt.Ask(id, a.outcome.key, a.ms, detail = a.outcome.detail)
-            a.value
+        val found = HookDispatch.audioSourceRanked(
+            candidates = asked,
+            graceMsFor = { pending -> audioHealth.effectiveGraceMs(pending.map { it.first }) },
+            score = { index, stream ->
+                ExtensionAudioGuard.scoreStream(
+                    expectedDurationMs = withIsrc.durationMs,
+                    announcedDurationMs = stream.durationMs,
+                    codec = stream.codec,
+                    mimeType = stream.mimeType,
+                    sourceLabel = stream.source,
+                    bitDepth = stream.bitDepth,
+                    sampleRate = stream.sampleRate,
+                    hasRecordingId = !stream.recordingId.isNullOrBlank(),
+                    priorityIndex = index,
+                    candidateCount = asked.size,
+                )
+            },
+            isExactTopMatch = { stream -> ExtensionAudioGuard.isTightDurationMatch(withIsrc.durationMs, stream.durationMs) },
+        ) { (id, rt) ->
+            audioBusy.merge(id, 1, Int::plus)
+            val a = try {
+                ask(id, rt, Hook.AUDIO_SOURCE, input, timeoutMs, AudioStream::parse)
+            } finally {
+                audioBusy.computeIfPresent(id) { _, n -> (n - 1).takeIf { it > 0 } }
+            }
+            val stream = a.value
+            when {
+                stream != null && !ExtensionAudioGuard.isDurationPlausible(withIsrc.durationMs, stream.durationMs) -> {
+                    val msg = "duration mismatch: got ${stream.durationMs} ms, expected ${withIsrc.durationMs} ms"
+                    answers[id] = PlayAttempt.Ask(id, Outcome.NotFound.key, a.ms, detail = msg)
+                    audioHealth.recordIssue(id)
+                    AppLog.d("audio: $id rejected for $label ($msg)")
+                    null
+                }
+                stream != null -> {
+                    audioHealth.recordSuccess(id, a.ms)
+                    answers[id] = PlayAttempt.Ask(id, a.outcome.key, a.ms, detail = a.outcome.detail)
+                    stream
+                }
+                else -> {
+                    if (a.outcome != Outcome.NotFound) audioHealth.recordIssue(id)
+                    answers[id] = PlayAttempt.Ask(id, a.outcome.key, a.ms, detail = a.outcome.detail)
+                    null
+                }
+            }
         }
         val ms = System.currentTimeMillis() - t0
         // A source cut short because one above it answered was not needed.
@@ -1170,6 +1268,8 @@ object Extensions {
 
     /** The sources set aside after a rate limit, a server down or network failures in a row. */
     private val cooldown = SourceCooldown()
+    /** Rolling latency / transient-issue tracker dynamically shrinking race grace for degraded sources. */
+    private val audioHealth = ProviderHealthTracker()
 
     /** The extensions whose source said the user must sign in, with what it said ("" if nothing). */
     private val _signIns = MutableStateFlow<Map<String, String>>(emptyMap())
@@ -1278,6 +1378,9 @@ object Extensions {
     private val health = app.myspoti.extensions.StatusBook()
     /** The hook calls each extension is answering now: a probe would wait behind them, it is not sent. */
     private val busy = ConcurrentHashMap<String, Int>()
+    /** Active `audio-source` calls per extension so lyrics waits behind playback on shared JS threads. */
+    private val audioBusy = ConcurrentHashMap<String, Int>()
+    private const val LYRICS_AUDIO_DEFER_MS = 3_500L
 
     /** The inactive extensions and what their `status` said (their rows and pages show it). */
     private val _statuses = MutableStateFlow<Map<String, app.myspoti.extensions.ExtensionStatus>>(emptyMap())

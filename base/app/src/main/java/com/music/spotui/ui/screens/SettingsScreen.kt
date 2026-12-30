@@ -46,7 +46,6 @@ import androidx.compose.material.icons.outlined.AccountCircle
 import androidx.compose.material.icons.outlined.ArrowCircleDown
 import androidx.compose.material.icons.outlined.Brush
 import androidx.compose.material.icons.outlined.Info
-import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.PlayCircle
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -128,17 +127,19 @@ private fun Modifier.settingsHighlight(label: String): Modifier {
  */
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(navController: NavController) {
+fun SettingsScreen(navController: NavController, initialCategory: Int? = null) {
     val energy by app.myspoti.power.EnergySettings.state.collectAsStateWithLifecycle()
     val ctx = androidx.compose.ui.platform.LocalContext.current
     var passSend by remember { mutableStateOf(false) }
     var passReceive by remember { mutableStateOf(false) }
+    var watchPair by remember { mutableStateOf(false) }
     if (passSend) com.music.spotui.pass.PassSendFlow { passSend = false }
     if (passReceive) com.music.spotui.pass.PassReceiveDialog { passReceive = false }
+    if (watchPair) com.music.spotui.wear.WatchPairDialog { watchPair = false }
     // A page inside Settings (Transitions, Wallpaper, Themes) returns to its category on Back.
     var sub by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
     // Null shows Spotify-style Settings category list; non-null shows that category's settings.
-    var activeCategory by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<Int?>(null) }
+    var activeCategory by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<Int?>(initialCategory) }
     // Settings' search: null while closed.
     var query by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
     // One-shot highlight request (token + title) from Settings search; cleared on navigation/back/re-search.
@@ -150,8 +151,13 @@ fun SettingsScreen(navController: NavController) {
             if (highlightRequest?.first == doneToken) highlightRequest = null
         }
     }
+    // One-time "NEW" badges shown only for update users on their first Settings visit after updating.
+    val newBadges = remember(ctx) { com.music.spotui.data.preferences.SettingsNewBadges.loadForVisit(ctx) }
     androidx.compose.runtime.DisposableEffect(Unit) {
-        onDispose { highlightRequest = null }
+        onDispose {
+            highlightRequest = null
+            if (newBadges.isNotEmpty()) com.music.spotui.data.preferences.SettingsNewBadges.markSeen(ctx)
+        }
     }
     androidx.activity.compose.BackHandler(enabled = query != null || sub != null || activeCategory != null) {
         clearHighlight()
@@ -408,10 +414,11 @@ fun SettingsScreen(navController: NavController) {
                     icon = Icons.Outlined.Brush,
                     title = stringResource(R.string.settings_tab_appearance),
                     subtitle = stringResource(R.string.settings_cat_appearance_summary),
+                    showNew = newBadges.isNotEmpty(),
                     onClick = { activeCategory = TAB_LOOK },
                 )
                 SettingsCategoryRow(
-                    icon = Icons.Outlined.Mic,
+                    iconRes = R.drawable.ic_lyrics,
                     title = stringResource(R.string.settings_section_lyrics),
                     subtitle = stringResource(R.string.settings_cat_lyrics_summary),
                     onClick = { activeCategory = TAB_LYRICS },
@@ -479,6 +486,13 @@ fun SettingsScreen(navController: NavController) {
                     detail = stringResource(R.string.myspoti_shuffle_detail),
                     checked = com.music.spotui.data.preferences.AppShufflePref.on,
                     onChecked = { com.music.spotui.data.preferences.AppShufflePref.set(ctx, it) },
+                )
+                SettingsCardDivider()
+                OptionRow(
+                    label = stringResource(R.string.settings_smart_shuffle_title),
+                    detail = stringResource(R.string.settings_smart_shuffle_detail),
+                    checked = com.music.spotui.data.preferences.SmartShufflePref.on,
+                    onChecked = { com.music.spotui.data.preferences.SmartShufflePref.set(ctx, it) },
                 )
             }
             // An extension above Spotify: its settings, and Spotify's quality (kept, still used for what Spotify plays) leaves.
@@ -859,6 +873,38 @@ fun SettingsScreen(navController: NavController) {
                 CoverAnimationRow()
                 SettingsCardDivider()
                 OptionRow(
+                    label = stringResource(R.string.settings_artist_video_title),
+                    detail = stringResource(
+                        if (com.music.spotui.data.DataSaver.active) R.string.data_saver_disabled_note
+                        else R.string.settings_artist_video_detail,
+                    ),
+                    checked = com.music.spotui.data.preferences.ArtistVideoPref.on && !com.music.spotui.data.DataSaver.active,
+                    enabled = !com.music.spotui.data.DataSaver.active,
+                    isNew = com.music.spotui.data.preferences.SettingsNewBadges.KEY_ARTIST_VIDEO in newBadges,
+                    onChecked = { com.music.spotui.data.preferences.ArtistVideoPref.set(ctx, it) },
+                )
+                SettingsCardDivider()
+                OptionRow(
+                    label = stringResource(R.string.settings_artist_logo_title),
+                    detail = stringResource(
+                        if (com.music.spotui.data.DataSaver.active) R.string.data_saver_disabled_note
+                        else R.string.settings_artist_logo_detail,
+                    ),
+                    checked = com.music.spotui.data.preferences.ArtistLogoPref.on && !com.music.spotui.data.DataSaver.active,
+                    enabled = !com.music.spotui.data.DataSaver.active,
+                    isNew = com.music.spotui.data.preferences.SettingsNewBadges.KEY_ARTIST_LOGO in newBadges,
+                    onChecked = { com.music.spotui.data.preferences.ArtistLogoPref.set(ctx, it) },
+                )
+                SettingsCardDivider()
+                OptionRow(
+                    label = stringResource(R.string.settings_progress_album_color_title),
+                    detail = stringResource(R.string.settings_progress_album_color_detail),
+                    checked = com.music.spotui.data.preferences.ProgressAlbumColorPref.on,
+                    isNew = com.music.spotui.data.preferences.SettingsNewBadges.KEY_PROGRESS_COLOR in newBadges,
+                    onChecked = { com.music.spotui.data.preferences.ProgressAlbumColorPref.set(ctx, it) },
+                )
+                SettingsCardDivider()
+                OptionRow(
                     label = stringResource(R.string.settings_solid_nav_title),
                     detail = stringResource(R.string.settings_solid_nav_detail),
                     checked = com.music.spotui.data.preferences.SolidNavBar.on,
@@ -1124,6 +1170,12 @@ fun SettingsScreen(navController: NavController) {
                     title = stringResource(R.string.pass_receive),
                     detail = stringResource(R.string.pass_receive_detail),
                     onClick = { passReceive = true },
+                )
+                SettingsCardDivider()
+                SettingsNavRow(
+                    title = "Pair watch",
+                    detail = "Show a 6-digit code to connect Potify Wear over Wi-Fi",
+                    onClick = { watchPair = true },
                 )
             }
             // Built-in Last.fm removed per user request.
@@ -1618,6 +1670,7 @@ private fun SettingsCategoryRow(
     iconRes: Int = 0,
     title: String,
     subtitle: String,
+    showNew: Boolean = false,
     onClick: () -> Unit,
 ) {
     Row(
@@ -1633,7 +1686,13 @@ private fun SettingsCategoryRow(
             Icon(androidx.compose.ui.res.painterResource(iconRes), contentDescription = null, tint = AppText, modifier = Modifier.size(24.dp))
         }
         Column(Modifier.weight(1f).padding(horizontal = 16.dp)) {
-            Text(title, color = AppText, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(title, color = AppText, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                if (showNew) {
+                    Spacer(Modifier.width(8.dp))
+                    SettingsNewTag()
+                }
+            }
             if (subtitle.isNotBlank()) {
                 Text(
                     subtitle,
@@ -2372,15 +2431,51 @@ private fun RemoveDownloadsRow() {
 }
 
 @Composable
+private fun SettingsNewTag() {
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .clip(RoundedCornerShape(3.dp))
+            .background(com.music.spotui.ui.theme.AppAccent)
+            .padding(horizontal = 4.dp, vertical = 1.dp),
+    ) {
+        Text(
+            text = stringResource(R.string.settings_new_badge),
+            color = Color.Black,
+            fontSize = 8.sp,
+            lineHeight = 9.sp,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = 0.25.sp,
+            style = androidx.compose.ui.text.TextStyle(
+                fontFamily = com.music.spotui.ui.theme.AppSans,
+                platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false),
+            ),
+        )
+    }
+}
+
+@Composable
 internal fun OptionRow(label: String, detail: String, checked: Boolean,
-    enabled: Boolean = true, onChecked: (Boolean) -> Unit) {
+    enabled: Boolean = true, isNew: Boolean = false, onChecked: (Boolean) -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.fillMaxWidth().heightIn(min = 60.dp)
             .settingsHighlight(label)
             .toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = onChecked)
             .padding(horizontal = 16.dp, vertical = 12.dp)) {
         androidx.compose.foundation.layout.Column(Modifier.weight(1f).padding(end = 12.dp)) {
-            Text(label, color = if (enabled) AppText else AppMuted, fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    label,
+                    color = if (enabled) AppText else AppMuted,
+                    fontSize = 15.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (isNew) {
+                    Spacer(Modifier.width(8.dp))
+                    SettingsNewTag()
+                }
+            }
             if (detail.isNotBlank()) {
                 Spacer(Modifier.height(2.dp))
                 Text(detail, color = AppMuted, fontSize = 12.5.sp, lineHeight = 17.sp)

@@ -35,6 +35,128 @@
     <string name="tv_settings_sign_out" tools:ignore="MissingTranslation">Sign out</string>
     <string name="tv_search_button" tools:ignore="MissingTranslation">Search</string>
     <string name="tv_clear_button" tools:ignore="MissingTranslation">Clear</string>
+    <string name="now_playing_from_prefix" tools:ignore="MissingTranslation">Playing from</string>
+    <string name="tv_exit_confirm_title" tools:ignore="MissingTranslation">Do you want to close Potify?</string>
+    <string name="tv_exit_close_app" tools:ignore="MissingTranslation">Close Potify</string>
+    <string name="tv_exit_not_now" tools:ignore="MissingTranslation">Not now</string>
+    <string name="tv_whos_listening" tools:ignore="MissingTranslation">Who\'s listening?</string>
+    <string name="tv_about_artist" tools:ignore="MissingTranslation">About the artist</string>
+    <string name="tv_go_to_artist" tools:ignore="MissingTranslation">Go to artist</string>
+    <string name="tv_dark_mode" tools:ignore="MissingTranslation">Dark Mode</string>
+    <string name="tv_dark_mode_active" tools:ignore="MissingTranslation">Dark Mode is active</string>
+    <string name="tv_dark_mode_wake_hint" tools:ignore="MissingTranslation">When dimmed, press any button to wake your screen.</string>
+    <string name="tv_recent_searches" tools:ignore="MissingTranslation">Recent Searches</string>
+    <string name="tv_tab_all" tools:ignore="MissingTranslation">All</string>
+    <string name="tv_tab_music" tools:ignore="MissingTranslation">Music</string>
+    <string name="tv_tab_podcasts" tools:ignore="MissingTranslation">Podcasts</string>
+    <string name="tv_tab_audiobooks" tools:ignore="MissingTranslation">Audiobooks</string>
+    <string name="tv_tab_popular" tools:ignore="MissingTranslation">Popular</string>
+    <string name="tv_tab_discography" tools:ignore="MissingTranslation">Discography</string>
+    <string name="tv_tab_featuring" tools:ignore="MissingTranslation">Featuring</string>
+    <string name="tv_tab_fans_also_like" tools:ignore="MissingTranslation">Fans also like</string>
+    <string name="tv_saved" tools:ignore="MissingTranslation">Saved</string>
+    <string name="tv_save" tools:ignore="MissingTranslation">Save</string>
+    <string name="tv_next_from" tools:ignore="MissingTranslation">Next from %1$s</string>
+    <string name="tv_latest_release" tools:ignore="MissingTranslation">Latest Release</string>
+    <string name="tv_animated_covers_title" tools:ignore="MissingTranslation">Animated album covers</string>
+    <string name="tv_animated_covers_summary" tools:ignore="MissingTranslation">Play Apple Music animated covers when available</string>
+    <string name="tv_clips_nav_title" tools:ignore="MissingTranslation">Show Clips (BETA)</string>
+    <string name="tv_clips_nav_summary" tools:ignore="MissingTranslation">Show the Clips discovery tab in the top bar</string>
+    <string name="tv_next_clip" tools:ignore="MissingTranslation">Next</string>
+    <string name="tv_prev_clip" tools:ignore="MissingTranslation">Previous</string>
+    <string name="tv_settings_cat_account" tools:ignore="MissingTranslation">Account</string>
+    <string name="tv_settings_cat_playback" tools:ignore="MissingTranslation">Playback</string>
+    <string name="tv_settings_cat_display" tools:ignore="MissingTranslation">Display &amp; data</string>
+    <string name="tv_settings_cat_extensions" tools:ignore="MissingTranslation">Extensions</string>
+    <string name="tv_open_extensions" tools:ignore="MissingTranslation">Manage extensions</string>
+    <string name="tv_open_extensions_summary" tools:ignore="MissingTranslation">Install and configure audio, lyrics and metadata sources</string>
+    <string name="tv_smart_shuffle_title" tools:ignore="MissingTranslation">Smart Shuffle</string>
+    <string name="tv_smart_shuffle_summary" tools:ignore="MissingTranslation">Cycle shuffle through Smart Shuffle recommendations</string>
+    <string name="tv_data_saver_title" tools:ignore="MissingTranslation">Data saver</string>
+    <string name="tv_data_saver_summary" tools:ignore="MissingTranslation">Disable animated covers, canvas and video clips</string>
+    <string name="tv_what_do_you_want" tools:ignore="MissingTranslation">What do you want to play?</string>
+    <string name="tv_no_audio_ext_title" tools:ignore="MissingTranslation">No audio source extension installed</string>
+    <string name="tv_no_audio_ext_summary" tools:ignore="MissingTranslation">Install the default extensions to play songs on TV.</string>
+    <string name="tv_install_defaults_title" tools:ignore="MissingTranslation">Install default extensions</string>
+    <string name="tv_install_defaults_summary" tools:ignore="MissingTranslation">Add missing recommended audio sources (%1$s)</string>
+    <string name="tv_install_defaults_done" tools:ignore="MissingTranslation">All default extensions are installed</string>
+    <string name="tv_install_defaults_installing" tools:ignore="MissingTranslation">Installing %1$s…</string>
+    <string name="tv_settings_cat_storage" tools:ignore="MissingTranslation">Storage &amp; about</string>
+    <string name="tv_clear_cache_title" tools:ignore="MissingTranslation">Clear cache</string>
+    <string name="tv_clear_cache_summary" tools:ignore="MissingTranslation">Free cached artwork and streamed audio (downloads stay safe)</string>
+    <string name="tv_cache_cleared" tools:ignore="MissingTranslation">Cache cleared</string>
+    <string name="tv_streaming_quality_title" tools:ignore="MissingTranslation">Streaming quality</string>
+    <string name="tv_streaming_quality_summary" tools:ignore="MissingTranslation">Audio bitrate used on Wi-Fi and Ethernet</string>
+    <string name="tv_crossfade_title" tools:ignore="MissingTranslation">Crossfade</string>
+    <string name="tv_crossfade_summary" tools:ignore="MissingTranslation">Fade smoothly between consecutive tracks</string>
+    <string name="tv_even_shuffle_title" tools:ignore="MissingTranslation">Even shuffle</string>
+    <string name="tv_even_shuffle_summary" tools:ignore="MissingTranslation">Play every song once before repeating when shuffling</string>
+    <string name="tv_clips_mode_title" tools:ignore="MissingTranslation">Clips visual priority</string>
+    <string name="tv_clips_mode_canvas" tools:ignore="MissingTranslation">Canvas first</string>
+    <string name="tv_clips_mode_video" tools:ignore="MissingTranslation">Video first</string>
+    <string name="tv_audiobooks_mode_title" tools:ignore="MissingTranslation">Audiobooks</string>
+    <string name="tv_audiobooks_free_only" tools:ignore="MissingTranslation">Free only</string>
+    <string name="tv_audiobooks_free_paid" tools:ignore="MissingTranslation">Free &amp; paid</string>
+    <string name="tv_show_audiobooks_title" tools:ignore="MissingTranslation">Show audiobooks</string>
+    <string name="tv_show_audiobooks_summary" tools:ignore="MissingTranslation">Show audiobooks on Home and in Your Library</string>
+    <string name="tv_show_podcasts_title" tools:ignore="MissingTranslation">Show podcasts</string>
+    <string name="tv_show_podcasts_summary" tools:ignore="MissingTranslation">Show podcasts on Home, Search, and Your Library</string>
+    <string name="tv_show_video_title" tools:ignore="MissingTranslation">Show video</string>
+    <string name="tv_show_video_summary" tools:ignore="MissingTranslation">Enable music video playback in the TV player and Clips</string>
+    <string name="tv_default_video_title" tools:ignore="MissingTranslation">Default video</string>
+    <string name="tv_default_video_summary" tools:ignore="MissingTranslation">Start tracks with music video automatically when Show video is on</string>
+    <string name="tv_default_canvas_title" tools:ignore="MissingTranslation">Default canvas</string>
+    <string name="tv_default_canvas_summary" tools:ignore="MissingTranslation">Show looping Spotify Canvas in the TV player backdrop by default</string>
+    <string name="tv_player_video_label" tools:ignore="MissingTranslation">Video</string>
+    <string name="tv_player_canvas_label" tools:ignore="MissingTranslation">Canvas</string>
+    <string name="tv_captions" tools:ignore="MissingTranslation">Captions</string>
+    <string name="tv_no_captions" tools:ignore="MissingTranslation">No captions available</string>
+    <string name="tv_podcast_badge" tools:ignore="MissingTranslation">Podcast</string>
+    <string name="tv_audiobook_badge" tools:ignore="MissingTranslation">Audiobook</string>
+    <string name="tv_sleep_timer_on" tools:ignore="MissingTranslation">Timer on</string>
+    <string name="tv_end_of_episode" tools:ignore="MissingTranslation">End of episode</string>
+    <string name="tv_about_episode" tools:ignore="MissingTranslation">Episode</string>
+    <string name="tv_about_podcast" tools:ignore="MissingTranslation">Show</string>
+    <string name="tv_about_audiobook" tools:ignore="MissingTranslation">Book</string>
+    <string name="tv_host_publisher" tools:ignore="MissingTranslation">Host &amp; creators</string>
+    <string name="tv_go_to_show" tools:ignore="MissingTranslation">Go to show</string>
+    <string name="tv_switch_recording" tools:ignore="MissingTranslation">Switch recording</string>
+    <string name="tv_sort_newest" tools:ignore="MissingTranslation">Newest</string>
+    <string name="tv_sort_oldest" tools:ignore="MissingTranslation">Oldest</string>
+    <string name="tv_filter_all" tools:ignore="MissingTranslation">All episodes</string>
+    <string name="tv_filter_unplayed" tools:ignore="MissingTranslation">Unplayed first</string>
+    <string name="tv_filter_hide_played" tools:ignore="MissingTranslation">Hide played</string>
+    <string name="tv_live_badge" tools:ignore="MissingTranslation">LIVE</string>
+    <string name="tv_favourite" tools:ignore="MissingTranslation">Favourite</string>
+    <string name="tv_favourited" tools:ignore="MissingTranslation">Favourited</string>
+    <string name="tv_tab_radio" tools:ignore="MissingTranslation">Radio</string>
+    <string name="settings_artist_logo_title" tools:ignore="MissingTranslation">Artist logo &amp; signature</string>
+    <string name="settings_artist_logo_detail" tools:ignore="MissingTranslation">Show Apple Music logo (or Wikidata signature when available) instead of plain artist name</string>
+    <string name="settings_artist_video_title" tools:ignore="MissingTranslation">Artist header video</string>
+    <string name="settings_artist_video_detail" tools:ignore="MissingTranslation">Play looping Apple Music artist video in artist headers when available</string>
+    <string name="settings_progress_album_color_title" tools:ignore="MissingTranslation">Album-colored progress bar</string>
+    <string name="settings_progress_album_color_detail" tools:ignore="MissingTranslation">Tint the player seekbar using a high-contrast shade opposite the background</string>
+    <string name="settings_new_badge" tools:ignore="MissingTranslation">NEW</string>
+    <string name="artist_world_rank" tools:ignore="MissingTranslation">#%1$d in Top Artists</string>
+    <string name="artist_featuring_title" tools:ignore="MissingTranslation">Featuring %1$s</string>
+    <string name="artist_playlists_title" tools:ignore="MissingTranslation">Artist Playlists</string>
+    <string name="setup_cache_songs_title" tools:ignore="MissingTranslation">Cache songs for faster replay &amp; offline?</string>
+    <string name="setup_cache_songs_detail" tools:ignore="MissingTranslation">Yes sets Melzo Spotify Pro → Melzo JioSaavn → Qobuz → Spotify. No keeps Spotify first.</string>
+    <string name="setup_cache_yes" tools:ignore="MissingTranslation">Yes</string>
+    <string name="setup_cache_no" tools:ignore="MissingTranslation">No</string>
+    <string name="tv_lyrics_romanization_title" tools:ignore="MissingTranslation">Lyrics romanization</string>
+    <string name="tv_lyrics_romanization_summary" tools:ignore="MissingTranslation">Show Latin-letter pronunciation under supported lyrics</string>
+    <string name="tv_connected_devices_title" tools:ignore="MissingTranslation">Connected devices</string>
+    <string name="tv_connected_devices_summary" tools:ignore="MissingTranslation">Switch playback between your TV, phone, and speakers</string>
+    <string name="tv_ext_count" tools:ignore="MissingTranslation">%1$d installed</string>
+    <string name="tv_quality_auto" tools:ignore="MissingTranslation">Automatic</string>
+    <string name="tv_quality_low" tools:ignore="MissingTranslation">Low (24 kbps)</string>
+    <string name="tv_quality_normal" tools:ignore="MissingTranslation">Normal (96 kbps)</string>
+    <string name="tv_quality_high" tools:ignore="MissingTranslation">High (160 kbps)</string>
+    <string name="tv_quality_very_high" tools:ignore="MissingTranslation">Very high (320 kbps)</string>
+    <string name="tv_free_librivox_badge" tools:ignore="MissingTranslation">Free · LibriVox</string>
+    <string name="tv_paid_audiobook_badge" tools:ignore="MissingTranslation">Paid audiobook</string>
+    <string name="tv_audiobook_paid_note" tools:ignore="MissingTranslation">This audiobook requires a paid subscription. Switch to Free only in Settings to browse playable public-domain books.</string>
     <string name="ab_loop_title" tools:ignore="MissingTranslation">A-B loop</string>
     <string name="ab_loop_set_a" tools:ignore="MissingTranslation">Set A</string>
     <string name="ab_loop_set_b" tools:ignore="MissingTranslation">Set B</string>
@@ -94,4 +216,13 @@
     <string name="restart_app_icon_title" tools:ignore="MissingTranslation">Restart app?</string>
     <string name="restart_app_icon_message" tools:ignore="MissingTranslation">Restart Potify now to update the app icon on your home screen launcher.</string>
     <string name="restart_app_action" tools:ignore="MissingTranslation">Restart app</string>
+    <string name="credits_show_all" tools:ignore="MissingTranslation">Show all</string>
+    <string name="playlist_made_for_you" tools:ignore="MissingTranslation">Made for you</string>
+    <string name="find_in_folder" tools:ignore="MissingTranslation">Find in folder</string>
+    <string name="credits_section_artist" tools:ignore="MissingTranslation">Artist</string>
+    <string name="credits_section_composition" tools:ignore="MissingTranslation">Composition and lyrics</string>
+    <string name="credits_section_production" tools:ignore="MissingTranslation">Production &amp; Engineering</string>
+    <string name="credits_section_performers" tools:ignore="MissingTranslation">Performers</string>
+    <string name="credits_section_sources" tools:ignore="MissingTranslation">Sources</string>
+    <string name="search_filter_all" tools:ignore="MissingTranslation">All</string>
 </resources>

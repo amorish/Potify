@@ -205,17 +205,19 @@ fun QueueMoodChipStrip(
     ) {
         QueueMood.entries.forEach { mood ->
             val selected = activeMood == mood
-            val bg = when {
+            val bgTarget = when {
                 selected && immersive -> Color.White
                 selected -> AppAccent
                 immersive -> Color.White.copy(alpha = 0.14f)
                 else -> tone(0xFF2A2A2A)
             }
-            val fg = when {
+            val fgTarget = when {
                 selected -> Color.Black
                 immersive -> Color.White.copy(alpha = if (busy) 0.55f else 0.92f)
                 else -> AppText.copy(alpha = if (busy) 0.55f else 1f)
             }
+            val bg = animatedTint(bgTarget, label = "queueMoodBg")
+            val fg = animatedTint(fgTarget, label = "queueMoodFg")
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier

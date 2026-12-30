@@ -15,18 +15,23 @@ val localSigningBytes = providers.fileContents(localSigning).asBytes.orNull
 val debugKeystoreFile = rootProject.layout.projectDirectory.file("keystore/debug.keystore")
 val hasReleaseKey = envStore != null || localSigningBytes != null
 val automixLab = providers.gradleProperty("automixLab").isPresent
+val localTestApp = providers.gradleProperty("localTest").isPresent
 val overDev = providers.gradleProperty("overDev").isPresent
 
 android {
     namespace = "app.myspoti.wear"
     compileSdk = 37
 
-    val version = (findProperty("appVersionName") as String?) ?: "1.4.0"
+    val version = (findProperty("appVersionName") as String?) ?: "1.4.5"
     defaultConfig {
-        applicationId = if (automixLab) "app.potify.automixlab" else "app.potify.dev"
+        applicationId = when {
+            automixLab -> "app.potify.automixlab"
+            localTestApp -> "app.potify.local"
+            else -> "app.potify.dev"
+        }
         minSdk = 30
         targetSdk = 36
-        versionCode = (findProperty("appVersionCode") as String?)?.toIntOrNull() ?: 104000
+        versionCode = (findProperty("appVersionCode") as String?)?.toIntOrNull() ?: 104005
         versionName = version
     }
     signingConfigs {

@@ -17,6 +17,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -374,10 +376,12 @@ fun LibraryScreen(navController: NavController) {
                     )
                     val at = list.indexOfFirst { it.spotifyId == Api.HomeCache.LIKED_SONGS_ID } + 1
                     // Then the phone's own playlists (files of this phone, not on Spotify).
+                    val currentOwnerUri = com.music.spotui.data.api.ProfileCache.id?.takeIf { it.isNotBlank() }?.let { "spotify:user:$it" }.orEmpty()
                     val localLists = com.music.spotui.data.local.LocalPlaylists.list().map { p ->
                         com.music.spotui.data.entity.LibraryEntry(
                             spotifyId = LOCAL_PLAYLIST_PREFIX + p.id, name = p.name,
                             subtitle = localSubtitle, coverUri = "", isPlaylist = true,
+                            ownerUri = currentOwnerUri,
                         )
                     }
                     list.take(at) +
@@ -391,14 +395,13 @@ fun LibraryScreen(navController: NavController) {
                     LibraryOrder.version
                     LibraryOrder.arrange(list, LibraryOrder.sort, LibraryOrder.custom(LibraryOrder.ROOT), rootPinned)
                 }
-                // Read through the name, which redraws the screen once the account is known.
-                val myId = com.music.spotui.data.api.ProfileCache.name?.let { com.music.spotui.data.api.ProfileCache.id }
+                val myId = com.music.spotui.data.api.ProfileCache.id?.takeIf { it.isNotBlank() }
                 val (chipEntries, chipArtists) = com.music.spotui.data.local.LibraryChips.apply(
                     chip, allEntries, followedArtists,
-                    setOf(Api.HomeCache.LIKED_SONGS_ID, Api.HomeCache.LOCAL_FILES_ID, Api.HomeCache.DOWNLOADS_ID, Api.HomeCache.CACHED_ID,
-                        com.music.spotui.radio.RadioFeaturePref.LIBRARY_ENTRY_ID),
+                    setOf(Api.HomeCache.LIKED_SONGS_ID, Api.HomeCache.LOCAL_FILES_ID, Api.HomeCache.DOWNLOADS_ID, Api.HomeCache.CACHED_ID),
                     myId, followedShows, setOf(Api.HomeCache.EPISODES_ID, Api.HomeCache.NEW_EPISODES_ID), podcastsShown,
                     showEpisodes = hasSavedEpisodes,
+                    otherIds = setOf(com.music.spotui.radio.RadioFeaturePref.LIBRARY_ENTRY_ID),
                 )
                 val filteredEntries = if (searchQuery.isBlank()) chipEntries
                     else chipEntries.filter {
@@ -447,14 +450,28 @@ fun LibraryScreen(navController: NavController) {
                     else -> null
                 }
                 val chipRetry: (() -> Unit)? = if (podcasts && showsLoad is Response.Error) { { libraryViewModel.loadFollowedShows() } } else null
-                if (podcasts && showsLoad is Response.Loading) LibrarySkeleton(PaddingValues(0.dp))
-                else if (gridView) LibraryGridScreen(PaddingValues(0.dp), shownEntries, filteredArtists, navController,
-                    reorderLevel = if (movable) LibraryOrder.ROOT else null, pinned = effectivePinnedCount, note = chipNote, onRetry = chipRetry,
-                    hasPins = pinnedEntries.isNotEmpty(), pinsShelf = pinsShelfUi)
-                else SumUpLibraryScreen(PaddingValues(0.dp), shownEntries, filteredArtists, navController,
-                    reorderLevel = if (movable) LibraryOrder.ROOT else null, pinned = effectivePinnedCount,
-                    onChanged = { libraryViewModel.load() }, note = chipNote, onRetry = chipRetry,
-                    hasPins = pinnedEntries.isNotEmpty(), pinsShelf = pinsShelfUi)
+                val libViewState = when {
+                    podcasts && showsLoad is Response.Loading -> 0
+                    gridView -> 1
+                    else -> 2
+                }
+                val reduceLib = com.music.spotui.ui.look.rememberReduceMotion()
+                androidx.compose.animation.Crossfade(
+                    targetState = libViewState,
+                    animationSpec = if (reduceLib) androidx.compose.animation.core.snap() else androidx.compose.animation.core.tween(com.music.spotui.ui.components.Motion.CONTENT_MS),
+                    label = "libraryLayoutSwitch",
+                ) { v ->
+                    when (v) {
+                        0 -> LibrarySkeleton(PaddingValues(0.dp))
+                        1 -> LibraryGridScreen(PaddingValues(0.dp), shownEntries, filteredArtists, navController,
+                            reorderLevel = if (movable) LibraryOrder.ROOT else null, pinned = effectivePinnedCount, note = chipNote, onRetry = chipRetry,
+                            hasPins = pinnedEntries.isNotEmpty(), pinsShelf = pinsShelfUi)
+                        else -> SumUpLibraryScreen(PaddingValues(0.dp), shownEntries, filteredArtists, navController,
+                            reorderLevel = if (movable) LibraryOrder.ROOT else null, pinned = effectivePinnedCount,
+                            onChanged = { libraryViewModel.load() }, note = chipNote, onRetry = chipRetry,
+                            hasPins = pinnedEntries.isNotEmpty(), pinsShelf = pinsShelfUi)
+                    }
+                }
                 if (entries !is Response.Success) Box(modifier = Modifier.padding(20.dp, 100.dp)) { Snackbar(showMessage = stringResource(R.string.library_error)) }
             }
         }
@@ -482,14 +499,16 @@ private fun LibraryChipRow(chosen: com.music.spotui.data.local.LibraryChip, onTa
     ) {
         for ((chip, label) in chips) {
             val on = chip == chosen
+            val chipBg = com.music.spotui.ui.components.animatedTint(if (on) AppAccent else tone(0xFF2A2A2A), label = "libChipBg")
+            val chipFg = com.music.spotui.ui.components.animatedTint(if (on) Color.Black else AppText, label = "libChipFg")
             Text(
                 stringResource(label),
-                color = if (on) Color.Black else AppText,
+                color = chipFg,
                 fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold,
                 modifier = Modifier
                     .clip(RoundedCornerShape(50))
-                    .background(if (on) AppAccent else tone(0xFF2A2A2A))
+                    .background(chipBg)
                     .clickable { onTap(chip) }
                     .padding(horizontal = 14.dp, vertical = 7.dp),
             )
@@ -647,7 +666,9 @@ fun SumUpLibraryScreen(
                 modifier = Modifier
                     // Same modifier chain while dragging: changing its shape would rebuild the
                     // gesture detector below and cancel the drag as soon as it starts.
-                    .animateItem(fadeInSpec = null, fadeOutSpec = null,
+                    .animateItem(
+                        fadeInSpec = if (dragged || !enablePlacementAnim) null else androidx.compose.animation.core.tween(com.music.spotui.ui.components.Motion.FILTER_IN_MS),
+                        fadeOutSpec = if (dragged || !enablePlacementAnim) null else androidx.compose.animation.core.tween(com.music.spotui.ui.components.Motion.FILTER_OUT_MS),
                         placementSpec = if (dragged || !enablePlacementAnim) null else androidx.compose.animation.core.spring(
                             stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow,
                             visibilityThreshold = androidx.compose.ui.unit.IntOffset.VisibilityThreshold))
@@ -678,7 +699,7 @@ fun SumUpLibraryScreen(
             ) {
                 LibraryEntryCover(entry, Modifier
                     .size(55.dp)
-                    .clip(RoundedCornerShape(if (entry.isPlaylist) 6.dp else 4.dp)),
+                    .clip(RoundedCornerShape(4.dp)),
                 )
                 Column(modifier = Modifier.padding(start = 12.dp).weight(1f)) {
                     Text(text = entry.name, color = AppText, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -712,7 +733,7 @@ fun SumUpLibraryScreen(
                     modifier = Modifier.padding(20.dp, 16.dp, 20.dp, 4.dp),
                 )
             }
-            items(followedArtists) { artist ->
+            items(followedArtists, key = { "artist:${it.id}" }) { artist ->
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.pressable(0.96f) { navController.navigate(artistRoute(artist.name, artist.id)) }
@@ -936,7 +957,9 @@ fun LibraryGridScreen(
             Column(
                 modifier = Modifier
                     // Same modifier chain while dragging (see the list view).
-                    .animateItem(fadeInSpec = null, fadeOutSpec = null,
+                    .animateItem(
+                        fadeInSpec = if (dragged || !enablePlacementAnim) null else androidx.compose.animation.core.tween(com.music.spotui.ui.components.Motion.FILTER_IN_MS),
+                        fadeOutSpec = if (dragged || !enablePlacementAnim) null else androidx.compose.animation.core.tween(com.music.spotui.ui.components.Motion.FILTER_OUT_MS),
                         placementSpec = if (dragged || !enablePlacementAnim) null else androidx.compose.animation.core.spring(
                             stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow,
                             visibilityThreshold = androidx.compose.ui.unit.IntOffset.VisibilityThreshold))
@@ -991,7 +1014,7 @@ fun LibraryGridScreen(
                     modifier = Modifier.padding(top = 6.dp),
                 )
             }
-            items(followedArtists) { artist ->
+            items(followedArtists, key = { "artist-grid:${it.id}" }) { artist ->
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier.pressable(0.96f) { navController.navigate(artistRoute(artist.name, artist.id)) }
@@ -1147,13 +1170,17 @@ private fun LibraryLayoutSheet(
     onDismiss: () -> Unit,
 ) {
     val cardColor = com.music.spotui.ui.theme.tone(0xFF282828)
+    val sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)
     com.music.spotui.ui.components.LookSheet(
         onDismissRequest = onDismiss,
+        sheetState = sheetState,
         containerColor = com.music.spotui.ui.theme.tone(0xFF1F1F1F),
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .navigationBarsPadding()
                 .padding(start = 16.dp, end = 16.dp, bottom = 28.dp),
         ) {
             Text(
@@ -1169,7 +1196,7 @@ private fun LibraryLayoutSheet(
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
+                    .clip(RoundedCornerShape(8.dp))
                     .background(cardColor)
                     .padding(vertical = 18.dp, horizontal = 12.dp),
             ) {
@@ -1235,10 +1262,9 @@ private fun LibraryLayoutSheet(
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
+                    .clip(RoundedCornerShape(8.dp))
                     .background(cardColor)
-                    .padding(vertical = 18.dp, horizontal = 8.dp)
-                    .then(if (pinsSection) Modifier else Modifier.background(Color.Transparent)),
+                    .padding(vertical = 18.dp, horizontal = 8.dp),
             ) {
                 val dimmed = if (pinsSection) 1f else 0.42f
                 Box(Modifier.weight(1f).let { m -> if (pinsSection) m else m.alpha(dimmed) }, contentAlignment = Alignment.Center) {
@@ -1286,7 +1312,7 @@ private fun LibraryLayoutChoice(
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier
-            .clip(RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(6.dp))
             .clickable(
                 enabled = enabled,
                 interactionSource = remember { MutableInteractionSource() },
@@ -1591,7 +1617,11 @@ private fun LibraryPinsShelf(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun LibrarySortSheet(onDismiss: () -> Unit) {
-    com.music.spotui.ui.components.LookSheet(onDismissRequest = onDismiss, containerColor = tone(0xFF1F1F1F)) {
+    com.music.spotui.ui.components.LookSheet(
+        onDismissRequest = onDismiss,
+        sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = tone(0xFF1F1F1F),
+    ) {
         Column(Modifier.navigationBarsPadding().padding(bottom = 16.dp)) {
             Text(stringResource(R.string.filter_and_sort_sort_section_title), color = AppText, fontSize = 18.sp,
                 fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))

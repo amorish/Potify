@@ -47,6 +47,7 @@ data class VibeVideoSource(
     val audioStream: AudioStream?,
     val durationSec: Long,
     val isMuxed: Boolean,
+    val preferredStartMs: Long? = null,
 )
 
 /**
@@ -124,7 +125,19 @@ object VibesRepository {
     private val noAudioFallbackSet = ConcurrentHashMap.newKeySet<String>()
     private val lyricsCache = ConcurrentHashMap<String, Lyrics>()
     private val noLyricsSet = ConcurrentHashMap.newKeySet<String>()
+    private val heatPeakCache = ConcurrentHashMap<String, Long>()
     private var exploreCursor = ((LocalDate.now().toEpochDay() % explorePlaylists.size).toInt()).coerceAtLeast(0)
+
+    /** Returns the cached BitChord-style Best Part hint (YouTube heatmap peak -> lyrics chorus -> 32% fallback). */
+    fun bestStartHintMs(song: SongsModel, lyrics: Lyrics? = null): Long? {
+        val id = song.spotifyTrackId
+        val dur = song.durationMs.toLong()
+        val heatPeak = heatPeakCache[id]
+        val chorusMs = lyrics?.takeIf { it.synced }?.let { VibesBestPart.pickFromLyrics(it.lines, dur) }
+            ?: lyricsCache[id]?.takeIf { it.synced }?.let { VibesBestPart.pickFromLyrics(it.lines, dur) }
+        if (heatPeak == null && chorusMs == null) return null
+        return VibesBestPart.chooseBestStartMs(dur, heatmapPeakMs = heatPeak, chorusStartMs = chorusMs)
+    }
 
     private fun todayKey(): String = LocalDate.now().toString()
     private fun todayEpoch(): Long = LocalDate.now().toEpochDay()
@@ -188,6 +201,7 @@ object VibesRepository {
             val song = item.song
             val id = song.spotifyTrackId
             if (!VibesFeedLogic.isQualityClipCandidate(song) || id in blocked) return@filter false
+            if (com.music.spotui.data.preferences.BlockedArtists.isBlockedCredit(song.singer)) return@filter false
             val canon = VibesFeedLogic.canonicalTrackKey(song.title, song.singer)
             if (canon.isNotEmpty() && canon in seenCanon) return@filter false
             if (!seenIds.add(id)) return@filter false
@@ -560,6 +574,7 @@ object VibesRepository {
 
     fun isExcludedSong(song: SongsModel): Boolean {
         if (song.spotifyTrackId in cachedExcludedIds) return true
+        if (com.music.spotui.data.preferences.BlockedArtists.isBlockedCredit(song.singer)) return true
         val canon = VibesFeedLogic.canonicalTrackKey(song.title, song.singer)
         return canon.isNotEmpty() && canon in cachedExcludedCanonical
     }
@@ -680,13 +695,25 @@ object VibesRepository {
                     continue
                 }
                 val chosen = pickVibeStreams(info) ?: continue
+                val durSec = info.duration.coerceAtLeast(cand.durationSec)
+                val durMs = (durSec * 1_000L).takeIf { it > 0L } ?: song.durationMs.toLong()
+                val heatMarkers = runCatching { withTimeoutOrNull(2_000L) { YouTubeSource.heatMarkers(cand.url) } }
+                    .getOrNull().orEmpty()
+                val heatPeak = VibesBestPart.pickFromHeatmap(heatMarkers, durMs)
+                if (heatPeak != null) heatPeakCache[id] = heatPeak
+                val bestStart = VibesBestPart.chooseBestStartMs(
+                    durationMs = durMs,
+                    heatmapPeakMs = heatPeak,
+                    chorusStartMs = lyricsCache[id]?.takeIf { it.synced }?.let { VibesBestPart.pickFromLyrics(it.lines, durMs) },
+                ).takeIf { it > 0L }
                 val source = VibeVideoSource(
                     trackId = id,
                     sourcePageUrl = cand.url,
                     videoStream = chosen.first,
                     audioStream = chosen.second,
-                    durationSec = info.duration.coerceAtLeast(cand.durationSec),
+                    durationSec = durSec,
                     isMuxed = chosen.third,
+                    preferredStartMs = bestStart,
                 )
                 videoCache[id] = source
                 noVideoSet.remove(id)
@@ -745,6 +772,12 @@ object VibesRepository {
                 .ifEmpty { info.audioStreams }
                 .let { list -> list.filter { it.averageBitrate in 1..160 }.maxByOrNull { it.averageBitrate } ?: list.minByOrNull { it.averageBitrate } }
                 ?: return@runCatching null
+            val effDur = (info.duration * 1_000L).takeIf { it > 0L } ?: dur
+            if (!heatPeakCache.containsKey(id)) {
+                val markers = runCatching { withTimeoutOrNull(2_000L) { YouTubeSource.heatMarkers(hit.url) } }
+                    .getOrNull().orEmpty()
+                VibesBestPart.pickFromHeatmap(markers, effDur)?.let { heatPeakCache[id] = it }
+            }
             stream.content.takeIf { it.startsWith("http") }
         }.onFailure {
             Log.w(TAG, "resolveAudioFallbackUrl($id) failed: ${it.message}")

@@ -144,6 +144,7 @@ internal object Bodies {
             put("uri", contextUri)
             if (order.isNullOrEmpty()) put("url", "context://$contextUri")
             else {
+                put("url", "context://$contextUri?order=$orderStamp")
                 putJsonArray("pages") { add(buildJsonObject { putJsonArray("tracks") { order.forEach { u -> add(buildJsonObject { put("uri", u) }) } } }) }
             }
             putJsonObject("metadata") {}
@@ -160,8 +161,8 @@ internal object Bodies {
             }
             putJsonObject("player_options_override") {
                 when {
-                    shuffle != null -> put("shuffling_context", shuffle)
                     !order.isNullOrEmpty() -> put("shuffling_context", false)
+                    shuffle != null -> put("shuffling_context", shuffle)
                 }
             }
         }

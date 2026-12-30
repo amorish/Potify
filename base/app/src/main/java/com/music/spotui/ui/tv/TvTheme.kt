@@ -1,14 +1,26 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
-// Parts adapted from Android's Jetcaster sample (https://github.com/android/compose-samples), Copyright 2024 The Android Open Source Project, Apache License 2.0.
-// Parts adapted from Android's JetStream sample (https://github.com/android/tv-samples), Copyright 2023 Google LLC, Apache License 2.0.
 package com.music.spotui.ui.tv
 
 import android.os.Build
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
@@ -16,136 +28,166 @@ import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.myspoti.power.EnergySettings
 import com.bumptech.glide.integration.compose.ExperimentalGlideComposeApi
 import com.bumptech.glide.integration.compose.GlideImage
+import com.music.spotui.data.DataSaver
+import com.music.spotui.data.api.AppleAnimatedArtwork
+import com.music.spotui.data.preferences.CoverAnimationPref
+import com.music.spotui.ui.components.AnimatedCoverPlayer
+import com.music.spotui.ui.components.AnimatedCoverVideo
 import com.music.spotui.ui.look.rememberArtworkColors
+import com.music.spotui.ui.theme.AppAccent
+import com.music.spotui.ui.theme.AppSans
 
 /**
- * The spacing of the TV screens, after Jetcaster TV's JetcasterAppDefaults: overscan margins (the
- * edges a TV may crop), the gaps between items and sections, and the card and thumbnail sizes.
+ * Spacing and geometry tokens for Spotify-TV-inspired Potify TV screens.
+ * Refined corner radii (4-6 dp covers, pills for actions, 12 dp dialogs) keep the UI crisp on 720p/1080p TVs.
  */
 internal object TvSpace {
-    /** The default overscan margin, for shelves. */
-    val start = 48.dp
-    /** The margin of a detail page (a list, a podcast, the player). */
-    val detailStart = 80.dp
+    val start = 40.dp
+    val detailStart = 48.dp
     val tiny = 4.dp
-    val small = tiny * 2
-    val default = small * 2
-    val medium = default + tiny
-    val large = medium * 2
-    /** Between two shelves. */
-    val section = large
-    /** Between two cards of a shelf. */
-    val item = medium
-    /** Between the two columns of a detail page. */
-    val twoColumn = large + default
-    val cardLarge = 268.dp
-    val cardMedium = 196.dp
-    val cardSmall = 124.dp
-    /** The cover of a list or a podcast, and of the player. */
-    val thumbnail = 266.dp
+    val small = 8.dp
+    val default = 14.dp
+    val medium = 18.dp
+    val large = 28.dp
+    val section = 26.dp
+    val item = 14.dp
+    val twoColumn = 44.dp
+    val cardLarge = 220.dp
+    val cardMedium = 160.dp
+    val cardSmall = 128.dp
+    val thumbnail = 184.dp
+    val coverCorner = 6.dp
+    val dialogCorner = 12.dp
 }
 
-/** Text styles after Jetcaster TV's typography (sizes and line heights), in AppSans. */
+/** Typography matching mobile Potify (`AppSans`) tuned for 10-foot viewing distance. */
 internal object TvType {
-    private val base: TextStyle get() = TextStyle(fontFamily = com.music.spotui.ui.theme.AppSans, color = TvTitle)
-    val displayMedium: TextStyle get() = base.copy(fontSize = 42.sp, lineHeight = 50.sp, letterSpacing = (-0.8).sp, fontWeight = FontWeight.Bold)
-    val headlineLarge: TextStyle get() = base.copy(fontSize = 32.sp, lineHeight = 38.sp, letterSpacing = (-0.6).sp, fontWeight = FontWeight.Bold)
-    val headlineSmall: TextStyle get() = base.copy(fontSize = 24.sp, lineHeight = 30.sp, letterSpacing = (-0.4).sp, fontWeight = FontWeight.SemiBold)
-    val titleLarge: TextStyle get() = base.copy(fontSize = 22.sp, lineHeight = 27.sp, letterSpacing = (-0.3).sp, fontWeight = FontWeight.SemiBold)
-    val titleMedium: TextStyle get() = base.copy(fontSize = 16.sp, lineHeight = 22.sp, fontWeight = FontWeight.Medium)
-    val titleSmall: TextStyle get() = base.copy(fontSize = 14.sp, lineHeight = 19.sp, fontWeight = FontWeight.Medium)
-    val bodyLarge: TextStyle get() = base.copy(fontSize = 16.sp, lineHeight = 22.sp)
-    val bodyMedium: TextStyle get() = base.copy(fontSize = 14.sp, lineHeight = 19.sp)
+    private val base: TextStyle get() = TextStyle(fontFamily = AppSans, color = TvTitle)
+    val displayMedium: TextStyle get() = base.copy(fontSize = 36.sp, lineHeight = 42.sp, letterSpacing = (-0.6).sp, fontWeight = FontWeight.Bold)
+    val headlineLarge: TextStyle get() = base.copy(fontSize = 28.sp, lineHeight = 34.sp, letterSpacing = (-0.5).sp, fontWeight = FontWeight.Bold)
+    val headlineSmall: TextStyle get() = base.copy(fontSize = 20.sp, lineHeight = 26.sp, letterSpacing = (-0.3).sp, fontWeight = FontWeight.Bold)
+    val titleLarge: TextStyle get() = base.copy(fontSize = 18.sp, lineHeight = 23.sp, letterSpacing = (-0.2).sp, fontWeight = FontWeight.Bold)
+    val titleMedium: TextStyle get() = base.copy(fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold)
+    val titleSmall: TextStyle get() = base.copy(fontSize = 13.5.sp, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold)
+    val bodyLarge: TextStyle get() = base.copy(fontSize = 15.sp, lineHeight = 20.sp)
+    val bodyMedium: TextStyle get() = base.copy(fontSize = 13.sp, lineHeight = 18.sp)
     val bodySmall: TextStyle get() = base.copy(fontSize = 12.sp, lineHeight = 16.sp, color = TvSubtle)
-    /** JetStream's shadow under a title laid over a picture. */
-    val overImage = Shadow(Color.Black.copy(alpha = 0.5f), Offset(2f, 4f), 2f)
 }
 
-/** The focus look of JetStream: a 3 dp border in the light surface colour. */
-internal val TvFocusBorder = 3.dp
-/** JetStream's light surface: a focused tab, button or row turns this colour... */
-internal val TvOnSurface = Color(0xFFE5E1E6)
-/** ...with its text in this one. */
-internal val TvInverseOnSurface = Color(0xFF1B1B1F)
+internal val TvBg = Color(0xFF121212)
+internal val TvSurface = Color(0xFF181818)
+internal val TvCard = Color(0xFF242424)
+internal val TvCardRaised = Color(0xFF2A2A2A)
+internal val TvDialogBg = Color(0xFF1F1F1F)
+internal val TvAccent: Color get() = AppAccent
+internal val TvTitle = Color(0xFFFFFFFF)
+internal val TvSubtle = Color(0xFFB3B3B3)
+internal val TvOnSurface = Color(0xFFFFFFFF)
+internal val TvInverseOnSurface = Color(0xFF000000)
+internal val TvFocusBorder = 2.dp
 
-/** JetStream's pairs of Material 300 colours, for the radial gradient behind a missing cover. */
-private val GradientPairs = listOf(
-    Color(0xFFF3A397) to Color(0xFFF8EE94), // Coral, Light yellow
-    Color(0xFFE57373) to Color(0xFF90A4AE), // Red, Blue grey
-    Color(0xFFF06292) to Color(0xFFE0E0E0), // Pink, Grey
-    Color(0xFFBA68C8) to Color(0xFFA1887F), // Purple, Brown
-    Color(0xFF9575CD) to Color(0xFFFF8A65), // Deep purple, Deep orange
-    Color(0xFF7986CB) to Color(0xFFFFB74D), // Indigo, Orange
-    Color(0xFF64B5F6) to Color(0xFFFFD54F), // Blue, Amber
-    Color(0xFF4FC3F7) to Color(0xFFFFF176), // Light blue, Yellow
-    Color(0xFF4DD0E1) to Color(0xFFDCE775), // Cyan, Lime
-    Color(0xFF4DB6AC) to Color(0xFFAED581), // Teal, Light green
-    Color(0xFF81C784) to Color(0xFFF3A397), // Green, Coral
+/** Subtle dark fallback pairs for missing covers (lighter GPU cost than bright multi-orb washes). */
+private val FallbackPairs = listOf(
+    Color(0xFF2B3A4A) to Color(0xFF14181F),
+    Color(0xFF3E2D45) to Color(0xFF16131A),
+    Color(0xFF234237) to Color(0xFF101916),
+    Color(0xFF4A3128) to Color(0xFF191311),
+    Color(0xFF2E3552) to Color(0xFF12151F),
+    Color(0xFF433827) to Color(0xFF171410),
+    Color(0xFF1E4046) to Color(0xFF10181A),
+    Color(0xFF422936) to Color(0xFF181115),
 )
 
-/**
- * The two colours of a missing cover, the same for the same [seed] (JetStream picks them at random),
- * darkened for a black screen.
- */
-internal fun tvSeedColors(seed: String): Pair<Color, Color> {
-    val (a, b) = GradientPairs[(seed.hashCode() and 0x7fffffff) % GradientPairs.size]
-    return lerp(a, Color.Black, 0.35f) to lerp(b, Color.Black, 0.62f)
-}
+internal fun tvSeedColors(seed: String): Pair<Color, Color> =
+    FallbackPairs[(seed.hashCode() and 0x7fffffff) % FallbackPairs.size]
 
-/** The placeholder of a missing cover: JetStream's gradient of a pair chosen by [seed], diagonal (a radial one bands). */
 internal fun tvSeedBrush(seed: String): Brush {
     val (a, b) = tvSeedColors(seed)
     return Brush.linearGradient(listOf(a, b))
 }
 
-/** One colour of the cover at [url] (its palette), or the seeded one while there is no cover. */
 @Composable
 internal fun rememberTvTint(url: String, seed: String): Color {
     val palette = rememberArtworkColors(url.ifBlank { null })
-    return if (url.isBlank()) tvSeedColors(seed).first else palette.colors.firstOrNull() ?: TvAccent
+    return if (url.isBlank()) tvSeedColors(seed).first else palette.colors.firstOrNull() ?: TvSurface
 }
 
 /**
- * A page over its cover, after Jetcaster TV's BackgroundContainer: the cover's colour washes in from
- * the top right; the cover itself, blurred where the TV can (Android 12+) and faint, lies under a
- * black scrim from the bottom left (after ImageBackgroundRadialGradientScrim), so text stays legible.
+ * Lightweight Spotify-TV backdrop: dimmed full-bleed photo anchored to the right/top-right
+ * fading smoothly left and down into `#121212`. Avoids heavy continuous GPU blur/mesh passes.
  */
 @OptIn(ExperimentalGlideComposeApi::class)
 @Composable
-internal fun TvBackdrop(imageUrl: String, seed: String, modifier: Modifier = Modifier, content: @Composable BoxScope.() -> Unit) {
+internal fun TvHeroBackdrop(
+    imageUrl: String,
+    seed: String,
+    modifier: Modifier = Modifier,
+    rightWeighted: Boolean = true,
+    content: @Composable BoxScope.() -> Unit,
+) {
+    val energy by EnergySettings.state.collectAsState()
     val tint = rememberTvTint(imageUrl, seed)
     Box(modifier) {
-        // The colours run up under the floating bar of tabs, to the top of the screen.
         Box(Modifier.fillMaxSize().bleedUp(TvBarHeight).background(TvBg)) {
-            if (imageUrl.isNotBlank()) {
+            if (imageUrl.isNotBlank() && !DataSaver.active) {
                 GlideImage(
-                    model = imageUrl, contentDescription = null, contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize().alpha(0.32f).then(if (Build.VERSION.SDK_INT >= 31) Modifier.blur(60.dp) else Modifier),
+                    model = imageUrl,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .alpha(if (rightWeighted) 0.56f else 0.42f)
+                        .then(if (Build.VERSION.SDK_INT >= 31 && !energy.policy.lowPower) Modifier.blur(2.dp) else Modifier),
+                )
+            } else {
+                Box(
+                    Modifier.fillMaxSize().background(
+                        Brush.radialGradient(
+                            colors = listOf(lerp(tint, TvBg, 0.45f), TvBg),
+                            center = Offset(1200f, 120f),
+                            radius = 900f,
+                        ),
+                    ),
                 )
             }
             Box(
                 Modifier.fillMaxSize().drawWithCache {
-                    val wash = Brush.radialGradient(
-                        listOf(tint.copy(alpha = 0.5f), tint.copy(alpha = 0.16f), Color.Transparent),
-                        center = Offset(size.width, 0f), radius = size.width * 0.9f,
+                    val horiz = if (rightWeighted) {
+                        Brush.horizontalGradient(
+                            0f to TvBg,
+                            0.36f to TvBg.copy(alpha = 0.88f),
+                            0.68f to TvBg.copy(alpha = 0.30f),
+                            1f to TvBg.copy(alpha = 0.18f),
+                        )
+                    } else {
+                        Brush.horizontalGradient(
+                            0f to TvBg.copy(alpha = 0.82f),
+                            0.55f to TvBg.copy(alpha = 0.58f),
+                            1f to TvBg.copy(alpha = 0.42f),
+                        )
+                    }
+                    val vert = Brush.verticalGradient(
+                        0f to TvBg.copy(alpha = 0.32f),
+                        0.45f to Color.Transparent,
+                        0.82f to TvBg.copy(alpha = 0.84f),
+                        1f to TvBg,
                     )
-                    // Jetcaster's scrim, linear here: a wide radial one bands on an 8-bit TV panel.
-                    val scrim = Brush.linearGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.6f)),
-                        start = Offset(size.width * 0.6f, 0f), end = Offset(0f, size.height))
                     onDrawBehind {
-                        drawRect(wash)
-                        drawRect(scrim)
+                        drawRect(horiz)
+                        drawRect(vert)
                     }
                 },
             )
@@ -154,8 +196,152 @@ internal fun TvBackdrop(imageUrl: String, seed: String, modifier: Modifier = Mod
     }
 }
 
-/** The height the floating bar of tabs keeps above a page. */
-internal val TvBarHeight = 72.dp
+/** Back-compatible alias for detail pages. */
+@Composable
+internal fun TvBackdrop(imageUrl: String, seed: String, modifier: Modifier = Modifier, content: @Composable BoxScope.() -> Unit) =
+    TvHeroBackdrop(imageUrl, seed, modifier, rightWeighted = true, content = content)
+
+/**
+ * Top-left artist hero anchored directly above the artist name (`artist.png`),
+ * fading smoothly at both its right and bottom edges into solid [TvBg].
+ */
+@OptIn(ExperimentalGlideComposeApi::class)
+@Composable
+internal fun TvArtistHero(
+    imageUrl: String,
+    seed: String,
+    modifier: Modifier = Modifier,
+    content: @Composable BoxScope.() -> Unit,
+) {
+    val tint = rememberTvTint(imageUrl, seed)
+    Box(modifier.background(TvBg)) {
+        Box(
+            Modifier
+                .align(Alignment.TopStart)
+                .fillMaxWidth(0.46f)
+                .fillMaxHeight(0.60f)
+                .bleedUp(TvBarHeight),
+        ) {
+            if (imageUrl.isNotBlank() && !DataSaver.active) {
+                GlideImage(
+                    model = imageUrl,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    alignment = Alignment.TopCenter,
+                    modifier = Modifier.fillMaxSize().alpha(0.92f),
+                )
+            } else {
+                Box(
+                    Modifier.fillMaxSize().background(
+                        Brush.radialGradient(
+                            colors = listOf(lerp(tint, TvBg, 0.25f), lerp(tint, TvBg, 0.65f), TvBg),
+                            center = Offset(180f, 120f),
+                            radius = 520f,
+                        ),
+                    ),
+                )
+            }
+            // Right-edge + bottom-edge + soft top-corner fades into solid #121212.
+            Box(
+                Modifier.fillMaxSize().drawWithCache {
+                    val rightFade = Brush.horizontalGradient(
+                        0.00f to Color.Transparent,
+                        0.46f to Color.Transparent,
+                        0.76f to TvBg.copy(alpha = 0.72f),
+                        1.00f to TvBg,
+                    )
+                    val bottomFade = Brush.verticalGradient(
+                        0.00f to TvBg.copy(alpha = 0.20f),
+                        0.16f to Color.Transparent,
+                        0.48f to Color.Transparent,
+                        0.78f to TvBg.copy(alpha = 0.78f),
+                        1.00f to TvBg,
+                    )
+                    onDrawBehind {
+                        drawRect(rightFade)
+                        drawRect(bottomFade)
+                    }
+                },
+            )
+        }
+        content()
+    }
+}
+
+/** Static low-RAM album cover, optionally layered with Apple Music animated artwork when enabled.
+ *  The video TextureView sits underneath at full `alpha = 1f` so SurfaceTexture allocates cleanly
+ *  on Android TV GPUs; the static cover crossfades out once the first frame renders.
+ */
+@Composable
+internal fun TvAnimatedCover(
+    coverUrl: String,
+    title: String,
+    artist: String,
+    album: String,
+    playing: Boolean,
+    modifier: Modifier,
+    shape: Shape = RoundedCornerShape(TvSpace.coverCorner),
+) {
+    val energy by EnergySettings.state.collectAsState()
+    val cleanArtist = artist.removePrefix("Album • ").substringBefore(" •").trim()
+    val allowAnimated = CoverAnimationPref.mode == CoverAnimationPref.Mode.APPLE_ANIMATED &&
+        !DataSaver.active &&
+        !energy.policy.lowPower &&
+        !Build.FINGERPRINT.equals("robolectric", ignoreCase = true)
+    var videoUrl by remember(title, cleanArtist, album, allowAnimated) {
+        mutableStateOf(
+            if (allowAnimated && (title.isNotBlank() || album.isNotBlank()) && cleanArtist.isNotBlank()) {
+                AppleAnimatedArtwork.cached(title, cleanArtist, album)?.second
+            } else null,
+        )
+    }
+    LaunchedEffect(title, cleanArtist, album, allowAnimated) {
+        if (!allowAnimated || (title.isBlank() && album.isBlank()) || cleanArtist.isBlank()) {
+            videoUrl = null
+            return@LaunchedEffect
+        }
+        if (videoUrl == null) {
+            videoUrl = AppleAnimatedArtwork.resolve(title, cleanArtist, album)
+        }
+    }
+    var videoReady by remember(videoUrl) {
+        mutableStateOf(videoUrl != null && AnimatedCoverPlayer.isReady(videoUrl!!))
+    }
+    var videoFailed by remember(videoUrl) {
+        mutableStateOf(videoUrl != null && AnimatedCoverPlayer.isFailed(videoUrl!!))
+    }
+    val coverAlpha by animateFloatAsState(
+        targetValue = if (videoReady && !videoFailed) 0f else 1f,
+        animationSpec = tween(320, easing = FastOutSlowInEasing),
+        label = "tvAnimCoverFade",
+    )
+    DisposableEffect(videoUrl) {
+        onDispose { videoReady = false }
+    }
+    Box(modifier) {
+        val activeUrl = videoUrl
+        if (allowAnimated && activeUrl != null && !videoFailed) {
+            AnimatedCoverVideo(
+                url = activeUrl,
+                playing = playing,
+                onFirstFrame = { videoReady = true },
+                onError = { videoFailed = true },
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+        if (coverAlpha > 0.01f) {
+            TvCover(
+                url = coverUrl,
+                modifier = Modifier.fillMaxSize().graphicsLayer { alpha = coverAlpha },
+                shape = shape,
+                seed = title.ifBlank { album },
+            )
+        }
+    }
+}
+
+/** Compact top navigation bar height. */
+internal val TvBarHeight = 64.dp
 
 /** Laid out [extra] taller, reaching up by [extra] above its place. */
 private fun Modifier.bleedUp(extra: Dp): Modifier = layout { measurable, constraints ->

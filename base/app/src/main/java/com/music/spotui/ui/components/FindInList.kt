@@ -119,31 +119,47 @@ fun SearchClearButton(
     }
 }
 
-/** The "Find in…" field at the top of a list of songs. */
+/** The "Find in…" field at the top of a list of songs or folder. */
 @Composable
-fun FindInListField(query: String, onQuery: (String) -> Unit, hint: String, modifier: Modifier = Modifier, onFocused: (Boolean) -> Unit = {}) {
+fun FindInListField(
+    query: String,
+    onQuery: (String) -> Unit,
+    hint: String,
+    modifier: Modifier = Modifier,
+    containerColor: Color = Color(0x33FFFFFF),
+    compact: Boolean = false,
+    onFocused: (Boolean) -> Unit = {},
+) {
     val focus = remember { FocusRequester() }
+    val corner = if (compact) 4.dp else 6.dp
+    val padV = if (compact) 8.dp else 10.dp
+    val textSize = if (compact) 14.sp else 15.sp
+    val iconSize = if (compact) 16.dp else 18.dp
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        modifier = modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(Color(0x33FFFFFF)).padding(horizontal = 12.dp),
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(corner))
+            .background(containerColor)
+            .padding(horizontal = 12.dp),
     ) {
-        Icon(painterResource(R.drawable.ic_search_big), contentDescription = null, tint = AppText, modifier = Modifier.size(18.dp))
+        Icon(painterResource(R.drawable.ic_search_big), contentDescription = null, tint = AppText, modifier = Modifier.size(iconSize))
         BasicTextField(
             value = query,
             onValueChange = onQuery,
             singleLine = true,
-            textStyle = TextStyle(color = AppText, fontSize = 15.sp),
+            textStyle = androidx.compose.material3.LocalTextStyle.current.copy(color = AppText, fontSize = textSize),
             cursorBrush = SolidColor(AppText),
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-            modifier = Modifier.weight(1f).padding(8.dp, 10.dp).focusRequester(focus).onFocusChanged { onFocused(it.isFocused) },
+            modifier = Modifier.weight(1f).padding(8.dp, padV).focusRequester(focus).onFocusChanged { onFocused(it.isFocused) },
             decorationBox = { inner ->
                 Box {
-                    if (query.isEmpty()) Text(hint, color = AppMuted, fontSize = 15.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                    if (query.isEmpty()) Text(hint, color = AppText.copy(alpha = 0.72f), fontSize = textSize, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                     inner()
                 }
             },
         )
-        if (query.isNotEmpty()) SearchClearButton(focus, AppMuted) { onQuery("") }
+        if (query.isNotEmpty()) SearchClearButton(focus, AppText.copy(alpha = 0.75f)) { onQuery("") }
     }
 }
 

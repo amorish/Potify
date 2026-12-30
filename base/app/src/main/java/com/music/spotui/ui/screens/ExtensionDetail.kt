@@ -1,5 +1,7 @@
 package com.music.spotui.ui.screens
 
+import androidx.compose.ui.graphics.graphicsLayer
+
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
@@ -197,8 +199,7 @@ private fun rememberExtensionPageTranslation(
     changelog: String,
     asks: List<Ask>,
 ): ExtensionPageTranslation {
-    val ctx = LocalContext.current
-    val scope = rememberCoroutineScope()
+    val autoTranslate = com.music.spotui.extensions.ExtensionUpdates.autoTranslate
     val allWhys = remember(asks) { asks.map { it.why }.filter { it.isNotBlank() }.distinct() }
     val eligible = remember(description, changelog, allWhys) {
         val combined = buildString {
@@ -214,82 +215,65 @@ private fun rememberExtensionPageTranslation(
     var translatedDesc by remember(description) { mutableStateOf<String?>(null) }
     var translatedChangelog by remember(changelog) { mutableStateOf<String?>(null) }
     var translatedWhys by remember(asks) { mutableStateOf<Map<String, String>>(emptyMap()) }
-    var shown by remember(description, changelog, asks) { mutableStateOf(false) }
     var loading by remember(description, changelog, asks) { mutableStateOf(false) }
     val hasCached = translatedDesc != null || translatedChangelog != null || translatedWhys.isNotEmpty()
-    val activeDesc = (if (shown && !translatedDesc.isNullOrBlank()) translatedDesc!! else description).cleanExtDashes()
-    val activeChangelog = (if (shown && !translatedChangelog.isNullOrBlank()) translatedChangelog!! else changelog).cleanExtDashes()
-    val activeWhys = if (shown) translatedWhys.mapValues { it.value.cleanExtDashes() } else emptyMap()
+    LaunchedEffect(description, changelog, asks, autoTranslate, eligible) {
+        if (!autoTranslate || !eligible || hasCached) return@LaunchedEffect
+        loading = true
+        val (nextDesc, nextLog, nextWhys) = coroutineScope {
+            val dJob = if (description.isNotBlank()) async { com.music.spotui.data.api.LyricTranslate.translateDescription(description)?.text } else null
+            val cJob = if (changelog.isNotBlank()) async { com.music.spotui.data.api.LyricTranslate.translateDescription(changelog)?.text } else null
+            val wJobs = allWhys.map { w -> w to async { com.music.spotui.data.api.LyricTranslate.translateDescription(w)?.text } }
+            val d = dJob?.await()
+            val c = cJob?.await()
+            val w = buildMap {
+                for ((orig, job) in wJobs) {
+                    job.await()?.takeIf { it.isNotBlank() }?.let { put(orig, it) }
+                }
+            }
+            Triple(d, c, w)
+        }
+        if (nextDesc != null || nextLog != null || nextWhys.isNotEmpty()) {
+            translatedDesc = nextDesc
+            translatedChangelog = nextLog
+            translatedWhys = nextWhys
+        }
+        loading = false
+    }
+    val active = autoTranslate && hasCached
+    val activeDesc = (if (active && !translatedDesc.isNullOrBlank()) translatedDesc!! else description).cleanExtDashes()
+    val activeChangelog = (if (active && !translatedChangelog.isNullOrBlank()) translatedChangelog!! else changelog).cleanExtDashes()
+    val activeWhys = if (active) translatedWhys.mapValues { it.value.cleanExtDashes() } else emptyMap()
     val state = TranslationUiState(
         eligible = eligible,
         text = activeDesc,
-        translatedActive = shown,
+        translatedActive = active,
         loading = loading,
-        toggle = {
-            if (!loading) {
-                if (hasCached) {
-                    shown = !shown
-                } else {
-                    loading = true
-                    scope.launch {
-                        // Translate ALL text blocks when requested (never skip foreign sentences missed by stopword heuristics).
-                        val (nextDesc, nextLog, nextWhys) = coroutineScope {
-                            val dJob = if (description.isNotBlank()) async { com.music.spotui.data.api.LyricTranslate.translateDescription(description)?.text } else null
-                            val cJob = if (changelog.isNotBlank()) async { com.music.spotui.data.api.LyricTranslate.translateDescription(changelog)?.text } else null
-                            val wJobs = allWhys.map { w -> w to async { com.music.spotui.data.api.LyricTranslate.translateDescription(w)?.text } }
-                            val d = dJob?.await()
-                            val c = cJob?.await()
-                            val w = buildMap {
-                                for ((orig, job) in wJobs) {
-                                    job.await()?.takeIf { it.isNotBlank() }?.let { put(orig, it) }
-                                }
-                            }
-                            Triple(d, c, w)
-                        }
-                        loading = false
-                        if (nextDesc != null || nextLog != null || nextWhys.isNotEmpty()) {
-                            translatedDesc = nextDesc
-                            translatedChangelog = nextLog
-                            translatedWhys = nextWhys
-                            shown = true
-                        } else {
-                            Toast.makeText(
-                                ctx,
-                                ctx.getString(R.string.couldnt_load, ctx.getString(R.string.extension_translate)),
-                                Toast.LENGTH_SHORT,
-                            ).show()
-                        }
-                    }
-                }
-            }
-        },
+        toggle = {},
     )
     return ExtensionPageTranslation(state, activeDesc, activeChangelog, activeWhys)
 }
 
-/** About section with translate toggle shown when description or extension features are non-English. */
+/** About section (auto-translated globally when enabled in Extensions). */
 @Composable
 private fun AboutSection(tr: TranslationUiState) {
-    if (tr.text.isBlank() && !tr.eligible) return
+    if (tr.text.isBlank()) return
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 16.dp, top = 16.dp, bottom = 4.dp),
     ) {
         Text(stringResource(R.string.extension_about), color = AppText, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-        TranslateDescriptionIcon(tr, iconSize = 19.dp)
     }
-    if (tr.text.isNotBlank()) {
-        Text(
-            tr.text,
-            color = AppText.copy(alpha = 0.88f),
-            fontSize = 14.sp,
-            lineHeight = 20.sp,
-            modifier = Modifier.padding(horizontal = 20.dp, vertical = 2.dp),
-        )
-    }
+    Text(
+        tr.text,
+        color = AppText.copy(alpha = 0.88f),
+        fontSize = 14.sp,
+        lineHeight = 20.sp,
+        modifier = Modifier.padding(horizontal = 20.dp, vertical = 2.dp),
+    )
 }
 
-/** Clean collapsible rounded dark card keeping long extension pages uncluttered. */
+/** Clean collapsible rounded dark card with a single smooth height transition (no double-damping). */
 @Composable
 private fun CollapsibleCard(
     title: String,
@@ -299,13 +283,19 @@ private fun CollapsibleCard(
     content: @Composable () -> Unit,
 ) {
     var expanded by remember(title) { mutableStateOf(defaultExpanded) }
+    val reduce = com.music.spotui.ui.look.rememberReduceMotion()
+    val chevronRotation by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        animationSpec = if (reduce) androidx.compose.animation.core.snap()
+        else androidx.compose.animation.core.tween(180, easing = androidx.compose.animation.core.FastOutSlowInEasing),
+        label = "extCardChevron",
+    )
     Column(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
             .background(tone(0xFF191919))
-            .border(1.dp, tone(0xFF282828), RoundedCornerShape(14.dp))
-            .animateContentSize(),
+            .border(1.dp, tone(0xFF282828), RoundedCornerShape(14.dp)),
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -316,21 +306,37 @@ private fun CollapsibleCard(
         ) {
             Column(Modifier.weight(1f)) {
                 Text(title, color = AppText, fontSize = 15.5.sp, fontWeight = FontWeight.Bold)
-                if (!expanded && !summary.isNullOrBlank()) {
-                    Text(summary, color = AppMuted, fontSize = 12.sp, modifier = Modifier.padding(top = 2.dp))
+                if (!summary.isNullOrBlank()) {
+                    AnimatedVisibility(
+                        visible = !expanded,
+                        enter = if (reduce) androidx.compose.animation.EnterTransition.None else
+                            expandVertically(androidx.compose.animation.core.tween(160, easing = androidx.compose.animation.core.FastOutSlowInEasing)) +
+                                fadeIn(androidx.compose.animation.core.tween(140)),
+                        exit = if (reduce) androidx.compose.animation.ExitTransition.None else
+                            shrinkVertically(androidx.compose.animation.core.tween(120, easing = androidx.compose.animation.core.FastOutSlowInEasing)) +
+                                fadeOut(androidx.compose.animation.core.tween(90)),
+                    ) {
+                        Text(summary, color = AppMuted, fontSize = 12.sp, modifier = Modifier.padding(top = 2.dp))
+                    }
                 }
             }
             Icon(
-                imageVector = if (expanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
+                imageVector = Icons.Rounded.KeyboardArrowDown,
                 contentDescription = null,
                 tint = AppMuted,
-                modifier = Modifier.size(22.dp),
+                modifier = Modifier
+                    .size(22.dp)
+                    .graphicsLayer { rotationZ = chevronRotation },
             )
         }
         AnimatedVisibility(
             visible = expanded,
-            enter = expandVertically() + fadeIn(),
-            exit = shrinkVertically() + fadeOut(),
+            enter = if (reduce) androidx.compose.animation.EnterTransition.None else
+                expandVertically(androidx.compose.animation.core.tween(200, easing = androidx.compose.animation.core.FastOutSlowInEasing)) +
+                    fadeIn(androidx.compose.animation.core.tween(150)),
+            exit = if (reduce) androidx.compose.animation.ExitTransition.None else
+                shrinkVertically(androidx.compose.animation.core.tween(160, easing = androidx.compose.animation.core.FastOutSlowInEasing)) +
+                    fadeOut(androidx.compose.animation.core.tween(110)),
         ) {
             Column(Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
                 HorizontalDivider(color = tone(0xFF282828))
@@ -378,7 +384,7 @@ private fun ActionsList(asks: List<Ask>, translatedWhys: Map<String, String> = e
 private fun Detail(label: Int, value: String, mono: Boolean = false) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 3.dp)) {
         Text(stringResource(label), color = AppMuted, fontSize = 12.5.sp, modifier = Modifier.width(116.dp))
-        Text(value, color = AppText.copy(alpha = 0.85f), fontSize = 12.5.sp, fontFamily = if (mono) FontFamily.Monospace else FontFamily.Default)
+        Text(value, color = AppText.copy(alpha = 0.85f), fontSize = 12.5.sp, fontFamily = if (mono) FontFamily.Monospace else com.music.spotui.ui.theme.AppSans)
     }
 }
 
@@ -623,7 +629,10 @@ fun ExtensionScreen(navController: NavController, id: String) {
                 lineHeight = 19.sp,
                 maxLines = if (logExpanded) Int.MAX_VALUE else 3,
                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                modifier = Modifier.padding(horizontal = 20.dp).clickable { logExpanded = !logExpanded },
+                modifier = Modifier
+                    .padding(horizontal = 20.dp)
+                    .animateContentSize(androidx.compose.animation.core.tween(220, easing = androidx.compose.animation.core.FastOutSlowInEasing))
+                    .clickable { logExpanded = !logExpanded },
             )
         }
         Spacer(Modifier.height(10.dp))

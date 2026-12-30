@@ -472,9 +472,9 @@ object CastPlayback {
                     android.net.wifi.WifiManager.WIFI_MODE_FULL_HIGH_PERF
                 }
                 if (wifiLock == null) wifiLock = (Graph.app.applicationContext.getSystemService(Context.WIFI_SERVICE) as android.net.wifi.WifiManager)
-                    .createWifiLock(wifiMode, "myspoti:cast").apply { setReferenceCounted(false) }
+                    .createWifiLock(wifiMode, "potify:cast").apply { setReferenceCounted(false) }
                 if (wakeLock == null) wakeLock = (Graph.app.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager)
-                    .newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "myspoti:cast").apply { setReferenceCounted(false) }
+                    .newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "potify:cast").apply { setReferenceCounted(false) }
                 wifiLock?.acquire(); wakeLock?.acquire(6 * 60 * 60 * 1000L)
             } else {
                 wifiLock?.takeIf { it.isHeld }?.release(); wakeLock?.takeIf { it.isHeld }?.release()

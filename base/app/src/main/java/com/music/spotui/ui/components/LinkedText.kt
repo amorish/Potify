@@ -22,7 +22,7 @@ import com.music.spotui.data.api.InviteLinks
  * playlist, album, artist, show or audiobook opens its page in the app; other links open in the browser.
  */
 private val LINK = Regex(
-    """(?:https?://|www\.)[^\s<>"']+|spotify:(?:playlist|album|artist|show|track|episode|audiobook):[A-Za-z0-9]{22}""",
+    """\[([^\]\r\n]+)\]\(([^)\s]+)\)|(?:https?://|www\.)[^\s<>"']+|spotify:(?:playlist|album|artist|show|track|episode|audiobook):[A-Za-z0-9]{22}""",
     RegexOption.IGNORE_CASE,
 )
 private val PAGE_LINK = Regex(
@@ -31,7 +31,7 @@ private val PAGE_LINK = Regex(
 )
 private val URI = Regex("""spotify:(playlist|album|artist|show|track|episode|audiobook):([A-Za-z0-9]{22})""", RegexOption.IGNORE_CASE)
 
-/** [text] with every link in it tappable, in [linkColor] and underlined. */
+/** [text] with every link (plain URL, spotify: URI, or `[Label](url)`) tappable and underlined. */
 @Composable
 fun rememberLinkedText(text: String, linkColor: Color): AnnotatedString {
     val context = LocalContext.current
@@ -41,11 +41,22 @@ fun rememberLinkedText(text: String, linkColor: Color): AnnotatedString {
         buildAnnotatedString {
             var last = 0
             for (hit in LINK.findAll(text)) {
-                // Sentence punctuation after a link is not part of it.
-                val link = hit.value.trimEnd('.', ',', ';', ':', '!', '?', ')', ']')
                 append(text.substring(last, hit.range.first))
-                withLink(LinkAnnotation.Clickable("link", styles) { openDescriptionLink(context, link) }) { append(link) }
-                last = hit.range.first + link.length
+                val mdLabel = hit.groupValues[1]
+                val mdUrl = hit.groupValues[2]
+                if (mdLabel.isNotEmpty() && mdUrl.isNotEmpty()) {
+                    withLink(LinkAnnotation.Clickable("link", styles) { openDescriptionLink(context, mdUrl) }) {
+                        append(mdLabel)
+                    }
+                    last = hit.range.last + 1
+                } else {
+                    // Sentence punctuation after a bare link is not part of it.
+                    val link = hit.value.trimEnd('.', ',', ';', ':', '!', '?', ')', ']')
+                    withLink(LinkAnnotation.Clickable("link", styles) { openDescriptionLink(context, link) }) {
+                        append(link)
+                    }
+                    last = hit.range.first + link.length
+                }
             }
             append(text.substring(last))
         }

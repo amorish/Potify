@@ -101,6 +101,8 @@ data class HomeFeed(val greeting: String, val filters: List<HomeFilter>, val she
 
 data class Category(val uri: Uri, val title: String, val images: List<Image>, val color: String?)
 
+data class BrowseCategorySection(val title: String?, val items: List<Category>)
+
 data class BrowsePage(val uri: Uri, val title: String, val shelves: List<Shelf>)
 
 // --- Library -----------------------------------------------------------------
@@ -266,9 +268,9 @@ data class Lyrics(
 
 data class Canvas(val uri: Uri, val videoUrl: String, val type: String)
 
-data class Credits(val roles: List<CreditRole>)
+data class Credits(val roles: List<CreditRole>, val sources: List<String> = emptyList())
 
-data class CreditRole(val role: String, val artists: List<ArtistRef>)
+data class CreditRole(val role: String, val artists: List<ArtistRef>, val group: String? = null)
 
 // --- Devices and Jam ---------------------------------------------------------
 

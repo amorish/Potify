@@ -42,7 +42,7 @@ object AppUpdater {
     private val _state = MutableStateFlow<State>(State.Idle)
     val state: StateFlow<State> = _state
 
-    private const val ACTION = "app.myspoti.UPDATE_STATUS"
+    private const val ACTION = "app.potify.UPDATE_STATUS"
     private val http by lazy {
         OkHttpClient.Builder().connectTimeout(20, TimeUnit.SECONDS).readTimeout(60, TimeUnit.SECONDS).build()
     }
@@ -63,10 +63,14 @@ object AppUpdater {
         val app = context.applicationContext
         if (!canInstall(app)) { _state.value = State.NeedsPermission; return }
         _state.value = State.Downloading(-1f)
-        val apk = File(File(app.cacheDir, "updates"), "myspoti-${release.version}.apk")
+        val apk = File(File(app.cacheDir, "updates"), "potify-${release.version}.apk")
         var mismatch = false
         val result = runCatching {
+            require(release.apkUrl.startsWith("https://")) { "Update URL must use HTTPS" }
             download(release, apk)
+            if (!verifySha256(apk, release.assetSha256)) {
+                throw SecurityException("APK checksum mismatch")
+            }
             if (!verifyApkSignature(app, apk)) {
                 mismatch = true
                 throw SecurityException(app.getString(R.string.sys_update_conflict))
@@ -79,6 +83,28 @@ object AppUpdater {
             android.util.Log.w("AppUpdater", "update failed", it)
             _state.value = State.Failed(it.message ?: it.javaClass.simpleName, onlyByHand = mismatch)
         }
+    }
+
+    /** Verifies SHA-256 of [apk] when [expectedDigest] is provided (64 hex chars); skips only when absent. */
+    private fun verifySha256(apk: File, expectedDigest: String): Boolean {
+        val expected = UpdateChecker.normalizeSha256(expectedDigest)
+        if (expected.isEmpty()) return true
+        val md = java.security.MessageDigest.getInstance("SHA-256")
+        apk.inputStream().use { input ->
+            val buf = ByteArray(64 * 1024)
+            while (true) {
+                val n = input.read(buf)
+                if (n < 0) break
+                md.update(buf, 0, n)
+            }
+        }
+        return sha256Matches(md.digest().joinToString("") { "%02x".format(it) }, expected)
+    }
+
+    internal fun sha256Matches(actualHex: String, expectedDigest: String): Boolean {
+        val expected = UpdateChecker.normalizeSha256(expectedDigest)
+        if (expected.isEmpty()) return true
+        return actualHex.equals(expected, ignoreCase = true)
     }
 
     @Suppress("DEPRECATION")
@@ -154,7 +180,7 @@ object AppUpdater {
         var committed = false
         try {
             installer.openSession(id).use { session ->
-                session.openWrite("myspoti.apk", 0, apk.length()).use { out ->
+                session.openWrite("potify.apk", 0, apk.length()).use { out ->
                     apk.inputStream().use { it.copyTo(out) }
                     session.fsync(out)
                 }

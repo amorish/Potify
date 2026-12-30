@@ -135,4 +135,29 @@ object ExtStreamCache {
         }.apply { isDaemon = true; name = "ext-cache-watch"; start() }
         try { writer.cache() } finally { watch.interrupt() }
     }
+
+    private val completingIds = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+    /**
+     * Fetches the remaining missing spans of [song] into `SimpleCache` (full length, no half-limit
+     * truncation) so a partially cached track becomes completely playable offline.
+     */
+    fun completeCache(context: Context, song: com.music.spotui.data.entity.SongsModel): Boolean {
+        val id = song.spotifyTrackId.trim()
+        if (id.isBlank() || com.music.spotui.data.DataSaver.active) return false
+        if (!completingIds.add(id)) return false
+        return try {
+            val uri = ExtensionAudio.uri(song)
+            val spec = DataSpec.Builder().setUri(uri).build()
+            val writer = CacheWriter(cached(context).createDataSource(), spec, null) { _, _, _ -> }
+            writer.cache()
+            CachedSongsStore.bump()
+            CachedSongsStore.isFullyCached(context, id)
+        } catch (e: Throwable) {
+            AppLog.d("completeCache($id) failed: ${e.message}")
+            false
+        } finally {
+            completingIds.remove(id)
+        }
+    }
 }

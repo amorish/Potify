@@ -836,7 +836,7 @@ private fun drawFooterOnCanvas(
     canvas.drawText(footerText.uppercase(Locale.getDefault()), w - pad, footerY + 14f, fp)
 }
 
-private fun appTypeface(context: Context, weight: Int): Typeface {
+internal fun appTypeface(context: Context, weight: Int): Typeface {
     if (AppFontPref.system) {
         return if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
             Typeface.create(Typeface.DEFAULT, weight, false)

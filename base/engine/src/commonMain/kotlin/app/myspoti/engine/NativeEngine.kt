@@ -159,8 +159,8 @@ class NativeEngine(
             val nextResolved = if (first) {
                 nextAfter(sm, s, t)
             } else {
-                resolveTransition(sm, s.transitions.showNext)
-                    ?: resolveTransition(sm, s.transitions.skipNext)
+                resolveTransition(sm, s.transitions.skipNext)
+                    ?: resolveTransition(sm, s.transitions.showNext)
                     ?: resolveTransition(sm, s.transitions.advance)
             }
             first = false
@@ -282,6 +282,25 @@ class NativeEngine(
     private var lastSkippedFromTrack: SmTrack? = null
     private var duplicateSkipsInRow = 0
     private var lastRestartAtMs = 0L
+    private val recentTrackUris = ArrayDeque<String>()
+    private val recentTrackKeys = ArrayDeque<String>()
+
+    private fun rememberPlayed(state: SmState, track: SmTrack) {
+        if (track.contentType == "AD" || !isPlayableMusic(track)) return
+        val uri = track.metadata.uri
+        recentTrackUris.remove(uri)
+        recentTrackUris.addLast(uri)
+        while (recentTrackUris.size > RECENT_HISTORY_MAX) recentTrackUris.removeFirst()
+        val key = state.trackUid?.takeIf { it.isNotBlank() } ?: uri
+        recentTrackKeys.remove(key)
+        recentTrackKeys.addLast(key)
+        while (recentTrackKeys.size > RECENT_HISTORY_MAX) recentTrackKeys.removeFirst()
+    }
+
+    private fun clearRecentPlayed() {
+        recentTrackUris.clear()
+        recentTrackKeys.clear()
+    }
 
     /** True when the engine holds or is actively initializing a playback session on Connect. */
     val sessionBusy: Boolean get() = current != null || machine != null || pendingSwitchCount > 0
@@ -405,6 +424,7 @@ class NativeEngine(
         current = null
         machine = null
         stateIndex = -1
+        clearRecentPlayed()
         while (pendingCommands.isNotEmpty()) {
             releaseCommandLockLocked(pendingCommands.removeFirst())
         }
@@ -457,6 +477,7 @@ class NativeEngine(
     /** Plays [contextUri] (album, playlist, `spotify:track:...`), optionally from a track of it. */
     suspend fun play(contextUri: String, trackUri: String? = null, trackIndex: Int? = null, feature: String = "harmony", order: List<String>? = null, shuffle: Boolean? = null) {
         player.suspendForSwitch()
+        lock.withLock { clearRecentPlayed() }
         val target = trackUri ?: contextUri.takeIf { it.startsWith("spotify:track:") || it.startsWith("spotify:episode:") || it.startsWith("spotify:chapter:") }
         command("play", Bodies.playFields(config, contextUri, trackUri, trackIndex, feature, order, env.nowMs(), shuffle), targetUri = target)
     }
@@ -468,7 +489,48 @@ class NativeEngine(
     suspend fun resume() { command("resume") }
     suspend fun skipNext() {
         player.suspendForSwitch()
-        command("skip_next")
+        command("skip_next", select = select@{
+            val sm = machine ?: return@select JsonObject(emptyMap())
+            val state = sm.states.getOrNull(stateIndex) ?: return@select JsonObject(emptyMap())
+            if (state.options?.repeatingTrack == true) return@select JsonObject(emptyMap())
+            val skipTarget = resolveTransition(sm, state.transitions.skipNext)
+            val showTarget = resolveTransition(sm, state.transitions.showNext)
+            if (skipTarget != null && showTarget != null &&
+                shouldBreakToShowNext(sm, state, skipTarget, showTarget, followAdvance = false)
+            ) {
+                return@select targetFields(showTarget.third.metadata.uri, showTarget.second.trackUid)
+            }
+            JsonObject(emptyMap())
+        })
+    }
+
+    /**
+     * Detects when Spotify's server-side transitions trap playback inside a short
+     * closed loop (<= 16 states) while `showNext` points to a real track outside that loop.
+     * Intentional short playlists on repeat-all contain `altUri` inside the loop and return false.
+     */
+    private fun isShortCycle(
+        sm: StateMachine,
+        curStateId: String,
+        firstTargetStateId: String,
+        altUri: String,
+        followAdvance: Boolean,
+    ): Boolean {
+        val seen = HashSet<String>()
+        seen += curStateId
+        var stepId = firstTargetStateId
+        for (ignored in 0 until MAX_CYCLE_STEPS) {
+            val st = sm.states.firstOrNull { it.id == stepId } ?: return false
+            if (st.options?.repeatingTrack == true) return false
+            val tr = sm.tracks.getOrNull(st.track)
+            if (tr?.metadata?.uri == altUri) return false
+            if (!seen.add(stepId)) return true
+            val nextRef = if (followAdvance) st.transitions.advance ?: st.transitions.skipNext
+                else st.transitions.skipNext ?: st.transitions.advance
+            val next = resolveTransition(sm, nextRef) ?: return false
+            stepId = next.second.id
+        }
+        return false
     }
     suspend fun skipTo(uri: String, uid: String? = null) {
         player.suspendForSwitch()
@@ -670,6 +732,7 @@ class NativeEngine(
             machine = null
             stateIndex = -1
             lastCommandEndpoint = ""
+            clearRecentPlayed()
             _playsElsewhere.value = true
             publishNow(null, 0, false)
             _queue.value = null
@@ -760,6 +823,12 @@ class NativeEngine(
                         .onFailure { emit(EngineEvent.Failure("duplicate skip failed: ${it.message}")) }
                 }
                 return
+            }
+            if (lastCommandEndpoint == "skip_prev") {
+                cur?.track?.metadata?.uri?.let(recentTrackUris::remove)
+                cur?.stateId?.let { id -> machine?.states?.firstOrNull { it.id == id }?.trackUid?.let(recentTrackKeys::remove) }
+                recentTrackUris.remove(track.metadata.uri)
+                state.trackUid?.let(recentTrackKeys::remove)
             }
             duplicateSkipsInRow = 0
             lastSkippedFromTrack = null
@@ -862,15 +931,29 @@ class NativeEngine(
 
     private fun nextMusicAfter(sm: StateMachine?, state: SmState): Pair<SmState, SmTrack>? {
         if (sm == null) return null
-        val curIdx = sm.states.indexOfFirst { it.id == state.id }.coerceAtLeast(0)
-        val ordered = sm.states.drop(curIdx + 1) + sm.states.take(curIdx)
-        for (st in ordered) {
-            val candidate = sm.tracks.getOrNull(st.track) ?: continue
-            if (candidate.contentType != "AD" && (candidate.metadata.uri.startsWith("spotify:track:") || candidate.metadata.uri.startsWith("spotify:episode:"))) {
-                return st to candidate
+        val repeatAll = state.options?.repeatingContext == true
+        val visited = HashSet<String>()
+        visited += state.id
+        val queue = ArrayDeque<SmState>()
+        queue.addLast(state)
+        var fallbackMatch: Pair<SmState, SmTrack>? = null
+        while (queue.isNotEmpty()) {
+            val cur = queue.removeFirst()
+            val refs = listOfNotNull(cur.transitions.skipNext, cur.transitions.advance, cur.transitions.showNext)
+            for (ref in refs) {
+                val next = ref.stateIndex?.let { sm.states.getOrNull(it) } ?: continue
+                if (ref.endsContext && !repeatAll && next.trackProvider != "autoplay") continue
+                if (!visited.add(next.id)) continue
+                val candidate = sm.tracks.getOrNull(next.track) ?: continue
+                if (isPlayableMusic(candidate)) {
+                    if (candidate.metadata.uri !in recentTrackUris) return next to candidate
+                    if (repeatAll && fallbackMatch == null) fallbackMatch = next to candidate
+                } else if (candidate.contentType == "AD") {
+                    queue.addLast(next)
+                }
             }
         }
-        return null
+        return fallbackMatch
     }
 
     private suspend fun load(
@@ -883,6 +966,7 @@ class NativeEngine(
         outgoing: OutgoingPlayback? = null,
         acknowledgeAtMs: Long? = null,
         acknowledgeCommandId: String? = null,
+        preserveBlockedAdUri: String? = null,
     ) {
         if (track.contentType == "AD") {
             if (blockedAdUri != null && current != null) {
@@ -900,27 +984,12 @@ class NativeEngine(
             }
             if (blockedAdUri != null) {
                 val sm = machine
-                val visited = HashSet<String>()
-                var next = state
-                var target: SmTrack? = null
-                while (sm != null && visited.add(next.id)) {
-                    val ref = next.transitions.skipNext ?: next.transitions.advance ?: break
-                    next = sm.states.getOrNull(ref.stateIndex ?: break) ?: break
-                    val candidate = sm.tracks.getOrNull(next.track) ?: break
-                    if (candidate.contentType != "AD" && (candidate.metadata.uri.startsWith("spotify:track:") || candidate.metadata.uri.startsWith("spotify:episode:"))) {
-                        target = candidate
-                        break
-                    }
-                }
-                if (target == null && sm != null) {
-                    nextMusicAfter(sm, state)?.let { (st, tr) -> next = st; target = tr }
-                }
-                val uri = target?.metadata?.uri
-                if (uri != null && sm != null) {
+                val nextPair = nextMusicAfter(sm, state)
+                if (nextPair != null && sm != null) {
+                    val (next, target) = nextPair
                     machineEpoch++
                     stateIndex = sm.states.indexOfFirst { it.id == next.id }
-                    load(next, target, 0, paused, "remote", previousPosition)
-                    blockedAdUri = track.metadata.uri
+                    load(next, target, 0, paused, "remote", previousPosition, preserveBlockedAdUri = track.metadata.uri)
                 } else if (!adStallReported) {
                     adStallReported = true
                     emit(EngineEvent.Failure("ad stalled: no music transition in server queue"))
@@ -934,20 +1003,21 @@ class NativeEngine(
                 runCatching { command("skip_next") }.onFailure { err ->
                     val sm = machine
                     val nextPair = nextMusicAfter(sm, state)
-                    if (nextPair != null) {
+                    if (nextPair != null && sm != null) {
                         lock.withLock {
                             machineEpoch++
-                            stateIndex = sm?.states?.indexOfFirst { it.id == nextPair.first.id } ?: -1
-                            load(nextPair.first, nextPair.second, 0, paused, "remote", previousPosition)
+                            stateIndex = sm.states.indexOfFirst { it.id == nextPair.first.id }
+                            load(nextPair.first, nextPair.second, 0, paused, "remote", previousPosition, preserveBlockedAdUri = track.metadata.uri)
                         }
-                    } else {
-                        emit(EngineEvent.Failure("ad not passed: ${err.message}"))
+                    } else if (!adStallReported) {
+                        adStallReported = true
+                        emit(EngineEvent.Failure("ad stalled: ${err.message}"))
                     }
                 }
             }
             return
         }
-        blockedAdUri = null
+        blockedAdUri = preserveBlockedAdUri
         emit(EngineEvent.TrackLoading(track.metadata.uri, state.id))
         val file = Resolver.chooseFile(track, formatFilter, lowestQuality) ?: throw EngineException.Protocol("no playable file for ${track.metadata.uri}")
         publishNowTrack(track, position, false, buffering = !paused)
@@ -959,6 +1029,7 @@ class NativeEngine(
                 ?: resolver.resolve(track, file)
             val playback = Playback(state.id, track, file, media, position, paused, reasonStart, t0, env.nowMs() - t0, state.trackUid, acknowledgeCommandId)
             current = playback
+            rememberPlayed(state, track)
             publishNow(playback, position, false, buffering = !paused)
             publishQueue()
             applySpeedFor(track.metadata.uri, track.contentType)
@@ -1152,15 +1223,60 @@ class NativeEngine(
         return Triple(ref, st, tr)
     }
 
+    private fun isPlayableMusic(tr: SmTrack): Boolean =
+        tr.contentType != "AD" &&
+            (tr.metadata.uri.startsWith("spotify:track:") ||
+                tr.metadata.uri.startsWith("spotify:episode:") ||
+                tr.metadata.uri.startsWith("spotify:chapter:"))
+
+    private fun shouldBreakToShowNext(
+        sm: StateMachine,
+        state: SmState,
+        candidate: Triple<StateIndexRef, SmState, SmTrack>,
+        show: Triple<StateIndexRef, SmState, SmTrack>,
+        followAdvance: Boolean,
+    ): Boolean {
+        if (state.options?.repeatingTrack == true) return false
+        if (candidate.second.trackProvider == "queue") return false
+        if (!isPlayableMusic(show.third)) return false
+        if (candidate.second.id == show.second.id) return false
+        val repeatAll = state.options?.repeatingContext == true
+        if (candidate.first.endsContext && !repeatAll && candidate.second.trackProvider != "autoplay" &&
+            !show.first.endsContext && show.third.metadata.uri !in recentTrackUris) return true
+        if (isShortCycle(sm, state.id, candidate.second.id, show.third.metadata.uri, followAdvance)) return true
+        if (!repeatAll && candidate.third.metadata.uri in recentTrackUris && show.third.metadata.uri !in recentTrackUris) return true
+        return false
+    }
+
     private fun nextAfter(sm: StateMachine?, state: SmState?, currentTrack: SmTrack? = null): Triple<StateIndexRef, SmState, SmTrack>? {
-        val repeatOne = state?.options?.repeatingTrack == true
-        val adv = resolveTransition(sm, state?.transitions?.advance)
-        if (adv != null && adv.third.contentType != "AD" && (repeatOne || adv.second.trackProvider == "queue" || !isDuplicateRelease(currentTrack, adv.third))) return adv
-        val skip = resolveTransition(sm, state?.transitions?.skipNext)
-        if (skip != null && skip.third.contentType != "AD" && (repeatOne || skip.second.trackProvider == "queue" || !isDuplicateRelease(currentTrack, skip.third))) return skip
-        if (adv != null && adv.third.contentType != "AD") return adv
-        if (skip != null && skip.third.contentType != "AD") return skip
-        return adv ?: skip
+        if (sm == null || state == null) return null
+        val repeatOne = state.options?.repeatingTrack == true
+        val repeatAll = state.options?.repeatingContext == true
+        val adv = resolveTransition(sm, state.transitions.advance)
+        val skip = resolveTransition(sm, state.transitions.skipNext)
+        val show = resolveTransition(sm, state.transitions.showNext)
+        fun endsWithoutAdvance(t: Triple<StateIndexRef, SmState, SmTrack>) =
+            t.first.endsContext && !repeatOne && !repeatAll && t.second.trackProvider != "autoplay" &&
+                (t.first.paused || t.third.metadata.uri in recentTrackUris)
+        fun isSelfLoop(t: Triple<StateIndexRef, SmState, SmTrack>) =
+            !repeatOne && t.second.id == state.id
+        if (adv != null && adv.third.contentType != "AD" && (repeatOne || adv.second.trackProvider == "queue" || !isDuplicateRelease(currentTrack, adv.third))) {
+            if (show != null && shouldBreakToShowNext(sm, state, adv, show, followAdvance = true)) return show
+            if (!endsWithoutAdvance(adv) && !isSelfLoop(adv)) return adv
+            if (show != null && isPlayableMusic(show.third) && !endsWithoutAdvance(show) && !isSelfLoop(show) && show.third.metadata.uri !in recentTrackUris) return show
+            if (skip != null && isPlayableMusic(skip.third) && !endsWithoutAdvance(skip) && !isSelfLoop(skip)) return skip
+            return null
+        }
+        if (skip != null && skip.third.contentType != "AD" && (repeatOne || skip.second.trackProvider == "queue" || !isDuplicateRelease(currentTrack, skip.third))) {
+            if (show != null && shouldBreakToShowNext(sm, state, skip, show, followAdvance = false)) return show
+            if (!endsWithoutAdvance(skip) && !isSelfLoop(skip)) return skip
+            if (show != null && isPlayableMusic(show.third) && !endsWithoutAdvance(show) && !isSelfLoop(show) && show.third.metadata.uri !in recentTrackUris) return show
+            return null
+        }
+        if (show != null && isPlayableMusic(show.third) && !endsWithoutAdvance(show) && !isSelfLoop(show)) return show
+        if (adv != null && adv.third.contentType != "AD" && !endsWithoutAdvance(adv) && !isSelfLoop(adv)) return adv
+        if (skip != null && skip.third.contentType != "AD" && !endsWithoutAdvance(skip) && !isSelfLoop(skip)) return skip
+        return null
     }
 
     /** The natural end: finalize, then follow `advance` of the current state like the Web Player. */
@@ -1303,5 +1419,7 @@ class NativeEngine(
     companion object {
         const val STARTED_AFTER_MS = 1_000L
         private const val COMMAND_ACK_TIMEOUT_MS = 2_500L
+        private const val MAX_CYCLE_STEPS = 16
+        private const val RECENT_HISTORY_MAX = 64
     }
 }

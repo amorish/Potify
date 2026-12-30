@@ -463,14 +463,22 @@ fun ShowScreen(navController: NavController, showId: String, showName: String = 
                                     fontWeight = FontWeight.Medium,
                                 )
                             }
+                            val epFilterFg = com.music.spotui.ui.components.animatedTint(
+                                if (filter == EpisodeFilter.ALL) AppText.copy(alpha = 0.8f) else AppAccent,
+                                label = "epFilterFg",
+                            )
+                            val epFilterBg = com.music.spotui.ui.components.animatedTint(
+                                AppText.copy(alpha = if (filter == EpisodeFilter.ALL) 0.08f else 0.14f),
+                                label = "epFilterBg",
+                            )
                             Text(
                                 text = stringResource(episodeFilterLabel(filter)),
-                                color = if (filter == EpisodeFilter.ALL) AppText.copy(alpha = 0.8f) else AppAccent,
+                                color = epFilterFg,
                                 fontSize = 12.5.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(50))
-                                    .background(AppText.copy(alpha = if (filter == EpisodeFilter.ALL) 0.08f else 0.14f))
+                                    .background(epFilterBg)
                                     .clickable { vm.setFilter(showId, filter.next()) }
                                     .padding(horizontal = 12.dp, vertical = 6.dp),
                             )
@@ -554,35 +562,41 @@ fun ShowScreen(navController: NavController, showId: String, showName: String = 
                     textAlign = TextAlign.Center,
                     modifier = Modifier.weight(1f).padding(horizontal = 8.dp).graphicsLayer { alpha = barAlpha },
                 )
-                if (audiobook && barAlpha > 0.7f) {
-                    Box(contentAlignment = Alignment.BottomEnd, modifier = Modifier.padding(end = 6.dp)) {
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier.size(38.dp).clip(CircleShape).background(AppAccent).pressable(0.92f, onClick = playPrimary),
-                        ) {
-                            PlayPauseIcon(
-                                playing = bookPlaying || spotifyPlaying,
-                                contentDescription = stringResource(R.string.episode_play),
-                                tint = Color.Black,
-                                modifier = Modifier.size(20.dp),
-                            )
-                        }
-                        if (isPaidLocked) {
+                androidx.compose.animation.Crossfade(
+                    targetState = audiobook && barAlpha > 0.7f,
+                    animationSpec = androidx.compose.animation.core.tween(com.music.spotui.ui.components.Motion.FADE_MS),
+                    label = "showStickyAction",
+                ) { showPlay ->
+                    if (showPlay) {
+                        Box(contentAlignment = Alignment.BottomEnd, modifier = Modifier.padding(end = 6.dp)) {
                             Box(
                                 contentAlignment = Alignment.Center,
-                                modifier = Modifier.size(16.dp).clip(CircleShape).background(tone(0xFF181818)).border(1.dp, Color(0xFFFFB74D), CircleShape),
+                                modifier = Modifier.size(38.dp).clip(CircleShape).background(AppAccent).pressable(0.92f, onClick = playPrimary),
                             ) {
-                                Icon(Icons.Default.Lock, contentDescription = null, tint = Color(0xFFFFB74D), modifier = Modifier.size(9.dp))
+                                PlayPauseIcon(
+                                    playing = bookPlaying || spotifyPlaying,
+                                    contentDescription = stringResource(R.string.episode_play),
+                                    tint = Color.Black,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                            if (isPaidLocked) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier.size(16.dp).clip(CircleShape).background(tone(0xFF181818)).border(1.dp, Color(0xFFFFB74D), CircleShape),
+                                ) {
+                                    Icon(Icons.Default.Lock, contentDescription = null, tint = Color(0xFFFFB74D), modifier = Modifier.size(9.dp))
+                                }
                             }
                         }
-                    }
-                } else {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier.wideClickable { showOverflow = true }.size(40.dp).clip(CircleShape)
-                            .background(Color.Black.copy(alpha = 0.35f * (1f - barAlpha))),
-                    ) {
-                        Icon(Icons.Default.MoreVert, contentDescription = stringResource(R.string.episode_options), tint = Color.White)
+                    } else {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.wideClickable { showOverflow = true }.size(40.dp).clip(CircleShape)
+                                .background(Color.Black.copy(alpha = 0.35f * (1f - barAlpha))),
+                        ) {
+                            Icon(Icons.Default.MoreVert, contentDescription = stringResource(R.string.episode_options), tint = Color.White)
+                        }
                     }
                 }
             }
@@ -637,7 +651,7 @@ private fun AudiobookHeader(
             contentDescription = null,
             contentScale = ContentScale.Crop,
             failure = placeholder(R.drawable.placeholder),
-            modifier = Modifier.size(210.dp).clip(RoundedCornerShape(8.dp)),
+            modifier = Modifier.size(210.dp).clip(RoundedCornerShape(4.dp)),
         )
         Spacer(Modifier.height(16.dp))
         val accessBadge = when {
@@ -689,19 +703,24 @@ private fun AudiobookHeader(
         }
         Spacer(Modifier.height(16.dp))
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+            val followBg = com.music.spotui.ui.components.animatedTint(if (following) AppAccent else Color.Transparent, label = "bookFollowBg")
+            val followBorder = com.music.spotui.ui.components.animatedTint(if (following) Color.Transparent else AppText.copy(alpha = 0.6f), label = "bookFollowBorder")
+            val followFg = com.music.spotui.ui.components.animatedTint(if (following) Color.Black else AppText, label = "bookFollowFg")
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier.size(34.dp).clip(CircleShape)
-                    .background(if (following) AppAccent else Color.Transparent)
-                    .border(if (following) 0.dp else 1.5.dp, AppText.copy(alpha = 0.6f), CircleShape)
+                    .background(followBg)
+                    .border(1.5.dp, followBorder, CircleShape)
                     .pressable(0.9f) { onFollow(!following) },
             ) {
-                Icon(
-                    if (following) Icons.Default.Check else Icons.Outlined.Add,
-                    contentDescription = stringResource(if (following) R.string.show_following else R.string.show_follow),
-                    tint = if (following) Color.Black else AppText,
-                    modifier = Modifier.size(20.dp),
-                )
+                com.music.spotui.ui.components.GlyphSwap(target = following) { on ->
+                    Icon(
+                        if (on) Icons.Default.Check else Icons.Outlined.Add,
+                        contentDescription = stringResource(if (on) R.string.show_following else R.string.show_follow),
+                        tint = followFg,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
             }
             Spacer(Modifier.width(18.dp))
             Icon(Icons.Outlined.Share, contentDescription = stringResource(R.string.a11y_share), tint = AppText.copy(alpha = 0.85f), modifier = Modifier.size(24.dp).pressable(0.9f, onClick = onShare))
@@ -749,7 +768,7 @@ private fun PodcastHeader(
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 failure = placeholder(R.drawable.placeholder),
-                modifier = Modifier.size(116.dp).clip(RoundedCornerShape(8.dp)),
+                modifier = Modifier.size(116.dp).clip(RoundedCornerShape(4.dp)),
             )
             Column(Modifier.weight(1f).padding(start = 16.dp)) {
                 Text(
@@ -784,18 +803,28 @@ private fun PodcastHeader(
 
 @Composable
 private fun FollowPill(following: Boolean, onClick: () -> Unit) {
+    val bg = com.music.spotui.ui.components.animatedTint(if (following) AppText.copy(alpha = 0.14f) else Color.Transparent, label = "showFollowBg")
+    val border = com.music.spotui.ui.components.animatedTint(if (following) Color.Transparent else AppText.copy(alpha = 0.5f), label = "showFollowBorder")
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier.height(34.dp).clip(RoundedCornerShape(17.dp))
-            .background(if (following) AppText.copy(alpha = 0.14f) else Color.Transparent)
-            .border(1.dp, if (following) Color.Transparent else AppText.copy(alpha = 0.5f), RoundedCornerShape(17.dp))
+            .background(bg)
+            .border(1.dp, border, RoundedCornerShape(17.dp))
             .pressable(0.96f, onClick = onClick)
             .padding(horizontal = 18.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            if (following) {
-                Icon(Icons.Default.Check, contentDescription = null, tint = AppAccent, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(6.dp))
+            androidx.compose.animation.AnimatedVisibility(
+                visible = following,
+                enter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(150)) +
+                    androidx.compose.animation.expandHorizontally(androidx.compose.animation.core.tween(150)),
+                exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(120)) +
+                    androidx.compose.animation.shrinkHorizontally(androidx.compose.animation.core.tween(120)),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.Check, contentDescription = null, tint = AppAccent, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                }
             }
             Text(stringResource(if (following) R.string.show_following else R.string.show_follow), color = AppText, fontSize = 13.sp, fontWeight = FontWeight.Bold)
         }
@@ -804,10 +833,16 @@ private fun FollowPill(following: Boolean, onClick: () -> Unit) {
 
 @Composable
 private fun ShowTabLabel(text: String, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val labelColor = com.music.spotui.ui.components.animatedTint(if (selected) AppText else AppMuted, label = "showTabText")
+    val barWidth by androidx.compose.animation.core.animateDpAsState(
+        targetValue = if (selected) 56.dp else 0.dp,
+        animationSpec = androidx.compose.animation.core.tween(180, easing = androidx.compose.animation.core.FastOutSlowInEasing),
+        label = "showTabBarW",
+    )
     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = modifier.clickable(onClick = onClick).padding(top = 10.dp)) {
-        Text(text, color = if (selected) AppText else AppMuted, fontSize = 14.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium, maxLines = 1)
+        Text(text, color = labelColor, fontSize = 14.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium, maxLines = 1)
         Spacer(Modifier.height(8.dp))
-        Box(Modifier.height(2.5.dp).width(if (selected) 56.dp else 0.dp).clip(RoundedCornerShape(2.dp)).background(AppAccent))
+        Box(Modifier.height(2.5.dp).width(barWidth).clip(RoundedCornerShape(2.dp)).background(AppAccent))
     }
 }
 
@@ -841,7 +876,7 @@ private fun AudiobookAboutSection(show: PodcastModel?) {
             }
         }
         if ((show?.rating ?: 0.0) > 0.0) {
-            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(tone(0xFF1E1E1E)).padding(16.dp)) {
+            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(tone(0xFF1E1E1E)).padding(16.dp)) {
                 Text(stringResource(R.string.audiobook_what_listeners_say), color = AppText, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(10.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -901,7 +936,7 @@ private fun SimilarMediaRow(card: MediaCard, audiobook: Boolean, onClick: () -> 
             contentDescription = null,
             contentScale = ContentScale.Crop,
             failure = placeholder(R.drawable.placeholder),
-            modifier = Modifier.size(62.dp).clip(RoundedCornerShape(6.dp)),
+            modifier = Modifier.size(62.dp).clip(RoundedCornerShape(4.dp)),
         )
         Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
             Text(card.title, color = AppText, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -976,7 +1011,7 @@ private fun EpisodeCardRow(
     val minutes = episodeMinutes(episode.durationMs)
     Column(Modifier.fillMaxWidth().clickable(onClick = onOpen).padding(horizontal = 16.dp, vertical = 12.dp)) {
         Row {
-            GlideImage(model = episode.coverUri, contentDescription = null, contentScale = ContentScale.Crop, failure = placeholder(R.drawable.placeholder), modifier = Modifier.size(64.dp).clip(RoundedCornerShape(6.dp)))
+            GlideImage(model = episode.coverUri, contentDescription = null, contentScale = ContentScale.Crop, failure = placeholder(R.drawable.placeholder), modifier = Modifier.size(64.dp).clip(RoundedCornerShape(4.dp)))
             Column(Modifier.weight(1f).padding(start = 12.dp)) {
                 Text(episode.title, color = if (playing) AppAccent else AppText, fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 if (episode.description.isNotBlank()) {
@@ -1004,14 +1039,19 @@ private fun EpisodeCardRow(
             Spacer(Modifier.width(12.dp))
             EpisodeDownloadButton(episode, size = 22.dp)
             Spacer(Modifier.width(10.dp))
+            val epSaveBg = com.music.spotui.ui.components.animatedTint(if (saved) AppAccent else Color.Transparent, label = "epSaveBg")
+            val epSaveBorder = com.music.spotui.ui.components.animatedTint(if (saved) Color.Transparent else AppText.copy(alpha = 0.65f), label = "epSaveBorder")
+            val epSaveFg = com.music.spotui.ui.components.animatedTint(if (saved) Color.Black else AppText, label = "epSaveFg")
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier.size(26.dp).clip(CircleShape)
-                    .background(if (saved) AppAccent else Color.Transparent)
-                    .border(if (saved) 0.dp else 1.5.dp, AppText.copy(alpha = 0.65f), CircleShape)
+                    .background(epSaveBg)
+                    .border(1.5.dp, epSaveBorder, CircleShape)
                     .pressable(0.9f, onClick = onSaveToggle),
             ) {
-                Icon(if (saved) Icons.Default.Check else Icons.Outlined.Add, stringResource(if (saved) R.string.episode_unsave else R.string.episode_save), tint = if (saved) Color.Black else AppText, modifier = Modifier.size(16.dp))
+                com.music.spotui.ui.components.GlyphSwap(target = saved) { on ->
+                    Icon(if (on) Icons.Default.Check else Icons.Outlined.Add, stringResource(if (on) R.string.episode_unsave else R.string.episode_save), tint = epSaveFg, modifier = Modifier.size(16.dp))
+                }
             }
             Spacer(Modifier.weight(1f))
             Box(contentAlignment = Alignment.Center, modifier = Modifier.size(40.dp).clip(CircleShape).background(AppText).pressable(0.92f, onClick = onPlay)) {
@@ -1041,7 +1081,7 @@ private fun ShowOverflowSheet(
     LookSheet(onDismissRequest = onDismiss, containerColor = tone(0xFF1F1F1F)) {
         Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 20.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp)) {
-                GlideImage(model = cover, contentDescription = null, contentScale = ContentScale.Crop, failure = placeholder(R.drawable.placeholder), modifier = Modifier.size(48.dp).clip(RoundedCornerShape(6.dp)))
+                GlideImage(model = cover, contentDescription = null, contentScale = ContentScale.Crop, failure = placeholder(R.drawable.placeholder), modifier = Modifier.size(48.dp).clip(RoundedCornerShape(4.dp)))
                 Column(Modifier.padding(start = 12.dp).weight(1f)) {
                     Text(title, color = AppText, fontSize = 15.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     if (subtitle.isNotBlank()) Text(subtitle, color = AppMuted, fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)

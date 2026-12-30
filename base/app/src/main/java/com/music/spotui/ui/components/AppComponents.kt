@@ -170,11 +170,11 @@ fun SkeletonBrowseGrid(cols: Int = 2, rows: Int = 5, modifier: Modifier = Modifi
     Column(modifier.fillMaxWidth().graphicsLayer { alpha = shown.value }) {
         repeat(rows) {
             Row(
-                modifier = Modifier.fillMaxWidth().padding(8.dp, 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 repeat(cols) {
-                    Box(Modifier.weight(1f).height(96.dp).clip(RoundedCornerShape(8.dp)).background(tile))
+                    Box(Modifier.weight(1f).height(68.dp).clip(RoundedCornerShape(4.dp)).background(tile))
                 }
             }
         }

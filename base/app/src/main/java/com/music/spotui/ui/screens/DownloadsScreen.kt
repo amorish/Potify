@@ -36,6 +36,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -64,6 +65,7 @@ import com.bumptech.glide.integration.compose.ExperimentalGlideComposeApi
 import com.bumptech.glide.integration.compose.GlideImage
 import com.bumptech.glide.integration.compose.placeholder
 import com.music.spotui.data.entity.SongsModel
+import com.music.spotui.data.offline.ArtistAvatarCache
 import com.music.spotui.data.offline.OfflineDownloader
 import com.music.spotui.data.offline.OfflineStatus
 import com.music.spotui.data.offline.OfflineStore
@@ -72,10 +74,19 @@ import com.music.spotui.di.SongPlayer
 import com.music.spotui.ui.components.AddSongsToPlaylistSheet
 import com.music.spotui.ui.components.CollectionExtrasReveal
 import com.music.spotui.ui.components.CollectionFoldOut
+import com.music.spotui.ui.components.CollectionGroup
+import com.music.spotui.ui.components.CollectionGroupItem
+import com.music.spotui.ui.components.CollectionSectionTabs
 import com.music.spotui.ui.components.CollectionSort
 import com.music.spotui.ui.components.CollectionSortButton
 import com.music.spotui.ui.components.CollectionSortOrder
+import com.music.spotui.ui.components.CollectionTab
 import com.music.spotui.ui.components.CollectionUnfoldIn
+import com.music.spotui.ui.components.CollectionViewModeToggle
+import com.music.spotui.ui.components.CollectionViewPrefs
+import com.music.spotui.ui.components.collectionGroupItems
+import com.music.spotui.ui.components.groupCollectionByAlbum
+import com.music.spotui.ui.components.groupCollectionByArtist
 import com.music.spotui.ui.components.DownloadBadge
 import com.music.spotui.ui.components.FindInListEmpty
 import com.music.spotui.ui.components.FindInListField
@@ -84,8 +95,11 @@ import com.music.spotui.ui.components.LookAlertDialog
 import com.music.spotui.ui.components.LookSheet
 import com.music.spotui.ui.components.PlayPauseIcon
 import com.music.spotui.ui.components.SongOptionsSheet
+import com.music.spotui.ui.components.Motion
 import com.music.spotui.ui.components.SwipeToRemove
+import com.music.spotui.ui.components.animatedFilterRow
 import com.music.spotui.ui.components.animatedRow
+import com.music.spotui.ui.components.animatedTint
 import com.music.spotui.ui.components.bottomBarsSpace
 import com.music.spotui.ui.components.compareCollectionText
 import com.music.spotui.ui.components.pressable
@@ -105,31 +119,86 @@ import com.music.spotui.ui.theme.tone
 fun DownloadsScreen(navController: NavController) {
     val context = LocalContext.current
     val title = stringResource(R.string.collection_downloaded)
-    var sortOrder by remember { mutableStateOf(CollectionSortOrder()) }
+    var activeTab by remember { mutableStateOf(CollectionViewPrefs.tab(context, "downloads")) }
+    var gridView by remember { mutableStateOf(CollectionViewPrefs.isGrid(context, "downloads")) }
+    var songsSort by remember { mutableStateOf(CollectionSortOrder()) }
+    var artistsSort by remember { mutableStateOf(CollectionSortOrder()) }
+    var albumsSort by remember { mutableStateOf(CollectionSortOrder()) }
+    var selectedGroup by remember { mutableStateOf<CollectionGroup?>(null) }
+    val currentSort = when {
+        selectedGroup != null -> songsSort
+        activeTab == CollectionTab.ARTISTS -> artistsSort
+        activeTab == CollectionTab.ALBUMS -> albumsSort
+        else -> songsSort
+    }
+    fun setCurrentSort(next: CollectionSortOrder) {
+        when {
+            selectedGroup != null -> songsSort = next
+            activeTab == CollectionTab.ARTISTS -> artistsSort = next
+            activeTab == CollectionTab.ALBUMS -> albumsSort = next
+            else -> songsSort = next
+        }
+    }
+    androidx.activity.compose.BackHandler(enabled = selectedGroup != null) { selectedGroup = null }
     // Snapshot reads: the list follows downloads as they finish, ordered by the chosen sort.
-    val tracks by remember(sortOrder) {
+    val tracks by remember(songsSort) {
         derivedStateOf {
             val all = OfflineStore.tracks.values.toList()
-            val sorted = when (sortOrder.sort) {
+            val sorted = when (songsSort.sort) {
                 CollectionSort.ADDED -> all.sortedByDescending { it.addedAt }
                 CollectionSort.TITLE -> all.sortedWith { a, b -> compareCollectionText(a.title, b.title) }
                 CollectionSort.ARTIST -> all.sortedWith { a, b ->
                     compareCollectionText(a.artist, b.artist).takeIf { it != 0 } ?: compareCollectionText(a.title, b.title)
                 }
                 CollectionSort.SIZE -> all.sortedByDescending { it.bytes }
+                CollectionSort.SONG_COUNT -> all.sortedByDescending { it.addedAt }
             }
-            if (sortOrder.reversed) sorted.asReversed() else sorted
+            if (songsSort.reversed) sorted.asReversed() else sorted
+        }
+    }
+    val groupItems by remember(tracks) {
+        derivedStateOf {
+            tracks.map { t ->
+                CollectionGroupItem(
+                    trackId = t.trackId,
+                    title = t.title,
+                    artist = t.artist,
+                    album = t.album,
+                    albumId = t.albumId,
+                    coverUrl = t.coverUrl,
+                    localCoverPath = OfflineStore.coverFile(t)?.absolutePath,
+                    bytes = t.bytes,
+                    addedAt = t.addedAt,
+                )
+            }
+        }
+    }
+    val artistGroups by remember(groupItems, artistsSort) {
+        derivedStateOf { groupCollectionByArtist(groupItems, artistsSort) }
+    }
+    LaunchedEffect(Unit) { ArtistAvatarCache.seed(context) }
+    LaunchedEffect(artistGroups) {
+        if (artistGroups.isNotEmpty()) ArtistAvatarCache.resolveMissing(context, artistGroups.map { it.name })
+    }
+    val albumGroups by remember(groupItems, albumsSort) {
+        derivedStateOf { groupCollectionByAlbum(groupItems, albumsSort) }
+    }
+    val groupTracks by remember(tracks, selectedGroup) {
+        derivedStateOf {
+            val grp = selectedGroup ?: return@derivedStateOf emptyList()
+            val ids = grp.trackIds.toHashSet()
+            tracks.filter { it.trackId in ids }
         }
     }
     // Shown by where they were downloaded from: each album or playlist downloaded as a whole is one
     // row (its songs are on its own page); songs downloaded on their own follow.
-    val lists by remember(sortOrder) {
+    val lists by remember(songsSort) {
         derivedStateOf {
             val grouped = com.music.spotui.data.offline.OfflineCollections.collections.values.mapNotNull { c ->
                 val mine = tracks.filter { it.trackId in c.trackIds }
                 if (mine.isEmpty()) null else c to mine
             }
-            val sorted = when (sortOrder.sort) {
+            val sorted = when (songsSort.sort) {
                 CollectionSort.ADDED -> grouped.sortedByDescending { (_, mine) -> mine.maxOf { it.addedAt } }
                 CollectionSort.TITLE -> grouped.sortedWith { (a, _), (b, _) -> compareCollectionText(a.name, b.name) }
                 CollectionSort.ARTIST -> grouped.sortedWith { (a, ma), (b, mb) ->
@@ -137,8 +206,9 @@ fun DownloadsScreen(navController: NavController) {
                         ?: compareCollectionText(a.name, b.name)
                 }
                 CollectionSort.SIZE -> grouped.sortedByDescending { (_, mine) -> mine.sumOf { it.bytes } }
+                CollectionSort.SONG_COUNT -> grouped.sortedByDescending { (_, mine) -> mine.size }
             }
-            if (sortOrder.reversed) sorted.asReversed() else sorted
+            if (songsSort.reversed) sorted.asReversed() else sorted
         }
     }
     val singles by remember {
@@ -182,6 +252,62 @@ fun DownloadsScreen(navController: NavController) {
     val shownSingles = remember(singles, needle) {
         if (needle.isEmpty()) singles else singles.filter { it.title.lowercase().contains(needle) || it.artist.lowercase().contains(needle) }
     }
+    val shownArtists = remember(artistGroups, needle) {
+        if (needle.isEmpty()) artistGroups else artistGroups.filter { it.name.lowercase().contains(needle) }
+    }
+    val shownAlbums = remember(albumGroups, needle) {
+        if (needle.isEmpty()) albumGroups else albumGroups.filter {
+            it.name.lowercase().contains(needle) || it.subtitle.lowercase().contains(needle)
+        }
+    }
+    val shownGroupTracks = remember(groupTracks, needle) {
+        if (needle.isEmpty()) groupTracks else groupTracks.filter {
+            it.title.lowercase().contains(needle) || it.artist.lowercase().contains(needle) || it.album.lowercase().contains(needle)
+        }
+    }
+    val activeTracks = if (selectedGroup != null) groupTracks else tracks
+    val activeTitle = selectedGroup?.name ?: title
+    val baseHeaderColor = Color(0xFF232B73)
+    var groupHeaderColor by remember(selectedGroup?.key) { mutableStateOf(baseHeaderColor) }
+    LaunchedEffect(selectedGroup?.key, selectedGroup?.localCoverPath, selectedGroup?.coverUrl, ArtistAvatarCache.urls[selectedGroup?.name?.trim()?.lowercase()]) {
+        val grp = selectedGroup ?: run { groupHeaderColor = baseHeaderColor; return@LaunchedEffect }
+        val isArtist = grp.key.startsWith("artist:")
+        val coverSource: String? = if (isArtist) {
+            ArtistAvatarCache.urls[grp.name.trim().lowercase()]?.takeIf { it.isNotBlank() }
+                ?: grp.localCoverPath?.takeIf { it.isNotBlank() }
+                ?: grp.coverUrl.takeIf { it.isNotBlank() }
+        } else {
+            grp.localCoverPath?.takeIf { it.isNotBlank() }
+                ?: grp.coverUrl.takeIf { it.isNotBlank() }
+        }
+        if (coverSource != null) {
+            val extracted = if (coverSource.startsWith("/") || coverSource.startsWith("file:")) {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    runCatching {
+                        val bmp = android.graphics.BitmapFactory.decodeFile(coverSource.removePrefix("file://"))
+                            ?: return@runCatching null
+                        val sw = androidx.palette.graphics.Palette.from(bmp).generate()
+                        bmp.recycle()
+                        val rgb = sw.getDarkVibrantColor(0).takeIf { it != 0 }
+                            ?: sw.getVibrantColor(0).takeIf { it != 0 }
+                            ?: sw.getMutedColor(0).takeIf { it != 0 }
+                            ?: sw.getDominantColor(0)
+                        if (rgb != 0) Color(rgb) else null
+                    }.getOrNull()
+                }
+            } else {
+                com.music.spotui.di.Palette.firstColor(context, coverSource)
+            }
+            groupHeaderColor = extracted ?: baseHeaderColor
+        } else {
+            groupHeaderColor = baseHeaderColor
+        }
+    }
+    val activeHeaderColor by androidx.compose.animation.animateColorAsState(
+        targetValue = if (selectedGroup != null) groupHeaderColor else baseHeaderColor,
+        animationSpec = androidx.compose.animation.core.tween(420),
+        label = "downloadsHeaderColor",
+    )
     val barAlpha = remember(listState) {
         derivedStateOf {
             if (listState.firstVisibleItemIndex > 0) 1f else {
@@ -190,7 +316,7 @@ fun DownloadsScreen(navController: NavController) {
             }
         }
     }
-    val barBgTint = headerTint(Color(0xFF232B73), 0.45f)
+    val barBgTint = headerTint(activeHeaderColor, 0.45f)
 
     menuSong?.let { sel ->
         SongOptionsSheet(song = sel, navController = navController, context = context, onDismiss = { menuSong = null })
@@ -241,7 +367,7 @@ fun DownloadsScreen(navController: NavController) {
                         painterResource(R.drawable.downloads_cover),
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
-                        modifier = Modifier.size(48.dp).clip(RoundedCornerShape(6.dp)),
+                        modifier = Modifier.size(48.dp).clip(RoundedCornerShape(4.dp)),
                     )
                     Column(Modifier.padding(start = 14.dp).weight(1f)) {
                         Text(title, color = AppText, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -291,12 +417,18 @@ fun DownloadsScreen(navController: NavController) {
     }
 
     fun play(index: Int, shuffle: Boolean = false) {
-        if (tracks.isEmpty()) return
-        LocalPlayer.play(tracks.map(OfflineStore::toLocalTrack), index, shuffle = shuffle, context = title)
+        if (activeTracks.isEmpty()) return
+        LocalPlayer.play(activeTracks.map(OfflineStore::toLocalTrack), index, shuffle = shuffle, context = activeTitle)
     }
 
+    val reduce = com.music.spotui.ui.look.rememberReduceMotion()
     Box(Modifier.fillMaxSize().background(PageFill)) {
-        if (tracks.isEmpty() && waiting.isEmpty()) {
+        androidx.compose.animation.Crossfade(
+            targetState = tracks.isEmpty() && waiting.isEmpty(),
+            animationSpec = if (reduce) androidx.compose.animation.core.snap() else androidx.compose.animation.core.tween(Motion.CONTENT_MS),
+            label = "downloadsEmptyState",
+        ) { empty ->
+        if (empty) {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center,
@@ -306,7 +438,7 @@ fun DownloadsScreen(navController: NavController) {
                     painterResource(R.drawable.downloads_cover),
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
-                    modifier = Modifier.size(120.dp).clip(RoundedCornerShape(6.dp)),
+                    modifier = Modifier.size(120.dp).clip(RoundedCornerShape(4.dp)),
                 )
                 Text(
                     stringResource(R.string.downloads_empty_title),
@@ -329,38 +461,63 @@ fun DownloadsScreen(navController: NavController) {
                 item(key = "header") {
                     Column(
                         Modifier.fillMaxWidth()
-                            .background(Brush.verticalGradient(listOf(headerTint(Color(0xFF232B73), 0.25f), PageFade)))
+                            .background(Brush.verticalGradient(listOf(headerTint(activeHeaderColor, 0.25f), PageFade)))
                             .statusBarsPadding(),
                     ) {
                         Spacer(Modifier.height(64.dp))
                         Column(Modifier.padding(horizontal = 16.dp)) {
-                            FitText(title, fontSize = 26.sp, minSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 2)
+                            FitText(activeTitle, fontSize = 26.sp, minSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 2)
                             Spacer(Modifier.height(8.dp))
-                            val n = tracks.size
-                            val size = Formatter.formatShortFileSize(context, OfflineStore.totalBytes())
+                            val n = activeTracks.size
+                            val size = Formatter.formatShortFileSize(context, if (selectedGroup != null) activeTracks.sumOf { it.bytes } else OfflineStore.totalBytes())
                             Text(
                                 pluralStringResource(R.plurals.local_files_count, n, n) + " · " + stringResource(R.string.downloads_size, size),
                                 color = AppText.copy(alpha = 0.7f),
                                 fontSize = 13.sp,
                             )
-                            Text(
-                                stringResource(R.string.downloads_source),
-                                color = AppMuted,
-                                fontSize = 12.sp,
-                                modifier = Modifier.padding(top = 4.dp),
+                            if (selectedGroup == null) {
+                                Text(
+                                    stringResource(R.string.downloads_source),
+                                    color = AppMuted,
+                                    fontSize = 12.sp,
+                                    modifier = Modifier.padding(top = 4.dp),
+                                )
+                            }
+                        }
+                        if (selectedGroup == null) {
+                            CollectionSectionTabs(
+                                selected = activeTab,
+                                onSelect = {
+                                    activeTab = it
+                                    CollectionViewPrefs.setTab(context, "downloads", it)
+                                },
+                                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp),
                             )
                         }
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.fillMaxWidth().padding(start = 6.dp, end = 16.dp, top = 12.dp, bottom = 14.dp),
+                            modifier = Modifier.fillMaxWidth().padding(start = 6.dp, end = 16.dp, top = 10.dp, bottom = 14.dp),
                         ) {
-                            CollectionSortButton(order = sortOrder, onOrder = { sortOrder = it })
+                            CollectionSortButton(
+                                order = currentSort,
+                                onOrder = ::setCurrentSort,
+                                showSongCount = selectedGroup == null && activeTab != CollectionTab.SONGS,
+                            )
+                            CollectionViewModeToggle(
+                                visible = selectedGroup == null && activeTab != CollectionTab.SONGS,
+                                gridView = gridView,
+                                onToggle = {
+                                    val next = !gridView
+                                    gridView = next
+                                    CollectionViewPrefs.setGrid(context, "downloads", next)
+                                },
+                            )
                             Spacer(Modifier.weight(1f))
                             Icon(
                                 painterResource(R.drawable.ic_player_shuffle),
                                 stringResource(R.string.play_mode_item_shuffle_title),
                                 tint = AppText.copy(alpha = 0.8f),
-                                modifier = Modifier.size(32.dp).pressable { if (tracks.isNotEmpty()) play(tracks.indices.random(), shuffle = true) },
+                                modifier = Modifier.size(32.dp).pressable { if (activeTracks.isNotEmpty()) play(activeTracks.indices.random(), shuffle = true) },
                             )
                             Spacer(Modifier.width(12.dp))
                             val downloadsBuffering = playingHere && SongPlayer.isBuffering && !SongPlayer.adPlaying
@@ -407,9 +564,81 @@ fun DownloadsScreen(navController: NavController) {
                         }
                     }
                 }
+                if (selectedGroup != null) {
+                    if (shownGroupTracks.isEmpty() && searchQuery.isNotBlank()) {
+                        item(key = "grp-find-empty") {
+                            Box(animatedFilterRow()) {
+                                FindInListEmpty(stringResource(R.string.assisted_curation_search_empty_view_no_result_title, searchQuery.trim()))
+                            }
+                        }
+                    }
+                    itemsIndexed(shownGroupTracks, key = { _, t -> "g:" + t.trackId }) { _, t ->
+                        val i = groupTracks.indexOf(t).coerceAtLeast(0)
+                        val current = LocalPlayer.active.value && np.uri == "spotify:track:${t.trackId}"
+                        val titleColor = animatedTint(if (current) AppAccent else AppText, label = "downloadGrpTitleTint")
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = animatedFilterRow().fillMaxWidth().pressable(0.97f) { play(i) }.padding(horizontal = 16.dp, vertical = 8.dp),
+                        ) {
+                            GlideImage(
+                                model = OfflineStore.coverFile(t) ?: t.coverUrl,
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                loading = placeholder(R.drawable.placeholder),
+                                failure = placeholder(R.drawable.downloads_cover),
+                                modifier = Modifier.size(48.dp).clip(RoundedCornerShape(4.dp)),
+                            )
+                            Column(Modifier.padding(start = 12.dp).weight(1f)) {
+                                Text(t.title, color = titleColor, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    DownloadBadge(OfflineStatus.Done, size = 14.dp)
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        listOfNotNull(
+                                            t.artist.takeIf { it.isNotBlank() },
+                                            Formatter.formatShortFileSize(context, t.bytes).takeIf { t.bytes > 0 },
+                                        ).joinToString(" · "),
+                                        color = AppMuted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                            Icon(
+                                Icons.Default.MoreVert, stringResource(R.string.content_description_context_menu),
+                                tint = AppText.copy(alpha = 0.7f),
+                                modifier = Modifier.size(24.dp).pressable(0.96f) { menuSong = OfflineStore.toSong(t) },
+                            )
+                        }
+                    }
+                } else if (activeTab == CollectionTab.ARTISTS) {
+                    if (shownArtists.isEmpty()) {
+                        item(key = "artists-empty") {
+                            if (searchQuery.isNotBlank()) FindInListEmpty(stringResource(R.string.assisted_curation_search_empty_view_no_result_title, searchQuery.trim()))
+                            else Text(stringResource(R.string.downloads_empty_section), color = AppMuted, fontSize = 14.sp, modifier = Modifier.padding(24.dp))
+                        }
+                    } else {
+                        collectionGroupItems(
+                            shownArtists,
+                            circular = true,
+                            gridView = gridView,
+                            fallbackRes = R.drawable.downloads_cover,
+                            avatarUrls = ArtistAvatarCache.urls,
+                        ) { selectedGroup = it }
+                    }
+                } else if (activeTab == CollectionTab.ALBUMS) {
+                    if (shownAlbums.isEmpty()) {
+                        item(key = "albums-empty") {
+                            if (searchQuery.isNotBlank()) FindInListEmpty(stringResource(R.string.assisted_curation_search_empty_view_no_result_title, searchQuery.trim()))
+                            else Text(stringResource(R.string.downloads_empty_section), color = AppMuted, fontSize = 14.sp, modifier = Modifier.padding(24.dp))
+                        }
+                    } else {
+                        collectionGroupItems(shownAlbums, circular = false, gridView = gridView, fallbackRes = R.drawable.downloads_cover) { selectedGroup = it }
+                    }
+                } else {
                 if (searchQuery.isNotBlank() && shownWaiting.isEmpty() && shownLists.isEmpty() && shownSingles.isEmpty()) {
                     item(key = "find-empty") {
-                        FindInListEmpty(stringResource(R.string.assisted_curation_search_empty_view_no_result_title, searchQuery.trim()))
+                        Box(animatedFilterRow()) {
+                            FindInListEmpty(stringResource(R.string.assisted_curation_search_empty_view_no_result_title, searchQuery.trim()))
+                        }
                     }
                 }
                 // No extension gives download files: say it where downloads would fail.
@@ -419,8 +648,8 @@ fun DownloadsScreen(navController: NavController) {
                         color = AppText,
                         fontSize = 14.sp,
                         lineHeight = 19.sp,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp).fillMaxWidth()
-                            .clip(RoundedCornerShape(8.dp)).background(tone(0xFF2A2A2A))
+                        modifier = animatedFilterRow().padding(horizontal = 16.dp, vertical = 8.dp).fillMaxWidth()
+                            .clip(RoundedCornerShape(6.dp)).background(tone(0xFF2A2A2A))
                             .pressable(0.98f) { navController.navigate(com.music.spotui.ui.navigation.Routes.Extensions.route) }
                             .padding(14.dp),
                     )
@@ -429,8 +658,8 @@ fun DownloadsScreen(navController: NavController) {
                 if (stoppable > 0) item(key = "stop_all") {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
-                            .clip(RoundedCornerShape(8.dp)).background(tone(0xFF2A2A2A))
+                        modifier = animatedFilterRow().fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
+                            .clip(RoundedCornerShape(6.dp)).background(tone(0xFF2A2A2A))
                             .pressable(0.98f) { OfflineDownloader.stopAll() }
                             .padding(horizontal = 14.dp, vertical = 10.dp),
                     ) {
@@ -453,7 +682,7 @@ fun DownloadsScreen(navController: NavController) {
                     val problem = status == OfflineStatus.Failed || status == OfflineStatus.Unavailable
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        modifier = animatedRow().fillMaxWidth()
+                        modifier = animatedFilterRow().fillMaxWidth()
                             .pressable(0.97f) { if (status == OfflineStatus.Failed) OfflineDownloader.retry(r.trackId) }
                             .padding(horizontal = 16.dp, vertical = 8.dp),
                     ) {
@@ -494,7 +723,7 @@ fun DownloadsScreen(navController: NavController) {
                     }
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        modifier = animatedRow().fillMaxWidth().pressable(0.97f) {
+                        modifier = animatedFilterRow().fillMaxWidth().pressable(0.97f) {
                             val id = c.uri.substringAfterLast(":")
                             navController.navigate(when (c.type) {
                                 "album" -> com.music.spotui.ui.navigation.albumRoute(c.name, mine.first().artist, id)
@@ -532,6 +761,8 @@ fun DownloadsScreen(navController: NavController) {
                 itemsIndexed(shownSingles, key = { _, t -> t.trackId }) { _, t ->
                     val i = tracks.indexOf(t).coerceAtLeast(0)
                     val current = LocalPlayer.active.value && np.uri == "spotify:track:${t.trackId}"
+                    val titleColor = animatedTint(if (current) AppAccent else AppText, label = "downloadTitleTint")
+                    Box(animatedFilterRow()) {
                     SwipeToRemove(t.trackId, onRemove = {
                         val gone = com.music.spotui.data.offline.OfflineCollections.removeSong(t.trackId)
                         Toast.makeText(
@@ -555,7 +786,7 @@ fun DownloadsScreen(navController: NavController) {
                             Column(Modifier.padding(start = 12.dp).weight(1f)) {
                                 Text(
                                     t.title,
-                                    color = if (current) AppAccent else AppText,
+                                    color = titleColor,
                                     fontSize = 15.sp,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
@@ -583,9 +814,12 @@ fun DownloadsScreen(navController: NavController) {
                             )
                         }
                     }
+                    }
+                }
                 }
                 item(key = "bottom-space") { Spacer(Modifier.height(bottomBarsSpace())) }
             }
+        }
         }
         // Top bar: translucent back + 3-dot buttons over the header, solidifying cleanly on scroll.
         val hasContent = tracks.isNotEmpty() || waiting.isNotEmpty()
@@ -594,10 +828,15 @@ fun DownloadsScreen(navController: NavController) {
                 .fillMaxWidth()
                 .align(Alignment.TopCenter),
         ) {
-            if (hasContent) {
+            androidx.compose.animation.AnimatedVisibility(
+                visible = hasContent,
+                enter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(Motion.FADE_MS)),
+                exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(Motion.FADE_MS)),
+                modifier = Modifier.matchParentSize(),
+            ) {
                 Box(
                     Modifier
-                        .matchParentSize()
+                        .fillMaxSize()
                         .graphicsLayer { alpha = barAlpha.value }
                         .background(barBgTint),
                 )
@@ -609,14 +848,16 @@ fun DownloadsScreen(navController: NavController) {
             ) {
                 Box(
                     contentAlignment = Alignment.Center,
-                    modifier = Modifier.padding(horizontal = 8.dp).widePressable { navController.navigateUp() }
+                    modifier = Modifier.padding(horizontal = 8.dp).widePressable {
+                        if (selectedGroup != null) selectedGroup = null else navController.navigateUp()
+                    }
                         .size(40.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.35f * (1f - barAlpha.value))),
                 ) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.accessibility_navigate_back), tint = AppText)
                 }
                 if (hasContent) {
                     Text(
-                        title,
+                        activeTitle,
                         color = AppText,
                         fontSize = 18.sp,
                         fontWeight = FontWeight.Bold,

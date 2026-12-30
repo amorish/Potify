@@ -142,29 +142,82 @@ fun RoomSheet(onDismiss: () -> Unit) {
     }
 
     val active = session
-    LookSheet(
-        onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = if (active == null) Color(0xFF121212) else RoomSurface,
-        dragHandle = null,
+    val reduce = com.music.spotui.ui.look.rememberReduceMotion()
+    var shown by remember { mutableStateOf(reduce) }
+    var closing by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { if (!reduce) shown = true }
+    fun closeSmoothly() {
+        if (closing) return
+        if (reduce) { onDismiss(); return }
+        closing = true
+        shown = false
+        scope.launch {
+            kotlinx.coroutines.delay(250L)
+            onDismiss()
+        }
+    }
+    androidx.compose.ui.window.Dialog(
+        onDismissRequest = { closeSmoothly() },
+        properties = androidx.compose.ui.window.DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false,
+        ),
     ) {
-        if (active == null) {
-            RoomJoinOnlyHero(
-                onDismiss = onDismiss,
-                onPromptJoin = { joinPreview = it },
-            )
-        } else {
-            ActiveRoomContent(
-                session = active,
-                onDismiss = onDismiss,
-                onAddSongs = { showAddSongs = true },
-                onLeaveOrEnd = {
-                    scope.launch {
-                        runCatching { if (active.isHost) jam.end() else jam.leave() }
-                        onDismiss()
+        Box(Modifier.fillMaxSize()) {
+            androidx.compose.animation.AnimatedVisibility(
+                visible = shown,
+                enter = if (reduce) androidx.compose.animation.EnterTransition.None else androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(280)),
+                exit = if (reduce) androidx.compose.animation.ExitTransition.None else androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(220)),
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.56f))
+                        .clickable(
+                            interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                            indication = null,
+                        ) { closeSmoothly() },
+                )
+            }
+            androidx.compose.animation.AnimatedVisibility(
+                visible = shown,
+                enter = if (reduce) androidx.compose.animation.EnterTransition.None else androidx.compose.animation.slideInVertically(
+                    animationSpec = androidx.compose.animation.core.tween(380, easing = androidx.compose.animation.core.CubicBezierEasing(0.16f, 1f, 0.3f, 1f)),
+                    initialOffsetY = { it },
+                ),
+                exit = if (reduce) androidx.compose.animation.ExitTransition.None else androidx.compose.animation.slideOutVertically(
+                    animationSpec = androidx.compose.animation.core.tween(240, easing = androidx.compose.animation.core.FastOutSlowInEasing),
+                    targetOffsetY = { it },
+                ),
+                modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
+            ) {
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
+                        .background(if (active == null) Color(0xFF121212) else RoomSurface),
+                ) {
+                    if (active == null) {
+                        RoomJoinOnlyHero(
+                            onDismiss = { closeSmoothly() },
+                            onPromptJoin = { joinPreview = it },
+                        )
+                    } else {
+                        ActiveRoomContent(
+                            session = active,
+                            onDismiss = { closeSmoothly() },
+                            onAddSongs = { showAddSongs = true },
+                            onLeaveOrEnd = {
+                                scope.launch {
+                                    runCatching { if (active.isHost) jam.end() else jam.leave() }
+                                    closeSmoothly()
+                                }
+                            },
+                        )
                     }
-                },
-            )
+                }
+            }
         }
     }
 }
@@ -1022,7 +1075,7 @@ private fun AddSongsToRoomSheet(onDismiss: () -> Unit) {
                     onValueChange = { query = it },
                     singleLine = true,
                     placeholder = { Text(stringResource(R.string.room_add_songs_hint), color = AppMuted) },
-                    textStyle = TextStyle(color = AppText, fontSize = 15.sp),
+                    textStyle = androidx.compose.material3.LocalTextStyle.current.copy(color = AppText, fontSize = 15.sp),
                     colors = TextFieldDefaults.colors(
                         focusedContainerColor = Color.Transparent,
                         unfocusedContainerColor = Color.Transparent,

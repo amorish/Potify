@@ -163,9 +163,16 @@ fun MyNavHost(
             ContextScreen(navHostController, type = "liked", id = "")
         }
 
-        // Settings: sound quality, downloads, data, display, language.
-        page(Routes.Settings.route){
-            com.music.spotui.ui.screens.SettingsScreen(navHostController)
+        // Settings: sound quality, downloads, data, display, language (optional ?tab=sources opens Sources directly).
+        page(
+            "${Routes.Settings.route}?tab={tab}",
+            arguments = listOf(navArgument("tab") { defaultValue = "" }),
+        ){ entry ->
+            val initialCat = when (entry.arguments?.getString("tab")) {
+                "sources" -> 1
+                else -> null
+            }
+            com.music.spotui.ui.screens.SettingsScreen(navHostController, initialCategory = initialCat)
         }
 
         // Extensions: the Store and Installed tabs; one installed extension's page; a repository's extension before install.

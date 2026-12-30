@@ -47,7 +47,6 @@ import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.LibraryAdd
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Link
-import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.MusicNote
@@ -138,12 +137,39 @@ private fun shielded(): Boolean = SurfaceGuard.app.state.collectAsState().value.
 
 // ── Icons and labels ──
 
+private val LyricsVector: ImageVector by lazy {
+    ImageVector.Builder("PotifyLyrics", 24.dp, 24.dp, 24f, 24f).apply {
+        addGroup(rotate = 45f, pivotX = 12f, pivotY = 12f)
+        addPath(
+            pathData = androidx.compose.ui.graphics.vector.addPathNodes("M8.1,7.4a3.9,3.9 0 1,1 7.8,0a3.9,3.9 0 1,1 -7.8,0"),
+            stroke = androidx.compose.ui.graphics.SolidColor(Color.White),
+            strokeLineWidth = 1.9f,
+            strokeLineCap = androidx.compose.ui.graphics.StrokeCap.Round,
+            strokeLineJoin = androidx.compose.ui.graphics.StrokeJoin.Round,
+        )
+        addPath(
+            pathData = androidx.compose.ui.graphics.vector.addPathNodes("M8.6,9.7 L15.4,9.7"),
+            stroke = androidx.compose.ui.graphics.SolidColor(Color.White),
+            strokeLineWidth = 1.9f,
+            strokeLineCap = androidx.compose.ui.graphics.StrokeCap.Round,
+        )
+        addPath(
+            pathData = androidx.compose.ui.graphics.vector.addPathNodes("M8.7,9.7 L9.8,18.2 A2.2,2.2 0 0,0 14.2,18.2 L15.3,9.7"),
+            stroke = androidx.compose.ui.graphics.SolidColor(Color.White),
+            strokeLineWidth = 1.9f,
+            strokeLineCap = androidx.compose.ui.graphics.StrokeCap.Round,
+            strokeLineJoin = androidx.compose.ui.graphics.StrokeJoin.Round,
+        )
+        clearGroup()
+    }.build()
+}
+
 fun actionIcon(a: Action?): ImageVector = when (a) {
     Action.PLAYBACK_CONTROL -> Icons.Rounded.PlayCircle
     Action.PLAYBACK_QUEUE -> Icons.AutoMirrored.Rounded.QueueMusic
     Action.PLAYBACK_MIRROR -> Icons.Rounded.VolumeOff
     Action.PLAYBACK_EVENTS -> Icons.Rounded.GraphicEq
-    Action.LYRICS_PROVIDE -> Icons.Rounded.Lyrics
+    Action.LYRICS_PROVIDE -> LyricsVector
     Action.LYRICS_ROMANIZE -> Icons.Rounded.Abc
     Action.TRACKINFO_PROVIDE -> Icons.Rounded.Info
     Action.AUDIO_SOURCE -> Icons.Rounded.Headphones
@@ -203,7 +229,7 @@ fun askLabel(a: Ask): Int = if (a.key == Action.NETWORK_ANY) R.string.action_net
 
 fun areaIcon(area: Area): ImageVector = when (area) {
     Area.PLAYBACK -> Icons.Rounded.PlayCircle
-    Area.LYRICS -> Icons.Rounded.Lyrics
+    Area.LYRICS -> LyricsVector
     Area.AUDIO -> Icons.Rounded.Headphones
     Area.HOME -> Icons.Rounded.Home
     Area.MENUS -> Icons.Rounded.MoreHoriz
@@ -237,7 +263,7 @@ fun blockIcon(name: String): ImageVector = when (name) {
     "info" -> Icons.Rounded.Info
     "language" -> Icons.Rounded.Language
     "link" -> Icons.Rounded.Link
-    "lyrics" -> Icons.Rounded.Lyrics
+    "lyrics" -> LyricsVector
     "mic" -> Icons.Rounded.Mic
     "music" -> Icons.Rounded.MusicNote
     "open" -> Icons.AutoMirrored.Rounded.OpenInNew

@@ -151,8 +151,10 @@ class SpotifyCatalog(private val gql: Gql, private val http: app.myspoti.spotify
 
     override suspend fun artist(uri: Uri): Artist {
         val a = artistUnion(uri)
-        return artist(a)?.copy(verified = a.bool("onPlatformReputationTrait.verification.isVerified") ?: false)
-            ?: throw GqlException("queryArtistOverview", "bad artist")
+        val parsed = artist(a) ?: throw GqlException("queryArtistOverview", "bad artist")
+        return parsed.copy(
+            verified = parsed.verified || (a.bool("onPlatformReputationTrait.verification.isVerified") == true),
+        )
     }
 
     override suspend fun artistTopTracks(uri: Uri): List<Track> =
@@ -160,8 +162,10 @@ class SpotifyCatalog(private val gql: Gql, private val http: app.myspoti.spotify
 
     override suspend fun artistPage(uri: Uri): app.myspoti.api.ArtistPage {
         val a = artistUnion(uri)
-        val base = artist(a)?.copy(verified = a.bool("onPlatformReputationTrait.verification.isVerified") ?: false)
-            ?: throw GqlException("queryArtistOverview", "bad artist")
+        val parsed = artist(a) ?: throw GqlException("queryArtistOverview", "bad artist")
+        val base = parsed.copy(
+            verified = parsed.verified || (a.bool("onPlatformReputationTrait.verification.isVerified") == true),
+        )
         return app.myspoti.api.ArtistPage(
             artist = base,
             biography = a.str("profile.biography.text")?.let { stripHtml(it) },
@@ -172,6 +176,16 @@ class SpotifyCatalog(private val gql: Gql, private val http: app.myspoti.spotify
             popularReleases = a.list("discography.popularReleasesAlbums.items").mapNotNull { album(it) },
             appearsOn = a.list("relatedContent.appearsOn.items").mapNotNull(::release),
             related = a.list("relatedContent.relatedArtists.items").mapNotNull(::artist),
+            featuring = a.list("relatedContent.featuringV2.items").mapNotNull { row ->
+                playlist(row.at("data") ?: row)
+            },
+            artistPlaylists = a.list("profile.playlistsV2.items").mapNotNull { row ->
+                playlist(row.at("data") ?: row)
+            }.ifEmpty {
+                a.list("relatedContent.discoveredOnV2.items").mapNotNull { row ->
+                    playlist(row.at("data") ?: row)
+                }
+            },
         )
     }
 

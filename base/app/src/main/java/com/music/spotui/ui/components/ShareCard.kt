@@ -225,7 +225,7 @@ object ShareCard {
         val titlePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
             textSize = 48f
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            typeface = appTypeface(context, 700)
         }
         val titleLayout = StaticLayout.Builder.obtain(title, 0, title.length, titlePaint, textW)
             .setMaxLines(2).setEllipsize(TextUtils.TruncateAt.END).build()
@@ -233,6 +233,7 @@ object ShareCard {
         val artistPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.rgb(184, 184, 184)
             textSize = 36f
+            typeface = appTypeface(context, 400)
         }
         val artistLayout = StaticLayout.Builder.obtain(artist, 0, artist.length, artistPaint, textW)
             .setMaxLines(2).setEllipsize(TextUtils.TruncateAt.END).build()
@@ -289,7 +290,7 @@ object ShareCard {
         val headTitlePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
             textSize = 38f
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            typeface = appTypeface(context, 700)
         }
         val headTitleLayout = StaticLayout.Builder.obtain(title, 0, title.length, headTitlePaint, metaW)
             .setMaxLines(1).setEllipsize(TextUtils.TruncateAt.END).build()
@@ -297,6 +298,7 @@ object ShareCard {
         val headSubPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.argb(210, 255, 255, 255)
             textSize = 32f
+            typeface = appTypeface(context, 400)
         }
         val headSubLayout = StaticLayout.Builder.obtain(headSub, 0, headSub.length, headSubPaint, metaW)
             .setMaxLines(1).setEllipsize(TextUtils.TruncateAt.END).build()
@@ -321,7 +323,7 @@ object ShareCard {
         val lyricPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
             textSize = lyricSize
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            typeface = appTypeface(context, 700)
         }
         val textW = (W - pad * 2).toInt()
         var lyricLayout = StaticLayout.Builder.obtain(joined, 0, joined.length, lyricPaint, textW)
@@ -382,7 +384,7 @@ object ShareCard {
         val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
             textSize = heightPx * 0.78f
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            typeface = appTypeface(context, 700)
         }
         val fm = textPaint.fontMetrics
         val baseline = y + heightPx / 2f - (fm.ascent + fm.descent) / 2f

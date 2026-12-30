@@ -59,6 +59,12 @@ object RadioPlayer {
         return true
     }
 
+    /** Reconnects the currently active Live Radio station straight to its live edge. */
+    fun seekToLive() {
+        val station = current() ?: return
+        play(station)
+    }
+
     /** Starts [station]: LocalPlayer.play pauses Spotify / whatever else was playing on its own. */
     fun play(station: RadioStation) {
         // A favorite saved before a stream was checked, say: never handed to a player that would fail on it.

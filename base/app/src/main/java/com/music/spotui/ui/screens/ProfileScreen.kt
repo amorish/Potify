@@ -31,6 +31,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.DropdownMenu
@@ -252,12 +253,16 @@ fun ProfileScreen(navController: NavController, userId: String, userName: String
                             .padding(start = 16.dp, end = 16.dp, top = 18.dp, bottom = 14.dp),
                     ) {
                         if (me) {
-                            ProfilePillButton(stringResource(R.string.stats_listening_stats)) {
-                                navController.navigate(Routes.Recap.route)
-                            }
-                            ProfilePillButton(stringResource(R.string.extensions_title)) {
-                                navController.navigate(Routes.Extensions.route)
-                            }
+                            Icon(
+                                Icons.Outlined.Extension,
+                                stringResource(R.string.settings_sources_tab),
+                                tint = AppText.copy(alpha = 0.85f),
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .pressable(0.95f) { navController.navigate("${Routes.Settings.route}?tab=sources") }
+                                    .padding(8.dp)
+                                    .size(22.dp),
+                            )
                             Icon(
                                 Icons.Outlined.Settings,
                                 stringResource(R.string.settings_title),

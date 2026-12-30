@@ -49,6 +49,7 @@ data class Artist(
     val followers: Long? = null,
     val monthlyListeners: Long? = null,
     val verified: Boolean = false,
+    val worldRank: Int? = null,
 )
 
 data class Playlist(
@@ -175,6 +176,8 @@ data class ArtistPage(
     val popularReleases: List<Album>,
     val appearsOn: List<Album>,
     val related: List<Artist>,
+    val featuring: List<Playlist> = emptyList(),
+    val artistPlaylists: List<Playlist> = emptyList(),
 )
 
 /** A Blend invitation just made: [link] is what to send, [id] what the link carries. */

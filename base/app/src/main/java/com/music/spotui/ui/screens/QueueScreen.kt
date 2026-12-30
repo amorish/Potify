@@ -1,5 +1,7 @@
 package com.music.spotui.ui.screens
 
+import com.music.spotui.ui.components.animatedFilterRow
+import com.music.spotui.ui.components.animatedTint
 import com.music.spotui.ui.components.animatedRow
 import com.music.spotui.ui.theme.AppText
 
@@ -129,10 +131,15 @@ fun QueueScreen(navController: NavController) {
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.weight(1f),
             )
+            val surpriseAlpha = androidx.compose.animation.core.animateFloatAsState(
+                targetValue = if (moodBusy) 0.45f else 1f,
+                animationSpec = androidx.compose.animation.core.tween(com.music.spotui.ui.components.Motion.FADE_MS),
+                label = "surpriseBusyAlpha",
+            ).value
             Icon(
                 imageVector = Icons.Rounded.AutoAwesome,
                 contentDescription = stringResource(R.string.queue_surprise_me),
-                tint = AppText,
+                tint = AppText.copy(alpha = surpriseAlpha),
                 modifier = Modifier
                     .size(24.dp)
                     .clickable(
@@ -150,19 +157,27 @@ fun QueueScreen(navController: NavController) {
                         }
                     }
             )
-            if (saveableTrackIds.isNotEmpty()) {
-                Spacer(modifier = Modifier.width(12.dp))
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.PlaylistAdd,
-                    contentDescription = stringResource(R.string.save_queue_as_playlist),
-                    tint = AppText,
-                    modifier = Modifier
-                        .size(26.dp)
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                        ) { saveDialogOpen = true }
-                )
+            androidx.compose.animation.AnimatedVisibility(
+                visible = saveableTrackIds.isNotEmpty(),
+                enter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(180)) +
+                    androidx.compose.animation.expandHorizontally(androidx.compose.animation.core.tween(180)),
+                exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(140)) +
+                    androidx.compose.animation.shrinkHorizontally(androidx.compose.animation.core.tween(140)),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.PlaylistAdd,
+                        contentDescription = stringResource(R.string.save_queue_as_playlist),
+                        tint = AppText,
+                        modifier = Modifier
+                            .size(26.dp)
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                            ) { saveDialogOpen = true }
+                    )
+                }
             }
         }
         com.music.spotui.ui.components.QueueMoodChipStrip(
@@ -205,17 +220,17 @@ fun QueueScreen(navController: NavController) {
             // the ones under it slide up instead of every row after it being drawn anew.
             val keys = queueKeys(queued + upcoming)
             if (queued.isNotEmpty()) {
-                item(key = "heading-queued") { QueueHeader(stringResource(R.string.next_in_queue), animatedRow()) }
+                item(key = "heading-queued") { QueueHeader(stringResource(R.string.next_in_queue), animatedFilterRow()) }
                 itemsIndexed(queued, key = { i, _ -> keys[i] }) { _, item ->
-                    Box(animatedRow()) {
+                    Box(animatedFilterRow()) {
                         SwipeRemove(item) { QueueRow(song = item.song, highlight = false, onClick = { SongPlayer.skipTo(item) }) }
                     }
                 }
             }
             if (upcoming.isNotEmpty()) {
-                item(key = "heading-next") { QueueHeader(q.nextUpLabel.ifBlank { stringResource(R.string.next_up) }, animatedRow()) }
+                item(key = "heading-next") { QueueHeader(q.nextUpLabel.ifBlank { stringResource(R.string.next_up) }, animatedFilterRow()) }
                 itemsIndexed(upcoming, key = { i, _ -> keys[queued.size + i] }) { _, item ->
-                    Box(animatedRow()) {
+                    Box(animatedFilterRow()) {
                         SwipeRemove(item) { QueueRow(song = item.song, highlight = false, onClick = { SongPlayer.skipTo(item) }) }
                     }
                 }
@@ -285,13 +300,21 @@ private fun QueueRow(
     onDragEnd: () -> Unit = {},
     onDragDelta: (Float) -> Unit = {},
 ) {
+    val rowBg = animatedTint(
+        if (isDragging) com.music.spotui.ui.theme.headerTint(Color(0xFF1E1E24), 0f) else com.music.spotui.ui.theme.AppBackground,
+        label = "queueRowBg",
+    )
+    val titleColor = animatedTint(
+        if (highlight) Color(AppPalette.toArgb()) else AppText,
+        label = "queueTitleTint",
+    )
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Start,
         modifier = Modifier
             .fillMaxWidth()
             .graphicsLayer { translationY = dragOffsetY }
-            .background(if (isDragging) com.music.spotui.ui.theme.headerTint(Color(0xFF1E1E24), 0f) else com.music.spotui.ui.theme.AppBackground)
+            .background(rowBg)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
@@ -312,7 +335,7 @@ private fun QueueRow(
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = song.title,
-                color = if (highlight) Color(AppPalette.toArgb()) else AppText,
+                color = titleColor,
                 fontSize = 16.sp,
                 fontWeight = FontWeight.Medium,
                 maxLines = 1,

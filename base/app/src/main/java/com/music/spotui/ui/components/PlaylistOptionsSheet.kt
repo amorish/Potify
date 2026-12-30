@@ -122,6 +122,7 @@ fun PlaylistOptionsSheet(
     var leavingPlaylist by remember { mutableStateOf(false) }
     var stoppingCollab by remember { mutableStateOf(false) }
     var mergingInto by remember { mutableStateOf(false) }
+    var cleaningDuplicates by remember { mutableStateOf(false) }
     LaunchedEffect(page.uri, mine) {
         if (mine) {
             access = runCatching { MyspotiRuntime.api.playlists.access(page.uri) }.getOrNull()
@@ -213,6 +214,9 @@ fun PlaylistOptionsSheet(
                     onAddSongs?.let { add ->
                         add(PinnableMenuItem("add_songs", Icons.Outlined.AddCircleOutline, stringResource(R.string.add_songs_title)) { onDismiss(); add() })
                     }
+                    if (page.tracks.size > 1) {
+                        add(PinnableMenuItem("find_duplicates", Icons.Outlined.Delete, stringResource(R.string.dup_cleaner_menu)) { cleaningDuplicates = true })
+                    }
                     add(PinnableMenuItem("edit_details", Icons.Outlined.Edit, stringResource(R.string.playlist_edit_details)) { editing = true })
                     add(
                         PinnableMenuItem("invite_collab", Icons.Outlined.PersonAdd, stringResource(R.string.playlist_invite_collaborators)) {
@@ -292,6 +296,7 @@ fun PlaylistOptionsSheet(
     }
 
     if (mergingInto) AddCollectionToPlaylistSheet(page.uri, stringResource(R.string.add_playlist_to_playlist)) { mergingInto = false; onDismiss() }
+    if (cleaningDuplicates) DuplicateCleanerSheet(page, onDismiss = { cleaningDuplicates = false }, onRemoved = { onChanged() })
 
     if (editing) EditDetailsDialog(page, onDismiss = { editing = false }) { name, description, cover ->
         editing = false

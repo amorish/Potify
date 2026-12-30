@@ -62,19 +62,23 @@ object UpdateChecker {
      * successful check is less than [INTERVAL_MS] old; a failed one is retried after [RETRY_MS]
      * and never erases the release already known.
      */
+    private val sourceKey: String
+        get() = BuildConfig.UPDATE_REPO.ifBlank { BuildConfig.UPDATE_FALLBACK_URL }
+
     suspend fun check(context: Context, manual: Boolean = false): Release? = withContext(Dispatchers.IO) {
         val repo = BuildConfig.UPDATE_REPO
-        if (repo.isBlank()) return@withContext null
+        val fallback = BuildConfig.UPDATE_FALLBACK_URL
+        if (repo.isBlank() && fallback.isBlank()) return@withContext null
         val prefs = context.getSharedPreferences("updates", Context.MODE_PRIVATE)
         val now = System.currentTimeMillis()
         val firstLaunchCheck = !checkedThisProcess
         if (!firstLaunchCheck &&
-            prefs.getString("source", null) == repo &&
+            prefs.getString("source", null) == sourceKey &&
             (now - prefs.getLong("checked_at", 0L) < INTERVAL_MS || now - prefs.getLong("tried_at", 0L) < RETRY_MS)
         ) {
             return@withContext pending(prefs, manual, context)
         }
-        val fetched = fetch(repo, force = firstLaunchCheck)
+        val fetched = fetchWithFallback(repo, fallback, force = firstLaunchCheck)
         if (fetched is Fetch.Ok) checkedThisProcess = true
         store(prefs, fetched, now)
         pending(prefs, manual, context)
@@ -86,9 +90,10 @@ object UpdateChecker {
      */
     suspend fun refresh(context: Context): Outcome = withContext(Dispatchers.IO) {
         val repo = BuildConfig.UPDATE_REPO
-        if (repo.isBlank()) return@withContext Outcome.UpToDate
+        val fallback = BuildConfig.UPDATE_FALLBACK_URL
+        if (repo.isBlank() && fallback.isBlank()) return@withContext Outcome.UpToDate
         val prefs = context.getSharedPreferences("updates", Context.MODE_PRIVATE)
-        val result = fetch(repo, force = true)
+        val result = fetchWithFallback(repo, fallback, force = true)
         store(prefs, result, System.currentTimeMillis())
         when (result) {
             is Fetch.Err -> Outcome.Failed(result.rateLimited)
@@ -98,10 +103,10 @@ object UpdateChecker {
 
     private fun store(prefs: android.content.SharedPreferences, result: Fetch, now: Long) {
         val e = prefs.edit()
-        if (prefs.getString("source", null) != BuildConfig.UPDATE_REPO) {
+        if (prefs.getString("source", null) != sourceKey) {
             e.remove("version").remove("url").remove("notes").remove("notes_md").remove("apk").remove("apk_size")
                 .remove("published_at").remove("asset_sha256").remove("asset_updated_at").remove("hotfix_rev")
-                .remove("checked_at").putString("source", BuildConfig.UPDATE_REPO)
+                .remove("checked_at").putString("source", sourceKey)
         }
         when (result) {
             // A failure keeps the last answer: "up to date" must not come from a failed request.
@@ -120,18 +125,76 @@ object UpdateChecker {
         e.apply()
     }
 
-    private fun fetch(repo: String, force: Boolean): Fetch = try {
-        val bust = if (force) "&_=${System.currentTimeMillis()}" else ""
-        val url = "https://api.github.com/repos/$repo/releases?per_page=20$bust"
-        val request = Request.Builder().url(url).header("Accept", "application/vnd.github+json")
+    private fun fetchWithFallback(repo: String, fallbackUrl: String, force: Boolean): Fetch {
+        val primary = if (repo.isNotBlank()) {
+            val bust = if (force) "&_=${System.currentTimeMillis()}" else ""
+            fetchUrl("https://api.github.com/repos/$repo/releases?per_page=20$bust", github = true, force = force)
+        } else {
+            Fetch.Err(false)
+        }
+        if (primary is Fetch.Ok) return primary
+        if (fallbackUrl.startsWith("https://")) {
+            val sep = if ('?' in fallbackUrl) "&" else "?"
+            val bust = if (force) "${sep}_=${System.currentTimeMillis()}" else ""
+            val fallback = fetchUrl(fallbackUrl + bust, github = false, force = force)
+            if (fallback is Fetch.Ok) return fallback
+        }
+        return primary
+    }
+
+    private fun fetchUrl(url: String, github: Boolean, force: Boolean): Fetch = try {
+        val accept = if (github) "application/vnd.github+json" else "application/json"
+        val request = Request.Builder().url(url).header("Accept", accept)
             .apply { if (force) { header("Cache-Control", "no-cache, no-store, max-age=0"); header("Pragma", "no-cache") } }.build()
         http.newCall(request).execute().use { r ->
             if (!r.isSuccessful) return@use Fetch.Err(r.code == 429 || (r.code == 403 && r.header("x-ratelimit-remaining") == "0"))
-            val text = r.body.string()
-            val list = org.json.JSONArray(text).let { a -> (0 until a.length()).map { a.getJSONObject(it) } }
-            Fetch.Ok(newest(list))
+            Fetch.Ok(parseReleasePayload(r.body.string()))
         }
     } catch (e: Exception) { Fetch.Err(false) }
+
+    /**
+     * Parses either a GitHub / Forgejo / Codeberg / Gitea releases JSON array OR a static fallback
+     * manifest object (`{ version, pageUrl, apkUrl, notes?, sha256?, size?, hotfixRev?, abis? }`).
+     */
+    internal fun parseReleasePayload(
+        raw: String,
+        beta: Boolean = isBeta,
+        abis: List<String> = deviceAbis,
+        name: String = BuildConfig.APK_NAME,
+    ): Release? {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return null
+        return if (trimmed.startsWith("[")) {
+            val list = org.json.JSONArray(trimmed).let { a -> (0 until a.length()).map { a.getJSONObject(it) } }
+            newest(list, beta = beta, abis = abis, name = name)
+        } else {
+            val obj = JSONObject(trimmed)
+            if (obj.optBoolean("prerelease", false) != beta) return null
+            val version = obj.optString("version").removePrefix("v").trim()
+            if (!isVersionTag(version)) return null
+            val abiMap = obj.optJSONObject("abis")
+            val abiEntry = abiMap?.let { m ->
+                abis.mapNotNull { RELEASE_ABIS[it] }.firstNotNullOfOrNull { key -> m.optJSONObject(key) }
+            }
+            val apkUrl = (abiEntry?.optString("apkUrl") ?: obj.optString("apkUrl")).trim()
+            if (!apkUrl.startsWith("https://")) return null
+            val pageUrl = obj.optString("pageUrl").trim().ifBlank { apkUrl }
+            val rawNotes = obj.optString("notes")
+            val sha = normalizeSha256(abiEntry?.optString("sha256") ?: obj.optString("sha256"))
+            val size = abiEntry?.optLong("size", 0L) ?: obj.optLong("size", 0L)
+            Release(
+                version = version,
+                pageUrl = pageUrl,
+                notes = cleanNotes(rawNotes),
+                notesMarkdown = extractMarkdownNotes(rawNotes),
+                apkUrl = apkUrl,
+                apkSizeBytes = size,
+                publishedAt = obj.optString("publishedAt"),
+                assetSha256 = sha,
+                hotfixRev = obj.optInt("hotfixRev", parseHotfixRev(rawNotes)),
+            )
+        }
+    }
 
     /**
      * The newest release of this app and channel in [releases] (GitHub's list): a stable build takes
@@ -173,7 +236,7 @@ object UpdateChecker {
         manual: Boolean = false,
         context: Context? = null,
     ): Release? {
-        if (prefs.getString("source", null) != BuildConfig.UPDATE_REPO) return null
+        if (prefs.getString("source", null) != sourceKey) return null
         val version = prefs.getString("version", null) ?: return null
         val url = prefs.getString("url", null) ?: return null
         val raw = Release(

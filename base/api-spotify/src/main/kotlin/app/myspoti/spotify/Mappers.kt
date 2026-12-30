@@ -87,7 +87,9 @@ internal fun artist(d: JsonElement?): Artist? {
         images = images(d.list("visuals.avatarImage.sources")),
         followers = d.long("stats.followers"),
         monthlyListeners = d.long("stats.monthlyListeners"),
-        verified = d.bool("profile.verified") ?: false,
+        verified = (d.bool("profile.verified") == true) ||
+            (d.bool("onPlatformReputationTrait.verification.isVerified") == true),
+        worldRank = d.int("stats.worldRank")?.takeIf { it > 0 },
     )
 }
 

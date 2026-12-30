@@ -86,7 +86,9 @@ class VibesPreviewPlayer(private val appContext: Context) {
     private var currentUrl: String? = null
     private var startOffsetMs = 0L
     private var requestedStartMs: Long? = null
+    private var expectedDurationMs = 0L
     private var awaitingInitialSeek = false
+    private var pendingSeekTargetMs = -1L
     private var snippetEndMs = VibesFeedLogic.SNIPPET_MS
     private var muted = false
     private var wantsPlay = false
@@ -98,7 +100,9 @@ class VibesPreviewPlayer(private val appContext: Context) {
     val isWantingPlay: Boolean get() = wantsPlay
     val activeTrackId: String? get() = currentTrackId
     val isFullStream: Boolean get() = fullStream
+    val isReadyAndPlaying: Boolean get() = exo?.isPlaying == true && !awaitingInitialSeek && readyForProgress
     fun currentPositionMs(): Long = exo?.currentPosition?.coerceAtLeast(0L) ?: 0L
+    fun currentElapsedSnippetMs(): Long = exo?.let { (it.currentPosition - startOffsetMs).coerceAtLeast(0L) } ?: 0L
     fun durationMs(): Long = exo?.duration?.takeIf { it > 0L } ?: 0L
 
     private fun ensure(): ExoPlayer = exo ?: ExoPlayer.Builder(appContext)
@@ -115,31 +119,87 @@ class VibesPreviewPlayer(private val appContext: Context) {
         .apply {
             repeatMode = Player.REPEAT_MODE_OFF
             addListener(object : Player.Listener {
+                private fun tryReleaseInitialGate(player: Player) {
+                    if (!awaitingInitialSeek) return
+                    val dur = player.duration.takeIf { it > 0L } ?: expectedDurationMs
+                    if (pendingSeekTargetMs > 0L) {
+                        if (dur in 1L..40_000L) {
+                            // Server served a short ~30s preview despite expectations: restart cleanly from 0.
+                            pendingSeekTargetMs = -1L
+                            startOffsetMs = 0L
+                            snippetEndMs = minOf(dur, VibesFeedLogic.SNIPPET_MS)
+                            fullStream = false
+                            awaitingInitialSeek = false
+                            readyForProgress = true
+                            player.seekTo(0L)
+                            player.playWhenReady = wantsPlay
+                            updateFade()
+                            return
+                        }
+                        if (player.currentPosition < pendingSeekTargetMs - 1_500L) {
+                            // Async HTTP range seek has not landed yet: keep silent & paused (zero 0:00 leak).
+                            player.volume = 0f
+                            player.playWhenReady = false
+                            return
+                        }
+                        startOffsetMs = pendingSeekTargetMs
+                        pendingSeekTargetMs = -1L
+                        snippetEndMs = if (dur > 0L) minOf(dur, startOffsetMs + VibesFeedLogic.SNIPPET_MS) else startOffsetMs + VibesFeedLogic.SNIPPET_MS
+                        awaitingInitialSeek = false
+                        readyForProgress = true
+                        player.playWhenReady = wantsPlay
+                        updateFade()
+                        return
+                    }
+                    val best = if (fullStream && requestedStartMs != null) {
+                        requestedStartMs!!.coerceIn(0L, (dur - 15_000L).coerceAtLeast(0L))
+                    } else if (currentUrl?.let(VibesBestPart::isLikelyShortPreviewUrl) == true) {
+                        0L
+                    } else {
+                        VibesBestPart.chooseBestStartMs(dur, chorusStartMs = requestedStartMs)
+                    }
+                    if (best > 0L && player.currentPosition < best - 1_500L) {
+                        startOffsetMs = best
+                        pendingSeekTargetMs = best
+                        snippetEndMs = if (dur > 0L) minOf(dur, best + VibesFeedLogic.SNIPPET_MS) else best + VibesFeedLogic.SNIPPET_MS
+                        player.volume = 0f
+                        player.playWhenReady = false
+                        player.seekTo(best)
+                        return
+                    }
+                    startOffsetMs = best
+                    snippetEndMs = if (dur > 0L) minOf(dur, best + VibesFeedLogic.SNIPPET_MS) else VibesFeedLogic.SNIPPET_MS
+                    awaitingInitialSeek = false
+                    readyForProgress = true
+                    player.playWhenReady = wantsPlay
+                    updateFade()
+                }
+
+                override fun onPositionDiscontinuity(
+                    oldPosition: Player.PositionInfo,
+                    newPosition: Player.PositionInfo,
+                    reason: Int,
+                ) {
+                    if (awaitingInitialSeek && playbackState == Player.STATE_READY) {
+                        tryReleaseInitialGate(this@apply)
+                        onStateChanged?.invoke(
+                            currentTrackId,
+                            isPlaying && !awaitingInitialSeek && readyForProgress && currentTrackId != null,
+                            (playbackState == Player.STATE_BUFFERING || awaitingInitialSeek) && wantsPlay,
+                        )
+                    }
+                }
+
                 override fun onPlaybackStateChanged(state: Int) {
                     if (state == Player.STATE_READY) {
-                        val dur = duration.takeIf { it > 0L } ?: 0L
-                        fullStream = dur > 40_000L
+                        val dur = duration.takeIf { it > 0L } ?: expectedDurationMs
+                        fullStream = dur > 40_000L && currentUrl?.let(VibesBestPart::isLikelyShortPreviewUrl) != true
                         if (awaitingInitialSeek) {
-                            val best = if (fullStream && requestedStartMs != null) {
-                                requestedStartMs!!.coerceIn(0L, (dur - 15_000L).coerceAtLeast(0L))
-                            } else {
-                                VibesFeedLogic.pickBestStartMs(dur)
-                            }
-                            if (best > 0L) {
-                                startOffsetMs = best
-                                snippetEndMs = minOf(dur, best + VibesFeedLogic.SNIPPET_MS)
-                                awaitingInitialSeek = false
-                                volume = 0f
-                                playWhenReady = false
-                                seekTo(best)
-                                playWhenReady = wantsPlay
+                            tryReleaseInitialGate(this@apply)
+                            if (awaitingInitialSeek) {
+                                onStateChanged?.invoke(currentTrackId, false, wantsPlay)
                                 return
                             }
-                            awaitingInitialSeek = false
-                            snippetEndMs = if (dur > 0L) minOf(dur, VibesFeedLogic.SNIPPET_MS) else VibesFeedLogic.SNIPPET_MS
-                            readyForProgress = true
-                            playWhenReady = wantsPlay
-                            updateFade()
                         } else {
                             if (dur > 0L) snippetEndMs = minOf(dur, startOffsetMs + VibesFeedLogic.SNIPPET_MS)
                             readyForProgress = true
@@ -174,31 +234,50 @@ class VibesPreviewPlayer(private val appContext: Context) {
             })
         }.also { exo = it }
 
-    fun loadAndPlay(trackId: String, url: String, isMuted: Boolean, preferredStartMs: Long? = null) {
+    fun loadAndPlay(
+        trackId: String,
+        url: String,
+        isMuted: Boolean,
+        preferredStartMs: Long? = null,
+        expectedDurationMs: Long = 0L,
+    ) {
         muted = isMuted
         wantsPlay = true
         requestedStartMs = preferredStartMs
+        this.expectedDurationMs = expectedDurationMs.coerceAtLeast(0L)
         if (!isMuted && SongPlayer.isPlaying()) {
             SongPlayer.pause(by = "vibes")
         }
         val p = ensure()
         if (currentTrackId == trackId && currentUrl == url) {
-            p.playWhenReady = true
-            updateFade()
+            if (!awaitingInitialSeek) {
+                p.playWhenReady = true
+                updateFade()
+            }
             return
+        }
+        val likelyPreview = VibesBestPart.isLikelyShortPreviewUrl(url)
+        val plannedStart = when {
+            likelyPreview -> 0L
+            preferredStartMs != null && preferredStartMs > 0L ->
+                if (expectedDurationMs > 40_000L) preferredStartMs.coerceIn(0L, (expectedDurationMs - 15_000L).coerceAtLeast(0L))
+                else preferredStartMs
+            expectedDurationMs > 40_000L -> VibesBestPart.chooseBestStartMs(expectedDurationMs)
+            else -> 0L
         }
         currentTrackId = trackId
         currentUrl = url
-        startOffsetMs = 0L
-        snippetEndMs = VibesFeedLogic.SNIPPET_MS
+        startOffsetMs = plannedStart
+        pendingSeekTargetMs = if (plannedStart > 0L) plannedStart else -1L
+        snippetEndMs = if (expectedDurationMs > 0L) minOf(expectedDurationMs, plannedStart + VibesFeedLogic.SNIPPET_MS) else plannedStart + VibesFeedLogic.SNIPPET_MS
         awaitingInitialSeek = true
         readyForProgress = false
-        fullStream = false
-        // Hold silent & paused until STATE_READY lands and initial seek completes (zero 0:00 intro leak!).
+        fullStream = !likelyPreview && (expectedDurationMs > 40_000L || plannedStart > 0L)
+        // Open stream directly at plannedStart via HTTP Range request and stay muted/paused until confirmed (zero 0:00 leak).
         p.volume = 0f
         p.playWhenReady = false
         onStateChanged?.invoke(trackId, false, true)
-        p.setMediaItem(MediaItem.fromUri(url))
+        p.setMediaItem(MediaItem.fromUri(url), plannedStart)
         p.prepare()
     }
 
@@ -267,6 +346,8 @@ class VibesPreviewPlayer(private val appContext: Context) {
         currentTrackId = null
         currentUrl = null
         requestedStartMs = null
+        expectedDurationMs = 0L
+        pendingSeekTargetMs = -1L
         awaitingInitialSeek = false
         onStateChanged?.invoke(null, false, false)
     }
@@ -326,6 +407,7 @@ class VibesVideoController(private val appContext: Context) {
     }
     private var startOffsetMs = 0L
     private var requestedStartMs: Long? = null
+    private var pendingSeekTargetMs = -1L
     private var awaitingInitialSeek = false
     private var snippetEndMs = VibesFeedLogic.SNIPPET_MS
     private var muted = false
@@ -375,24 +457,79 @@ class VibesVideoController(private val appContext: Context) {
                     }
                 }
 
+                private fun tryReleaseVideoGate(player: Player) {
+                    if (pendingSeekApplied) return
+                    val dur = player.duration.takeIf { it > 0L } ?: 0L
+                    if (pendingSeekTargetMs > 0L) {
+                        if (dur in 1L..40_000L) {
+                            pendingSeekTargetMs = -1L
+                            startOffsetMs = 0L
+                            snippetEndMs = minOf(dur, VibesFeedLogic.SNIPPET_MS)
+                            pendingSeekApplied = true
+                            player.seekTo(0L)
+                            player.playWhenReady = wantsPlay
+                            updateFade()
+                            return
+                        }
+                        if (player.currentPosition < pendingSeekTargetMs - 1_500L) {
+                            player.volume = 0f
+                            player.playWhenReady = false
+                            return
+                        }
+                        startOffsetMs = pendingSeekTargetMs
+                        pendingSeekTargetMs = -1L
+                        snippetEndMs = if (dur > 0L) minOf(dur, startOffsetMs + VibesFeedLogic.SNIPPET_MS) else startOffsetMs + VibesFeedLogic.SNIPPET_MS
+                        pendingSeekApplied = true
+                        player.playWhenReady = wantsPlay
+                        updateFade()
+                        return
+                    }
+                    val best = requestedStartMs?.takeIf { it > 0L }?.let {
+                        if (dur > 0L) it.coerceIn(0L, (dur - 15_000L).coerceAtLeast(0L)) else it
+                    } ?: VibesBestPart.chooseBestStartMs(dur)
+                    if (best > 0L && player.currentPosition < best - 1_500L) {
+                        startOffsetMs = best
+                        pendingSeekTargetMs = best
+                        snippetEndMs = if (dur > 0L) minOf(dur, best + VibesFeedLogic.SNIPPET_MS) else best + VibesFeedLogic.SNIPPET_MS
+                        player.volume = 0f
+                        player.playWhenReady = false
+                        player.seekTo(best)
+                        return
+                    }
+                    startOffsetMs = best
+                    snippetEndMs = if (dur > 0L) minOf(dur, best + VibesFeedLogic.SNIPPET_MS) else best + VibesFeedLogic.SNIPPET_MS
+                    pendingSeekApplied = true
+                    player.playWhenReady = wantsPlay
+                    updateFade()
+                }
+
+                override fun onPositionDiscontinuity(
+                    oldPosition: Player.PositionInfo,
+                    newPosition: Player.PositionInfo,
+                    reason: Int,
+                ) {
+                    if (!pendingSeekApplied && playbackState == Player.STATE_READY) {
+                        tryReleaseVideoGate(this@apply)
+                        onStateChanged?.invoke(
+                            activeTrackId,
+                            isPlaying && pendingSeekApplied && activeTrackId != null,
+                            (playbackState == Player.STATE_BUFFERING || !pendingSeekApplied) && wantsPlay,
+                        )
+                    }
+                }
+
                 override fun onPlaybackStateChanged(state: Int) {
                     if (state == Player.STATE_READY) {
                         if (!pendingSeekApplied) {
-                            val dur = duration.takeIf { it > 0L } ?: 0L
-                            val best = VibesFeedLogic.pickBestStartMs(dur)
-                            startOffsetMs = best
-                            snippetEndMs = if (dur > 0L) minOf(dur, best + VibesFeedLogic.SNIPPET_MS) else best + VibesFeedLogic.SNIPPET_MS
-                            pendingSeekApplied = true
-                            if (best > 0L) {
-                                volume = 0f
-                                playWhenReady = false
-                                seekTo(best)
-                                playWhenReady = wantsPlay
+                            tryReleaseVideoGate(this@apply)
+                            if (!pendingSeekApplied) {
+                                onStateChanged?.invoke(activeTrackId, false, wantsPlay)
                                 return
                             }
+                        } else {
+                            if (playWhenReady != wantsPlay) playWhenReady = wantsPlay
+                            updateFade()
                         }
-                        if (playWhenReady != wantsPlay) playWhenReady = wantsPlay
-                        updateFade()
                     } else if (state == Player.STATE_ENDED && wantsPlay) {
                         seekTo(startOffsetMs)
                         playWhenReady = true
@@ -463,7 +600,14 @@ class VibesVideoController(private val appContext: Context) {
         }
     }
 
-    fun play(source: VibeVideoSource, view: TextureView, isMuted: Boolean, autoPlay: Boolean = true) {
+    fun play(
+        source: VibeVideoSource,
+        view: TextureView,
+        isMuted: Boolean,
+        autoPlay: Boolean = true,
+        resumeAtMs: Long? = null,
+        resumeElapsedMs: Long = 0L,
+    ) {
         muted = isMuted
         val p = ensure()
         if (attachedView !== view) {
@@ -483,9 +627,24 @@ class VibesVideoController(private val appContext: Context) {
             if (autoPlay && !isMuted && SongPlayer.isPlaying()) {
                 SongPlayer.pause(by = "vibes")
             }
+            val durMs = source.durationSec * 1_000L
+            val baseBest = source.preferredStartMs?.takeIf { it > 0L }?.let {
+                if (durMs > 0L) it.coerceIn(0L, (durMs - 15_000L).coerceAtLeast(0L)) else it
+            } ?: VibesBestPart.chooseBestStartMs(durMs)
+            // When audio already started playing before video finished loading, continue seamlessly from its exact position.
+            val plannedStart = when {
+                resumeAtMs != null && resumeAtMs > 0L ->
+                    if (durMs > 0L) resumeAtMs.coerceIn(0L, (durMs - 5_000L).coerceAtLeast(0L)) else resumeAtMs
+                resumeElapsedMs > 0L ->
+                    if (durMs > 0L) (baseBest + resumeElapsedMs).coerceIn(0L, (durMs - 5_000L).coerceAtLeast(0L)) else baseBest + resumeElapsedMs
+                else -> baseBest
+            }
+            val progressAnchor = (plannedStart - resumeElapsedMs.coerceAtLeast(0L)).coerceAtLeast(0L)
             activeTrackId = source.trackId
-            startOffsetMs = 0L
-            snippetEndMs = VibesFeedLogic.SNIPPET_MS
+            requestedStartMs = source.preferredStartMs
+            startOffsetMs = progressAnchor
+            pendingSeekTargetMs = if (plannedStart > 0L) plannedStart else -1L
+            snippetEndMs = if (durMs > 0L) minOf(durMs, progressAnchor + VibesFeedLogic.SNIPPET_MS) else progressAnchor + VibesFeedLogic.SNIPPET_MS
             pendingSeekApplied = false
             p.volume = 0f
             val mediaSource = if (source.isMuxed || source.audioStream == null) {
@@ -495,8 +654,8 @@ class VibesVideoController(private val appContext: Context) {
                 val aSrc = buildAudioStreamSource(source.audioStream, source.durationSec)
                 MergingMediaSource(true, vSrc, aSrc)
             }
-            p.setMediaSource(mediaSource)
-            // Keep paused & silent until STATE_READY seeks directly to the best part (no 0:00 intro leak).
+            // Start DASH/progressive range request directly at the best part; stay muted/paused until confirmed.
+            p.setMediaSource(mediaSource, plannedStart)
             p.playWhenReady = false
             onStateChanged?.invoke(source.trackId, false, autoPlay)
             p.prepare()
@@ -588,6 +747,8 @@ class VibesVideoController(private val appContext: Context) {
         lastVideoW = 0
         lastVideoH = 0
         pendingSeekApplied = false
+        requestedStartMs = null
+        pendingSeekTargetMs = -1L
         onStateChanged?.invoke(null, false, false)
     }
 

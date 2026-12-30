@@ -156,4 +156,56 @@ class UpdateCheckerTest {
         assertEquals(null, UpdateChecker.resolveAvailableUpdate(hotfixByMarker, currentVersion = "1.4.4", currentHotfixRev = 2))
         assertEquals(null, UpdateChecker.resolveAvailableUpdate(hotfixByMarker, currentVersion = "1.4.4", allowSameVersionHotfix = false))
     }
+
+    @Test fun parsesForgejoOrGitHubReleasesArrayPayload() {
+        val digest = "a".repeat(64)
+        val raw = """[
+            {"tag_name":"v1.5.0","prerelease":false,"draft":false,"html_url":"https://codeberg.org/u/Potify/releases/tag/v1.5.0",
+             "body":"<!-- hotfix:1 -->\n### What's new\n- Faster playback",
+             "assets":[
+               {"name":"Potify-1.5.0-arm64.apk","browser_download_url":"https://codeberg.org/u/Potify/releases/download/v1.5.0/Potify-1.5.0-arm64.apk","size":12345,"digest":"sha256:$digest"},
+               {"name":"Potify-1.5.0-arm32.apk","browser_download_url":"https://codeberg.org/u/Potify/releases/download/v1.5.0/Potify-1.5.0-arm32.apk","size":11111}
+             ]}
+        ]"""
+        val rel = UpdateChecker.parseReleasePayload(raw, beta = false, abis = arm64, name = "Potify")
+        assertEquals("1.5.0", rel?.version)
+        assertEquals("https://codeberg.org/u/Potify/releases/download/v1.5.0/Potify-1.5.0-arm64.apk", rel?.apkUrl)
+        assertEquals(digest, rel?.assetSha256)
+        assertEquals(12345L, rel?.apkSizeBytes)
+        assertEquals(1, rel?.hotfixRev)
+    }
+
+    @Test fun parsesStaticFallbackManifestAndRejectsInsecureUrls() {
+        val sha64 = "c".repeat(64)
+        val raw = """{
+            "version":"v1.6.0",
+            "prerelease":false,
+            "pageUrl":"https://mirror.example.org/potify/v1.6.0",
+            "notes":"- Mirror **ok**",
+            "abis":{
+                "arm64":{"apkUrl":"https://mirror.example.org/Potify-1.6.0-arm64.apk","sha256":"sha256:$sha64","size":999},
+                "arm32":{"apkUrl":"https://mirror.example.org/Potify-1.6.0-arm32.apk","sha256":"$sha64","size":888}
+            }
+        }"""
+        val rel = UpdateChecker.parseReleasePayload(raw, beta = false, abis = arm64, name = "Potify")
+        assertEquals("1.6.0", rel?.version)
+        assertEquals("https://mirror.example.org/Potify-1.6.0-arm64.apk", rel?.apkUrl)
+        assertEquals(sha64, rel?.assetSha256)
+        assertEquals(999L, rel?.apkSizeBytes)
+        assertEquals("• Mirror ok", rel?.notes)
+
+        val httpOnly = """{"version":"1.6.0","apkUrl":"http://mirror.example.org/Potify.apk"}"""
+        assertEquals(null, UpdateChecker.parseReleasePayload(httpOnly, beta = false, abis = arm64, name = "Potify"))
+
+        val wrongAbi = UpdateChecker.parseReleasePayload(raw, beta = false, abis = listOf("x86_64"), name = "Potify")
+        assertEquals(null, wrongAbi)
+    }
+
+    @Test fun sha256MatchesEnforcesValidDigestWhenPresent() {
+        val expected = "d".repeat(64)
+        assertTrue(AppUpdater.sha256Matches(expected, "sha256:$expected"))
+        assertTrue(AppUpdater.sha256Matches(expected.uppercase(), expected))
+        assertFalse(AppUpdater.sha256Matches("e".repeat(64), expected))
+        assertTrue(AppUpdater.sha256Matches("anything", ""))
+    }
 }

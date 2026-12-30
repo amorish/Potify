@@ -43,6 +43,7 @@ object ExtensionUpdates {
     private const val MAX_TEXT = 512 * 1024
     private const val PREFS = "myspoti_prefs"
     private const val KEY_AUTO_UPDATE = "ext_auto_update"
+    private const val KEY_AUTO_TRANSLATE = "ext_auto_translate"
 
     /** Whether daily automatic checks run for installed GitHub extensions (manual checks always run). */
     var autoUpdate by mutableStateOf(
@@ -53,6 +54,17 @@ object ExtensionUpdates {
     fun setAutoUpdate(context: android.content.Context, on: Boolean) {
         autoUpdate = on
         context.getSharedPreferences(PREFS, 0).edit().putBoolean(KEY_AUTO_UPDATE, on).apply()
+    }
+
+    /** Whether non-English extension descriptions, changelogs, and action notes auto-translate. */
+    var autoTranslate by mutableStateOf(
+        com.music.spotui.di.Graph.app.getSharedPreferences(PREFS, 0).getBoolean(KEY_AUTO_TRANSLATE, true),
+    )
+        private set
+
+    fun setAutoTranslate(context: android.content.Context, on: Boolean) {
+        autoTranslate = on
+        context.getSharedPreferences(PREFS, 0).edit().putBoolean(KEY_AUTO_TRANSLATE, on).apply()
     }
 
     /** A package downloaded and read, with where it came from on GitHub (null: not from GitHub). */
@@ -150,17 +162,32 @@ object ExtensionUpdates {
         if (at == null) latestTag(repo).let { (t, r) -> at = t; isTag = t != null; movedTo = r }
         var asset = false
         var answer: Answer? = null
+        var raw: ByteArray? = null
+        var zip: ByteArray? = null
         if (isTag && at != null) {
-            answer = repo.releaseAsset(at!!)?.let { get(it, GitHub.MAX_ARCHIVE) }?.takeIf { it.status in 200..299 }
-            asset = answer != null
+            val candidate = repo.releaseAsset(at)?.let { runCatching { get(it, GitHub.MAX_ARCHIVE) }.getOrNull() }
+            val cBody = candidate?.body
+            if (candidate != null && candidate.status in 200..299 && cBody != null && looksLikeZip(cBody) && !isLoginRedirect(candidate.finalUrl)) {
+                val packed = runCatching { Archive.toPackage(cBody) }.getOrNull()
+                if (packed != null) {
+                    answer = candidate
+                    raw = cBody
+                    zip = packed
+                    asset = true
+                }
+            }
         }
-        if (answer == null) {
-            answer = get(repo.archive(at ?: concrete(repo, GitHubRepo.HEAD), isTag), GitHub.MAX_ARCHIVE)
-            if (answer.status == 404) throw SourceGone()
-            if (answer.status !in 200..299) throw ExtensionException("${repo.host.label} answered ${answer.status}")
+        if (answer == null || raw == null || zip == null) {
+            val arch = get(repo.archive(at ?: concrete(repo, GitHubRepo.HEAD), isTag), GitHub.MAX_ARCHIVE)
+            if (arch.status == 404) throw SourceGone()
+            if (isLoginRedirect(arch.finalUrl)) throw ExtensionException("${repo.host.label} repository is private or unavailable")
+            if (arch.status !in 200..299) throw ExtensionException("${repo.host.label} answered ${arch.status}")
+            val body = arch.body ?: throw ExtensionException("${repo.host.label} sent nothing")
+            if (!looksLikeZip(body)) throw ExtensionException("${repo.host.label} did not return a zip archive")
+            answer = arch
+            raw = body
+            zip = Archive.toPackage(body)
         }
-        val raw = answer.body ?: throw ExtensionException("${repo.host.label} sent nothing")
-        val zip = Archive.toPackage(raw)
         if (expectSha != null && ExtensionPackage.sha256(raw) != expectSha.lowercase() && ExtensionPackage.sha256(zip) != expectSha.lowercase())
             throw ExtensionException("the package is not the one the store lists (sha256 differs)")
         val pkg = ExtensionPackage.read(zip)
@@ -168,6 +195,12 @@ object ExtensionUpdates {
         val ids = identity(GitHubRepo.parse(from) ?: repo)
         Fetched(zip, pkg, Origin(from, at ?: GitHubRepo.HEAD, isTag, commit = if (asset) null else Archive.commit(raw), asset = asset, repoId = ids?.repo, ownerId = ids?.owner))
     }
+
+    private fun isLoginRedirect(url: String?): Boolean =
+        url != null && (url.contains("/users/sign_in") || url.contains("/login"))
+
+    private fun looksLikeZip(bytes: ByteArray): Boolean =
+        bytes.size >= 4 && bytes[0] == 0x50.toByte() && bytes[1] == 0x4b.toByte()
 
     // ── Updates ──
 

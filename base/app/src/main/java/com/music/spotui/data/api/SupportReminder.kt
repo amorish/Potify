@@ -19,7 +19,7 @@ import com.music.spotui.ui.theme.AppBackground
  * sold): it unlocks cosmetic thank-yous only (accent colour, app icon, badge).
  */
 object SupportReminder {
-    const val URL = "https://ko-fi.com/myspoti"
+    const val URL = "https://buymeacoffee.com/amorish"
     /** GitHub Sponsors, the other way to give (monthly or once). */
     const val SPONSORS_URL = "https://github.com/sponsors/kota-zo"
     const val FIRST_AFTER_MS = 24L * 3_600_000

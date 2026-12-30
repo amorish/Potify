@@ -28,8 +28,8 @@ class CastChannel(
     private val onMessage: (CastMessage, JSONObject) -> Unit,
     private val onClosed: (Throwable?) -> Unit,
 ) {
-    /** The id Myspoti speaks under on this connection. */
-    val sender = "sender-myspoti-" + Integer.toHexString(java.security.SecureRandom().nextInt())
+    /** The id Potify speaks under on this connection. */
+    val sender = "sender-potify-" + Integer.toHexString(java.security.SecureRandom().nextInt())
     private lateinit var socket: SSLSocket
     private lateinit var out: BufferedOutputStream
     @Volatile private var closed = false

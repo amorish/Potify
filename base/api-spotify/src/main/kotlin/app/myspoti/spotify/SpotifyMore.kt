@@ -153,14 +153,24 @@ class SpotifyHome(private val gql: Gql) : Home {
     }
 
     override suspend fun categories(): List<Category> =
+        categorySections().flatMap { it.items }
+
+    override suspend fun categorySections(): List<app.myspoti.api.BrowseCategorySection> =
         gql.query("browseAll", vars(
             "pagePagination" to mapOf("offset" to 0, "limit" to 10),
             "sectionPagination" to mapOf("offset" to 0, "limit" to 99),
             "browseEndUserIntegration" to "INTEGRATION_WEB_PLAYER",
-        )).list("data.browseStart.sections.items").flatMap { it.list("sectionItems.items") }.mapNotNull { item ->
-            val c = item.obj("content.data.data.cardRepresentation") ?: item.obj("content.data.cardRepresentation") ?: return@mapNotNull null
-            val uri = item.str("uri") ?: return@mapNotNull null
-            Category(uri, c.str("title.transformedLabel") ?: "", images(c.list("artwork.sources")), c.str("backgroundColor.hex"))
+        )).list("data.browseStart.sections.items").mapNotNull { sec ->
+            val items = sec.list("sectionItems.items").mapNotNull { item ->
+                val c = item.obj("content.data.data.cardRepresentation") ?: item.obj("content.data.cardRepresentation") ?: return@mapNotNull null
+                val uri = item.str("uri") ?: return@mapNotNull null
+                Category(uri, c.str("title.transformedLabel") ?: "", images(c.list("artwork.sources")), c.str("backgroundColor.hex"))
+            }
+            if (items.isEmpty()) null
+            else app.myspoti.api.BrowseCategorySection(
+                title = sec.str("data.title.transformedLabel") ?: sec.str("data.title.text"),
+                items = items,
+            )
         }
 
     override suspend fun whatsNew(offset: Int, limit: Int): Page<app.myspoti.api.Album> {
@@ -592,12 +602,33 @@ class SpotifyTrackExtras(private val gql: Gql, private val bridge: Bridge, priva
     }
 
     override suspend fun credits(trackUri: Uri): Credits {
-        val contributors = gql.query("queryTrackCreditsGroupedModal", vars("trackUri" to trackUri))
-            .list("data.trackUnion.creditsTrait.contributors.items")
-        val roles = contributors.groupBy { it.str("role") ?: it.str("roleGroup.name") ?: "" }.map { (role, people) ->
-            CreditRole(role, people.map { ArtistRef(it.str("uri") ?: "", it.str("name") ?: "") })
+        val root = gql.query("queryTrackCreditsGroupedModal", vars("trackUri" to trackUri))
+        val trait = root.at("data.trackUnion.creditsTrait")
+        val contributors = trait?.list("contributors.items").orEmpty()
+        val roles = contributors.groupBy {
+            (it.str("role") ?: "") to (it.str("roleGroup.name") ?: "")
+        }.map { (key, people) ->
+            val (role, group) = key
+            CreditRole(
+                role = role.ifBlank { group },
+                artists = people.map { ArtistRef(it.str("uri") ?: "", it.str("name") ?: "") },
+                group = group.takeIf { it.isNotBlank() },
+            )
         }
-        return Credits(roles)
+        val sources = buildList {
+            trait?.list("sources.items").orEmpty().forEach { s ->
+                s.str("name")?.trim()?.takeIf { it.isNotEmpty() }?.let(::add)
+            }
+            trait?.list("sources").orEmpty().forEach { s ->
+                (s as? JsonPrimitive)?.content?.trim()?.takeIf { it.isNotEmpty() }?.let(::add)
+                    ?: s.str("name")?.trim()?.takeIf { it.isNotEmpty() }?.let(::add)
+            }
+            root.str("data.trackUnion.albumOfTrack.label")?.trim()?.takeIf { it.isNotEmpty() }?.let(::add)
+            root.list("data.trackUnion.albumOfTrack.copyright.items").forEach { c ->
+                c.str("text")?.trim()?.takeIf { it.isNotEmpty() }?.let(::add)
+            }
+        }.distinct()
+        return Credits(roles, sources)
     }
 
     override suspend fun radio(seedUri: Uri): Uri? =

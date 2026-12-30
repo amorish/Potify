@@ -265,13 +265,26 @@ fun EqualizerScreen(navController: NavController) {
             }
 
             // Preset list cleanly stacked underneath just like Spotify.
+            val rowAlpha = androidx.compose.animation.core.animateFloatAsState(
+                targetValue = if (pref.enabled) 1f else 0.55f,
+                animationSpec = androidx.compose.animation.core.tween(com.music.spotui.ui.components.Motion.FADE_MS),
+                label = "eqRowAlpha",
+            ).value
             presets.forEach { preset ->
                 val selected = pref.preset == preset
+                val textColor = com.music.spotui.ui.components.animatedTint(
+                    if (selected && pref.enabled) AppAccent else AppText,
+                    label = "eqPresetText",
+                )
+                val checkTint = com.music.spotui.ui.components.animatedTint(
+                    if (pref.enabled) AppAccent else AppMuted,
+                    label = "eqPresetCheck",
+                )
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .alpha(if (pref.enabled) 1f else 0.55f)
+                        .alpha(rowAlpha)
                         .clickable {
                             pref.setPreset(ctx, preset)
                             if (!pref.enabled) pref.setEnabled(ctx, true)
@@ -280,22 +293,34 @@ fun EqualizerScreen(navController: NavController) {
                 ) {
                     Text(
                         stringResource(eqPresetLabel(preset)),
-                        color = if (selected && pref.enabled) AppAccent else AppText,
+                        color = textColor,
                         fontSize = 16.sp,
                         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                         modifier = Modifier.weight(1f),
                     )
-                    if (selected) {
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = selected,
+                        enter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(150)) +
+                            androidx.compose.animation.scaleIn(androidx.compose.animation.core.tween(150), initialScale = 0.7f),
+                        exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(120)) +
+                            androidx.compose.animation.scaleOut(androidx.compose.animation.core.tween(120), targetScale = 0.7f),
+                    ) {
                         Icon(
                             Icons.Default.Check,
                             contentDescription = null,
-                            tint = if (pref.enabled) AppAccent else AppMuted,
+                            tint = checkTint,
                             modifier = Modifier.size(20.dp),
                         )
                     }
                 }
             }
-            if (pref.preset == EqPreset.CUSTOM) {
+            androidx.compose.animation.AnimatedVisibility(
+                visible = pref.preset == EqPreset.CUSTOM,
+                enter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(180)) +
+                    androidx.compose.animation.expandVertically(androidx.compose.animation.core.tween(180)),
+                exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(140)) +
+                    androidx.compose.animation.shrinkVertically(androidx.compose.animation.core.tween(140)),
+            ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
@@ -416,7 +441,11 @@ private fun EqCurveGraph(
         ).value
     }
 
-    val accent = if (enabled) AppAccent else Color(0xFF6B6B6B)
+    val accent = com.music.spotui.ui.components.animatedTint(
+        if (enabled) AppAccent else Color(0xFF6B6B6B),
+        durationMs = 200,
+        label = "eqCurveAccent",
+    )
     Column(modifier) {
         Box(
             modifier = Modifier
@@ -640,13 +669,21 @@ private fun <T> Chips(items: List<T>, selected: (T) -> Boolean, label: @Composab
     ) {
         for (item in items) {
             val on = selected(item)
+            val fg = com.music.spotui.ui.components.animatedTint(
+                if (on) Color.Black else if (enabled) AppText else AppMuted,
+                label = "eqChipFg",
+            )
+            val bg = com.music.spotui.ui.components.animatedTint(
+                if (on && enabled) AppAccent else if (on) AppMuted else tone(0xFF2A2A2A),
+                label = "eqChipBg",
+            )
             Text(
                 label(item),
-                color = if (on) Color.Black else if (enabled) AppText else AppMuted,
+                color = fg,
                 fontSize = 14.sp,
                 modifier = Modifier
                     .clip(RoundedCornerShape(50))
-                    .background(if (on && enabled) AppAccent else if (on) AppMuted else tone(0xFF2A2A2A))
+                    .background(bg)
                     .clickable(enabled = enabled) { onPick(item) }
                     .padding(horizontal = 14.dp, vertical = 8.dp),
             )

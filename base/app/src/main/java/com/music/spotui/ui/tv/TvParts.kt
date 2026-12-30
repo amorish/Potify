@@ -1,29 +1,15 @@
-/*
- * Adapted from Apple Music TV (https://github.com/JObersi10/apple-music-tv), GPL-3.0,
- * android/app/src/main/java/com/applemusicktv/ui/components/TopNavBar.kt, AlbumCard.kt,
- * SpotlightCards.kt (GradientCard) and Skeleton.kt at 7e5c594.
- * Modified for Myspoti, 2026-11.
- *
- * Changes: built on Compose foundation instead of androidx.tv (no new library on weak TVs): the
- * focus scale, white halo and hairline border of tv-material's Card are drawn by hand. Myspoti's
- * accent, Material icons (no SF Symbols), Glide for the covers, no motion artwork, no beat-reactive
- * bars, no settings tab.
- */
-// Parts adapted from Android's Jetcaster sample (https://github.com/android/compose-samples), Copyright 2024 The Android Open Source Project, Apache License 2.0.
-// Parts adapted from Android's JetStream sample (https://github.com/android/tv-samples), Copyright 2023 Google LLC, Apache License 2.0.
+/* SPDX-License-Identifier: GPL-3.0-only */
 package com.music.spotui.ui.tv
 
-import android.os.Build
-import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -32,103 +18,101 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onKeyEvent
-import androidx.compose.ui.input.key.type
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInParent
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import app.myspoti.engine.R
 import com.bumptech.glide.integration.compose.ExperimentalGlideComposeApi
 import com.bumptech.glide.integration.compose.GlideImage
+import com.music.spotui.data.api.ProfileCache
+import com.music.spotui.data.preferences.VibesNavPref
+import com.music.spotui.di.SongPlayer
+import com.music.spotui.ui.theme.AppSans
 import kotlinx.coroutines.delay
 
-internal val TvBg = Color(0xFF000000)
-internal val TvAccent = Color(0xFFFF2D78)
-internal val TvTitle = Color(0xFFF2F2F5)
-internal val TvSubtle = Color(0xFF8A8A8E)
+/** Primary TV destinations matching Spotify TV + Potify's Clips (BETA) and Settings. */
+internal enum class TvTab { Home, Clips, Search, Library, Radio, NowPlaying, Settings, Extensions }
 
-/** The tabs of the floating bar, in their order. */
-internal enum class TvTab { Home, Library, Search, Extensions, NowPlaying, Settings }
+/** Applies a crisp focus border ONLY when [visible] (avoids Compose's 1 px hairline on `0.dp`). */
+internal fun Modifier.tvConditionalBorder(
+    visible: Boolean,
+    shape: Shape,
+    width: Dp = TvFocusBorder,
+    color: Color = Color.White,
+): Modifier = if (visible) this.border(width, color, shape) else this
 
-/**
- * How a focused card looks, as tv-material's Card and JetStream's MovieCard draw it: a soft scale, a
- * white glow around it and JetStream's 3 dp light border. [focused] is read by the caller, so the
- * focus can sit on a larger element (a card and its title) while only the picture moves.
- */
+/** Lightweight crisp focus look (2 dp white outline + gentle scale, zero multi-rect halo overdraw). */
 @Composable
-internal fun Modifier.tvFocusLook(focused: Boolean, shape: RoundedCornerShape, corner: Dp, focusedScale: Float = 1.06f): Modifier {
-    val f by animateFloatAsState(if (focused) 1f else 0f, tween(150), label = "cardFocus")
+internal fun Modifier.tvFocusLook(
+    focused: Boolean,
+    shape: Shape,
+    @Suppress("UNUSED_PARAMETER") corner: Dp = TvSpace.coverCorner,
+    focusedScale: Float = 1.04f,
+): Modifier {
+    val f by animateFloatAsState(if (focused) 1f else 0f, tween(130), label = "cardFocus")
     return this
-        .graphicsLayer { val s = 1f + (focusedScale - 1f) * f; scaleX = s; scaleY = s }
-        .drawBehind {
-            if (f <= 0f) return@drawBehind
-            // A glow of 20 dp: four widening rounded rects, fading out.
-            val glow = 20.dp.toPx()
-            for (i in 1..4) {
-                val g = glow * i / 4f
-                drawRoundRect(
-                    Color.White.copy(alpha = 0.06f * f * (5 - i) / 4f),
-                    topLeft = Offset(-g, -g), size = Size(size.width + 2 * g, size.height + 2 * g),
-                    cornerRadius = CornerRadius(corner.toPx() + g),
-                )
-            }
+        .graphicsLayer {
+            val s = 1f + (focusedScale - 1f) * f
+            scaleX = s; scaleY = s
         }
-        .border(TvFocusBorder, TvOnSurface.copy(alpha = f), shape)
+        .tvConditionalBorder(f > 0.01f, shape, TvFocusBorder, Color.White.copy(alpha = f))
 }
 
-/** A focusable card: [tvFocusLook] on the element that takes the focus. [onFocus] hears the focus too. */
+/** Focusable card surface with crisp border and gentle scale. */
 @Composable
 internal fun Modifier.tvCard(
     shape: RoundedCornerShape,
-    corner: Dp,
-    focusedScale: Float = 1.06f,
+    corner: Dp = TvSpace.coverCorner,
+    focusedScale: Float = 1.04f,
     onFocus: (Boolean) -> Unit = {},
     onClick: () -> Unit,
 ): Modifier {
@@ -140,18 +124,18 @@ internal fun Modifier.tvCard(
         .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClick)
 }
 
-/** A focusable round or pill control with a light fill when focused. */
+/** Focusable pill or round button with clean highlight fill. */
 @Composable
 internal fun Modifier.tvPill(
     shape: RoundedCornerShape = RoundedCornerShape(50),
     base: Color = Color.Transparent,
     focusedFill: Color = Color(0x33FFFFFF),
-    focusedScale: Float = 1.1f,
+    focusedScale: Float = 1.06f,
     onClick: () -> Unit,
 ): Modifier {
     var focused by remember { mutableStateOf(false) }
-    val scale by animateFloatAsState(if (focused) focusedScale else 1f, tween(150), label = "pillScale")
-    val fill by animateColorAsState(if (focused) focusedFill else base, tween(150), label = "pillFill")
+    val scale by animateFloatAsState(if (focused) focusedScale else 1f, tween(130), label = "pillScale")
+    val fill by animateColorAsState(if (focused) focusedFill else base, tween(130), label = "pillFill")
     return this
         .graphicsLayer { scaleX = scale; scaleY = scale }
         .clip(shape)
@@ -160,57 +144,391 @@ internal fun Modifier.tvPill(
         .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClick)
 }
 
-private data class TabBounds(val left: Dp, val width: Dp, val height: Dp)
-
 /**
- * The floating pill of tabs at the top. As JetStream's DashboardTopBar, one pill slides under the
- * tabs: bright under the focused tab while the remote is on the bar, dim under the open tab
- * otherwise (DashboardTopBarItemIndicator).
+ * Spotify-TV-inspired top bar:
+ * - Left: corner mini-player pill (or "Playing from <context>" on Now Playing).
+ * - Center: Home, Clips (BETA), Search, Your Library using mobile Potify's exact icons.
+ * - Right: compact Settings gear icon + circular Profile avatar (no Upgrade pill).
  */
+@OptIn(ExperimentalGlideComposeApi::class)
 @Composable
-internal fun TvTopBar(selected: TvTab, labels: Map<TvTab, String>, onSelect: (TvTab) -> Unit, modifier: Modifier = Modifier) {
+internal fun TvTopBar(
+    selected: TvTab,
+    labels: Map<TvTab, String>,
+    onSelect: (TvTab) -> Unit,
+    modifier: Modifier = Modifier,
+    miniTitle: String = "",
+    miniSubtitle: String = "",
+    miniCoverUrl: String = "",
+    miniPlaying: Boolean = false,
+    miniContextLabel: String = "",
+    onToggleMiniPlay: (() -> Unit)? = null,
+    onOpenAccount: () -> Unit = {},
+) {
+    val showClips = VibesNavPref.shown
+    val navTabs = remember(showClips) {
+        buildList {
+            add(TvTab.Home)
+            if (showClips) add(TvTab.Clips)
+            add(TvTab.Search)
+            add(TvTab.Library)
+            add(TvTab.Radio)
+        }
+    }
     var barFocused by remember { mutableStateOf(false) }
-    var focusedTab by remember { mutableStateOf<TvTab?>(null) }
-    val bounds = remember { mutableStateMapOf<TvTab, TabBounds>() }
-    val density = LocalDensity.current
-    // On Now Playing the bar fades away until the remote reaches it.
-    val alpha by animateFloatAsState(if (selected == TvTab.NowPlaying && !barFocused) 0f else 1f, tween(500), label = "barAlpha")
-    Box(
-        modifier.fillMaxWidth().onFocusChanged { barFocused = it.hasFocus }.graphicsLayer { this.alpha = alpha }.padding(vertical = 14.dp),
-        contentAlignment = Alignment.Center,
+    val barAlpha by animateFloatAsState(
+        if (selected == TvTab.Clips && !barFocused) 0.72f else 1f,
+        tween(200),
+        label = "tvBarAlpha",
+    )
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(TvBarHeight)
+            .onFocusChanged { barFocused = it.hasFocus }
+            .graphicsLayer { alpha = barAlpha }
+            .padding(horizontal = TvSpace.start),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(
-            Modifier.clip(RoundedCornerShape(50)).background(Color(0xE61C1C1E))
-                .background(Brush.verticalGradient(0f to Color(0x14FFFFFF), 0.5f to Color.Transparent))
-                .padding(horizontal = 6.dp, vertical = 5.dp),
-        ) {
-            val target = (if (barFocused) focusedTab else null) ?: selected
-            bounds[target]?.let { b ->
-                val left by animateDpAsState(b.left, label = "tabLeft")
-                val width by animateDpAsState(b.width, label = "tabWidth")
-                val pill by animateColorAsState(if (barFocused) TvOnSurface else Color(0x40FFFFFF), label = "tabPill")
-                Box(Modifier.offset(x = left).width(width).height(b.height).background(pill, RoundedCornerShape(50)))
+        // Top-left: fixed-width cover-tinted corner mini-player pill (hidden on Clips or when nothing is active).
+        Box(Modifier.width(TvMiniPlayerWidth), contentAlignment = Alignment.CenterStart) {
+            if (selected != TvTab.Clips && miniTitle.isNotBlank()) {
+                TvCornerMiniPlayer(
+                    title = if (selected == TvTab.NowPlaying && miniContextLabel.isNotBlank()) miniContextLabel else miniTitle,
+                    subtitle = if (selected == TvTab.NowPlaying) miniSubtitle.ifBlank { miniTitle } else miniSubtitle,
+                    coverUrl = miniCoverUrl,
+                    tintSeed = miniTitle,
+                    playing = miniPlaying,
+                    showContextMode = selected == TvTab.NowPlaying,
+                    onClick = { if (selected != TvTab.NowPlaying) onSelect(TvTab.NowPlaying) },
+                    onTogglePlay = onToggleMiniPlay,
+                )
             }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                TvTab.entries.forEach { tab ->
-                    val onPill = tab == target
-                    val fg by animateColorAsState(
-                        when {
-                            onPill && barFocused -> TvInverseOnSurface
-                            onPill || tab == selected -> Color.White
-                            else -> Color(0xFF9A9A9A)
-                        }, tween(180), label = "tabFg")
-                    Box(
-                        Modifier
-                            .onGloballyPositioned { c ->
-                                with(density) { bounds[tab] = TabBounds(c.positionInParent().x.toDp(), c.size.width.toDp(), c.size.height.toDp()) }
-                            }
-                            .onFocusChanged { if (it.isFocused) focusedTab = tab else if (focusedTab == tab) focusedTab = null }
-                            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { onSelect(tab) }
-                            .padding(horizontal = 18.dp, vertical = 8.dp),
-                    ) {
-                        Text(labels[tab].orEmpty(), fontSize = 15.sp, color = fg,
-                            fontWeight = if (tab == selected || onPill) FontWeight.SemiBold else FontWeight.Medium)
+        }
+
+        // Center navigation row.
+        Row(
+            Modifier.weight(1f),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            navTabs.forEach { tab ->
+                val isSelected = tab == selected
+                TvTopNavItem(
+                    tab = tab,
+                    label = labels[tab].orEmpty(),
+                    selected = isSelected,
+                    onClick = { onSelect(tab) },
+                )
+            }
+        }
+
+        // Top-right: Potify Settings gear + Profile avatar.
+        Row(
+            Modifier.width(88.dp),
+            horizontalArrangement = Arrangement.End,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            var setFocused by remember { mutableStateOf(false) }
+            val setBg by animateColorAsState(
+                when {
+                    setFocused -> TvOnSurface
+                    selected == TvTab.Settings || selected == TvTab.Extensions -> Color(0x33FFFFFF)
+                    else -> Color(0x14FFFFFF)
+                },
+                tween(130),
+                label = "tvSetBg",
+            )
+            val setFg = when {
+                setFocused -> TvInverseOnSurface
+                selected == TvTab.Settings || selected == TvTab.Extensions -> Color.White
+                else -> TvSubtle
+            }
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .background(setBg)
+                    .onFocusChanged { setFocused = it.isFocused }
+                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { onSelect(TvTab.Settings) },
+            ) {
+                Icon(Icons.Outlined.Settings, contentDescription = labels[TvTab.Settings], tint = setFg, modifier = Modifier.size(19.dp))
+            }
+            Spacer(Modifier.width(12.dp))
+            var avFocused by remember { mutableStateOf(false) }
+            val avatarUrl = ProfileCache.imageUrl.orEmpty()
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .tvConditionalBorder(avFocused, CircleShape, 2.dp, Color.White)
+                    .background(TvCard)
+                    .onFocusChanged { avFocused = it.isFocused }
+                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onOpenAccount),
+            ) {
+                if (avatarUrl.isNotBlank()) {
+                    GlideImage(model = avatarUrl, contentDescription = ProfileCache.name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                } else {
+                    Icon(Icons.Outlined.Person, contentDescription = ProfileCache.name, tint = Color.White, modifier = Modifier.size(20.dp))
+                }
+            }
+        }
+    }
+}
+
+private val TvMiniPlayerWidth = 220.dp
+private val TvMiniPlayerHeight = 44.dp
+
+@Composable
+private fun TvCornerMiniPlayer(
+    title: String,
+    subtitle: String,
+    coverUrl: String,
+    tintSeed: String,
+    playing: Boolean,
+    showContextMode: Boolean,
+    onClick: () -> Unit,
+    onTogglePlay: (() -> Unit)?,
+) {
+    var focused by remember { mutableStateOf(false) }
+    val rawTint = rememberTvTint(coverUrl, tintSeed)
+    val baseBg = remember(rawTint, showContextMode) {
+        if (showContextMode) lerp(rawTint, Color(0xFF181818), 0.64f).copy(alpha = 0.90f)
+        else lerp(rawTint, Color(0xFF181818), 0.42f).copy(alpha = 0.95f)
+    }
+    val focusedBg = remember(rawTint) { lerp(rawTint, Color(0xFF282828), 0.24f) }
+    val bg by animateColorAsState(if (focused) focusedBg else baseBg, tween(160), label = "miniBg")
+    val shape = RoundedCornerShape(4.dp)
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .width(TvMiniPlayerWidth)
+            .height(TvMiniPlayerHeight)
+            .clip(shape)
+            .background(bg)
+            .tvConditionalBorder(focused, shape, 2.dp, Color.White)
+            .onFocusChanged { focused = it.isFocused }
+            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClick)
+            .padding(end = if (showContextMode) 10.dp else 8.dp),
+    ) {
+        TvCover(
+            coverUrl,
+            Modifier.size(TvMiniPlayerHeight),
+            RoundedCornerShape(topStart = 4.dp, bottomStart = 4.dp),
+            seed = tintSeed,
+        )
+        Column(Modifier.weight(1f).padding(start = 10.dp, end = 6.dp)) {
+            Text(
+                text = if (showContextMode) stringResource(R.string.now_playing_from_prefix) else title,
+                color = if (showContextMode) Color.White.copy(alpha = 0.72f) else Color.White,
+                fontFamily = AppSans,
+                fontSize = if (showContextMode) 10.sp else 12.sp,
+                fontWeight = if (showContextMode) FontWeight.Normal else FontWeight.SemiBold,
+                lineHeight = 14.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = if (showContextMode) title else subtitle,
+                color = if (showContextMode) Color.White else Color.White.copy(alpha = 0.76f),
+                fontFamily = AppSans,
+                fontSize = if (showContextMode) 12.sp else 10.5.sp,
+                fontWeight = if (showContextMode) FontWeight.Bold else FontWeight.Normal,
+                lineHeight = 14.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (!showContextMode && onTogglePlay != null) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(28.dp)
+                    .clip(CircleShape)
+                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onTogglePlay),
+            ) {
+                Icon(
+                    painter = painterResource(if (playing) R.drawable.ic_bc_pause else R.drawable.ic_bc_play),
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TvTopNavItem(
+    tab: TvTab,
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    var focused by remember { mutableStateOf(false) }
+    val fg by animateColorAsState(
+        when {
+            focused -> Color.White
+            selected -> Color.White
+            else -> TvSubtle
+        },
+        tween(130),
+        label = "navFg",
+    )
+    val bg by animateColorAsState(
+        when {
+            focused -> Color(0x33FFFFFF)
+            else -> Color.Transparent
+        },
+        tween(130),
+        label = "navBg",
+    )
+    val iconRes = when (tab) {
+        TvTab.Home -> if (selected) R.drawable.ic_home_filled else R.drawable.ic_home_outline
+        TvTab.Clips -> if (selected) R.drawable.ic_vibes_filled else R.drawable.ic_vibes_outline
+        TvTab.Search -> if (selected) R.drawable.ic_search_filled else R.drawable.ic_search_big
+        TvTab.Library -> if (selected) R.drawable.ic_library_filled else R.drawable.ic_library_big
+        TvTab.Radio -> R.drawable.aa_ic_radio
+        else -> R.drawable.ic_home_outline
+    }
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .padding(horizontal = 4.dp)
+            .clip(RoundedCornerShape(50))
+            .background(bg)
+            .onFocusChanged { focused = it.isFocused }
+            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClick)
+            .padding(horizontal = 11.dp, vertical = 7.dp),
+    ) {
+        Icon(painterResource(iconRes), contentDescription = null, tint = fg, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(7.dp))
+        Text(
+            text = label,
+            color = fg,
+            fontFamily = AppSans,
+            fontSize = 14.sp,
+            fontWeight = if (selected || focused) FontWeight.Bold else FontWeight.Medium,
+            maxLines = 1,
+        )
+        if (tab == TvTab.Clips) {
+            Spacer(Modifier.width(4.dp))
+            Text(
+                text = stringResource(R.string.vibes_beta_label),
+                color = TvAccent,
+                fontFamily = AppSans,
+                fontSize = 8.5.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 0.4.sp,
+            )
+        }
+    }
+}
+
+/** Spotify-TV-style pill filter chip (`All`, `Music`, `Podcasts`, `Audiobooks`, etc.). */
+@Composable
+internal fun TvFilterChip(
+    label: String,
+    selected: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    var focused by remember { mutableStateOf(false) }
+    val bg by animateColorAsState(
+        when {
+            selected -> Color.White
+            focused -> Color(0xFF3E3E3E)
+            else -> TvCard
+        },
+        tween(130),
+        label = "chipBg",
+    )
+    val fg by animateColorAsState(
+        if (selected) Color.Black else Color.White,
+        tween(130),
+        label = "chipFg",
+    )
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .height(34.dp)
+            .clip(RoundedCornerShape(50))
+            .background(bg)
+            .tvConditionalBorder(focused && !selected, RoundedCornerShape(50), 2.dp, Color.White)
+            .onFocusChanged { focused = it.isFocused }
+            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClick)
+            .padding(horizontal = 18.dp),
+    ) {
+        Text(
+            text = label,
+            color = fg,
+            fontFamily = AppSans,
+            fontSize = 13.sp,
+            lineHeight = 16.sp,
+            letterSpacing = 0.15.sp,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            maxLines = 1,
+        )
+    }
+}
+
+/** Square or circular card matching Spotify TV proportions and 4-6 dp cover rounding. */
+@Composable
+internal fun TvAlbumCard(
+    title: String,
+    subtitle: String,
+    coverUrl: String,
+    size: Dp,
+    round: Boolean = false,
+    pinned: Boolean = false,
+    modifier: Modifier = Modifier,
+    onFocus: (Boolean) -> Unit = {},
+    onClick: () -> Unit,
+) {
+    val shape: Shape = if (round) CircleShape else RoundedCornerShape(TvSpace.coverCorner)
+    var focused by remember { mutableStateOf(false) }
+    Column(
+        modifier
+            .width(size)
+            .onFocusChanged { focused = it.hasFocus; onFocus(focused) }
+            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClick),
+        horizontalAlignment = if (round) Alignment.CenterHorizontally else Alignment.Start,
+    ) {
+        TvCover(
+            url = coverUrl,
+            modifier = Modifier.fillMaxWidth().aspectRatio(1f).tvFocusLook(focused, shape),
+            shape = shape,
+            seed = title,
+        )
+        Column(
+            Modifier.padding(start = 2.dp, end = 2.dp, top = 8.dp),
+            horizontalAlignment = if (round) Alignment.CenterHorizontally else Alignment.Start,
+        ) {
+            Text(
+                title,
+                style = TvType.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = if (focused) Color.White else TvTitle.copy(alpha = 0.92f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (subtitle.isNotBlank() || pinned) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(top = 2.dp),
+                ) {
+                    if (pinned) {
+                        Icon(
+                            Icons.Rounded.PushPin,
+                            contentDescription = null,
+                            tint = TvAccent,
+                            modifier = Modifier.size(12.dp).padding(end = 3.dp),
+                        )
+                    }
+                    if (subtitle.isNotBlank()) {
+                        Text(subtitle, style = TvType.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }
@@ -218,196 +536,381 @@ internal fun TvTopBar(selected: TvTab, labels: Map<TvTab, String>, onSelect: (Tv
     }
 }
 
-/**
- * A square cover with its title and subtitle under it, for shelves and grids: Jetcaster's
- * PodcastCard in tv-material's StandardCardContainer. The card and its title take the focus as
- * one; the cover scales and gets the border, the title brightens.
- */
+/** Quick-pick horizontal tile matching Spotify TV's 2×4 Home grid. */
 @Composable
-internal fun TvAlbumCard(title: String, subtitle: String, coverUrl: String, size: Dp, round: Boolean = false, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    val corner = if (round) size / 2 else 12.dp
-    val shape = RoundedCornerShape(corner)
+internal fun TvQuickPickTile(
+    title: String,
+    coverUrl: String,
+    modifier: Modifier = Modifier,
+    onFocus: (Boolean) -> Unit = {},
+    onClick: () -> Unit,
+) {
     var focused by remember { mutableStateOf(false) }
-    Column(
-        modifier.width(size).onFocusChanged { focused = it.hasFocus }
+    val bg by animateColorAsState(if (focused) Color(0xFF333333) else Color(0xD9242424), tween(120), label = "qpBg")
+    val shape = RoundedCornerShape(4.dp)
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = modifier
+            .height(56.dp)
+            .clip(shape)
+            .background(bg)
+            .tvConditionalBorder(focused, shape, 2.dp, Color.White)
+            .onFocusChanged { focused = it.isFocused; onFocus(focused) }
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClick),
-        horizontalAlignment = if (round) Alignment.CenterHorizontally else Alignment.Start,
     ) {
-        TvCover(coverUrl, Modifier.fillMaxWidth().aspectRatio(1f).tvFocusLook(focused, shape, corner), shape, seed = title)
-        Column(Modifier.padding(start = 2.dp, end = 2.dp, top = 12.dp), horizontalAlignment = if (round) Alignment.CenterHorizontally else Alignment.Start) {
-            Text(title, style = TvType.titleSmall, fontWeight = if (focused) FontWeight.SemiBold else FontWeight.Medium,
-                color = if (focused) Color.White else TvTitle.copy(alpha = 0.82f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (subtitle.isNotBlank()) {
-                Text(subtitle, style = TvType.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
-            }
-        }
+        TvCover(coverUrl, Modifier.size(56.dp), RoundedCornerShape(topStart = 4.dp, bottomStart = 4.dp), seed = title)
+        Text(
+            text = title,
+            color = Color.White,
+            fontFamily = AppSans,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Bold,
+            lineHeight = 16.sp,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f).padding(horizontal = 10.dp),
+        )
     }
 }
 
-/** A big square card whose title sits on a dark scrim over the cover (the lead shelf of Home). */
-@Composable
-internal fun TvGradientCard(title: String, subtitle: String, coverUrl: String, width: Dp, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(16.dp)
-    Box(modifier.width(width).aspectRatio(1f).tvCard(shape, 16.dp, focusedScale = 1.05f, onClick = onClick)) {
-        TvCover(coverUrl, Modifier.fillMaxSize(), shape, seed = title)
-        // A dark scrim, not the cover's own colour: a palette read for every card is too much for a weak TV.
-        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.4f to Color.Transparent, 1f to Color(0xEB101012))))
-        Column(Modifier.align(Alignment.BottomStart).padding(16.dp)) {
-            Text(title, style = TvType.titleLarge.copy(shadow = TvType.overImage), color = Color.White, fontWeight = FontWeight.Bold,
-                maxLines = 2, overflow = TextOverflow.Ellipsis)
-            if (subtitle.isNotBlank()) {
-                Text(subtitle, style = TvType.bodyMedium, color = Color.White.copy(alpha = 0.75f), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(top = 2.dp))
-            }
-        }
-    }
-}
-
-/** A cover; without one, JetStream's radial gradient in colours picked by [seed] (a title). */
 @OptIn(ExperimentalGlideComposeApi::class)
 @Composable
-internal fun TvCover(url: String, modifier: Modifier, shape: RoundedCornerShape = RoundedCornerShape(8.dp), seed: String = "") {
+internal fun TvCover(
+    url: String,
+    modifier: Modifier,
+    shape: Shape = RoundedCornerShape(TvSpace.coverCorner),
+    seed: String = "",
+) {
     val placeholder = url.isBlank() && seed.isNotEmpty()
-    Box(modifier.clip(shape).background(if (placeholder) tvSeedBrush(seed) else SolidColor(Color(0xFF1C1C1E))), contentAlignment = Alignment.Center) {
-        if (url.isNotBlank()) GlideImage(model = url, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-        else Icon(Icons.Default.MusicNote, null, tint = Color.White.copy(alpha = if (placeholder) 0.4f else 0.2f), modifier = Modifier.size(40.dp))
+    Box(
+        modifier.clip(shape).background(if (placeholder) tvSeedBrush(seed) else SolidColor(TvCard)),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (url.isNotBlank()) {
+            GlideImage(model = url, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+        } else {
+            Icon(Icons.Default.MusicNote, null, tint = Color.White.copy(alpha = if (placeholder) 0.45f else 0.25f), modifier = Modifier.size(28.dp))
+        }
     }
 }
 
-/**
- * A Material icon in a focusable round button, as JetStream's VideoPlayerControlsIcon on
- * tv-material's ClickableSurface: a faint disc, light with a dark icon when focused.
- */
 @Composable
-internal fun TvIconButton(icon: ImageVector, label: String, size: Dp = 48.dp, tint: Color = Color.White, base: Color = Color(0x1FFFFFFF),
-                          modifier: Modifier = Modifier, onClick: () -> Unit) {
+internal fun TvIconButton(
+    icon: ImageVector,
+    label: String,
+    size: Dp = 42.dp,
+    tint: Color = Color.White,
+    base: Color = Color(0x22FFFFFF),
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) = TvIconButton(
+    painter = rememberVectorPainter(icon),
+    label = label,
+    size = size,
+    tint = tint,
+    base = base,
+    modifier = modifier,
+    onClick = onClick,
+)
+
+@Composable
+internal fun TvIconButton(
+    painter: Painter,
+    label: String,
+    size: Dp = 42.dp,
+    tint: Color = Color.White,
+    base: Color = Color(0x22FFFFFF),
+    iconFraction: Float = 0.50f,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
     var focused by remember { mutableStateOf(false) }
-    val f by animateFloatAsState(if (focused) 1f else 0f, tween(150), label = "iconFocus")
-    val focusedFill = if (base == Color.White) Color.White else TvOnSurface
+    val f by animateFloatAsState(if (focused) 1f else 0f, tween(130), label = "iconFocus")
+    val focusedFill = if (base == Color.White || base == TvAccent) base else TvOnSurface
     val iconTint = when {
         !focused -> tint
+        base == TvAccent -> Color.Black
+        base == Color.White -> Color.Black
         tint == TvAccent -> TvAccent
         else -> TvInverseOnSurface
     }
     Box(
-        modifier.size(size)
-            .graphicsLayer { val s = 1f + 0.1f * f; scaleX = s; scaleY = s }
-            .drawBehind {
-                if (f > 0f) drawCircle(Color.White.copy(alpha = 0.16f * f), radius = this.size.minDimension / 2 + 6.dp.toPx())
-            }
+        modifier
+            .size(size)
+            .graphicsLayer { val s = 1f + 0.08f * f; scaleX = s; scaleY = s }
             .clip(CircleShape)
             .background(lerp(base, focusedFill, f))
+            .then(if (focused && (base == Color.White || base == TvAccent)) Modifier.border(2.dp, Color.White, CircleShape) else Modifier)
             .onFocusChanged { focused = it.isFocused }
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(icon, label, tint = iconTint, modifier = Modifier.size(size * 0.55f))
+        Icon(painter, label, tint = iconTint, modifier = Modifier.size(size * iconFraction))
     }
 }
 
-/** A card of Home's featured carousel. */
-internal data class TvHeroItem(val title: String, val subtitle: String, val kind: String, val imageUrl: String)
-
-/**
- * Home's featured banner, after JetStream's FeaturedMoviesCarousel: a wide card over a blurred,
- * veiled copy of the cover, the title large on the left, the cover sharp on the right and the
- * position dots at the bottom (CarouselIndicator). Focused it gets the light border; ← and → move
- * through the items, OK opens the one shown. Unfocused it moves on by itself.
- */
+/** Play / Shuffle / Follow pill matching Spotify TV's crisp buttons. */
 @Composable
-internal fun TvHero(items: List<TvHeroItem>, modifier: Modifier = Modifier, onOpen: (Int) -> Unit) {
-    if (items.isEmpty()) return
-    var index by remember(items) { mutableIntStateOf(0) }
-    var focused by remember { mutableStateOf(false) }
-    LaunchedEffect(focused, index, items.size) {
-        if (!focused && items.size > 1) { delay(8_000); index = (index + 1) % items.size }
+internal fun TvActionPill(
+    icon: ImageVector?,
+    label: String,
+    selected: Boolean = false,
+    filledAccent: Boolean = false,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    if (icon != null) {
+        TvActionPill(
+            painter = rememberVectorPainter(icon),
+            label = label,
+            selected = selected,
+            filledAccent = filledAccent,
+            modifier = modifier,
+            onClick = onClick,
+        )
+    } else {
+        TvActionPillBody(
+            painter = null,
+            label = label,
+            selected = selected,
+            filledAccent = filledAccent,
+            modifier = modifier,
+            onClick = onClick,
+        )
     }
-    val shape = RoundedCornerShape(14.dp)
-    val border by animateFloatAsState(if (focused) 1f else 0f, tween(150), label = "heroBorder")
-    Box(
-        modifier.fillMaxWidth().height(300.dp)
-            .border(TvFocusBorder, TvOnSurface.copy(alpha = border), shape)
-            .clip(shape)
+}
+
+@Composable
+internal fun TvActionPill(
+    painter: Painter,
+    label: String,
+    selected: Boolean = false,
+    filledAccent: Boolean = false,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) = TvActionPillBody(
+    painter = painter,
+    label = label,
+    selected = selected,
+    filledAccent = filledAccent,
+    modifier = modifier,
+    onClick = onClick,
+)
+
+@Composable
+private fun TvActionPillBody(
+    painter: Painter?,
+    label: String,
+    selected: Boolean = false,
+    filledAccent: Boolean = false,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    var focused by remember { mutableStateOf(false) }
+    val bg by animateColorAsState(
+        when {
+            selected -> Color.White
+            filledAccent -> TvAccent
+            focused -> Color(0xFF3E3E3E)
+            else -> Color(0xCC242424)
+        },
+        tween(130),
+        label = "actPillBg",
+    )
+    val fg = when {
+        selected || filledAccent -> Color.Black
+        else -> Color.White
+    }
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = modifier
+            .height(34.dp)
+            .clip(RoundedCornerShape(50))
+            .background(bg)
+            .tvConditionalBorder(focused && !selected, RoundedCornerShape(50), 2.dp, Color.White)
             .onFocusChanged { focused = it.isFocused }
-            .onKeyEvent { e ->
-                if (e.type != KeyEventType.KeyDown) return@onKeyEvent false
-                when {
-                    e.key == Key.DirectionLeft && index > 0 -> { index--; true }
-                    e.key == Key.DirectionRight && index < items.lastIndex -> { index++; true }
-                    else -> false
-                }
-            }
-            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { onOpen(index) },
+            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClick)
+            .padding(horizontal = 18.dp),
     ) {
-        Crossfade(index.coerceIn(0, items.lastIndex), animationSpec = tween(1000), label = "hero") { i -> TvHeroSlide(items[i]) }
-        if (items.size > 1) {
-            Row(
-                Modifier.align(Alignment.BottomEnd).padding(24.dp).clip(RoundedCornerShape(4.dp)).background(Color.White.copy(alpha = 0.1f)).padding(8.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                items.indices.forEach { i ->
-                    Box(Modifier.size(8.dp).clip(CircleShape).background(if (i == index) TvOnSurface else TvOnSurface.copy(alpha = 0.3f)))
-                }
+        if (painter != null) {
+            Icon(painter, null, tint = fg, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(7.dp))
+        }
+        Text(
+            text = label,
+            color = fg,
+            fontFamily = AppSans,
+            fontSize = 13.sp,
+            lineHeight = 16.sp,
+            letterSpacing = 0.15.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+        )
+    }
+}
+
+/** Exit confirmation dialog matching `popupbox_when_right_click.png`. */
+@Composable
+internal fun TvExitDialog(onCloseApp: () -> Unit, onDismiss: () -> Unit) {
+    val stayFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { runCatching { delay(80); stayFocus.requestFocus() } }
+    Dialog(onDismissRequest = onDismiss) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier
+                .width(420.dp)
+                .clip(RoundedCornerShape(TvSpace.dialogCorner))
+                .background(Color(0xFF0E0E0E))
+                .border(1.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(TvSpace.dialogCorner))
+                .padding(horizontal = 32.dp, vertical = 36.dp),
+        ) {
+            Icon(Icons.AutoMirrored.Outlined.Logout, contentDescription = null, tint = Color.White, modifier = Modifier.size(28.dp))
+            Spacer(Modifier.height(16.dp))
+            Text(
+                stringResource(R.string.tv_exit_confirm_title),
+                style = TvType.titleLarge,
+                color = Color.White,
+            )
+            Spacer(Modifier.height(26.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                TvActionPill(null, stringResource(R.string.tv_exit_close_app), onClick = onCloseApp)
+                TvActionPill(null, stringResource(R.string.tv_exit_not_now), selected = true, modifier = Modifier.focusRequester(stayFocus), onClick = onDismiss)
             }
         }
     }
 }
 
+/** Profile switcher / account summary dialog matching `account.png` ("Who's listening?"). */
 @OptIn(ExperimentalGlideComposeApi::class)
 @Composable
-private fun TvHeroSlide(item: TvHeroItem) {
-    val tint = rememberTvTint(item.imageUrl, item.title)
-    Box(Modifier.fillMaxSize().background(lerp(tint, Color.Black, 0.45f))) {
-        if (item.imageUrl.isNotBlank()) {
-            GlideImage(model = item.imageUrl, contentDescription = null, contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize().alpha(0.6f).then(if (Build.VERSION.SDK_INT >= 31) Modifier.blur(40.dp) else Modifier))
-        } else {
-            val (a, b) = tvSeedColors(item.title)
-            Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(b, a))))
-        }
-        // JetStream's veils: dark from the left where the words are, and towards the bottom.
-        Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to Color.Black.copy(alpha = 0.85f), 0.55f to Color.Black.copy(alpha = 0.3f), 1f to Color.Transparent)))
-        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.5f)))))
-        val coverShape = RoundedCornerShape(10.dp)
-        TvCover(item.imageUrl, Modifier.align(Alignment.CenterEnd).padding(end = 56.dp).size(212.dp).shadow(24.dp, coverShape), coverShape, seed = item.title)
-        Column(Modifier.align(Alignment.BottomStart).fillMaxWidth(0.58f).padding(start = 36.dp, bottom = 32.dp, end = 16.dp)) {
-            if (item.kind.isNotBlank()) {
-                Text(item.kind.uppercase(), color = TvAccent, fontSize = 13.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.6.sp)
+internal fun TvAccountDialog(onOpenSettings: () -> Unit, onSignOut: () -> Unit, onDismiss: () -> Unit) {
+    val first = remember { FocusRequester() }
+    LaunchedEffect(Unit) { runCatching { delay(80); first.requestFocus() } }
+    val name = ProfileCache.name.orEmpty().ifBlank { "Potify" }
+    val avatar = ProfileCache.imageUrl.orEmpty()
+    Dialog(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .width(420.dp)
+                .clip(RoundedCornerShape(TvSpace.dialogCorner))
+                .background(TvDialogBg)
+                .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(TvSpace.dialogCorner))
+                .padding(28.dp),
+        ) {
+            Text(stringResource(R.string.tv_whos_listening), style = TvType.headlineSmall, color = Color.White)
+            Spacer(Modifier.height(22.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .focusRequester(first)
+                    .tvPill(RoundedCornerShape(10.dp), base = TvCard, focusedFill = Color(0xFF333333), focusedScale = 1.02f) {
+                        onDismiss(); onOpenSettings()
+                    }
+                    .padding(14.dp),
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier.size(48.dp).clip(CircleShape).background(Color.Black),
+                ) {
+                    if (avatar.isNotBlank()) GlideImage(model = avatar, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                    else Icon(Icons.Outlined.Person, null, tint = Color.White, modifier = Modifier.size(24.dp))
+                }
+                Column(Modifier.padding(start = 16.dp).weight(1f)) {
+                    Text(name, style = TvType.titleMedium, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(stringResource(R.string.tv_tab_settings), style = TvType.bodySmall)
+                }
             }
-            Text(item.title, style = TvType.displayMedium.copy(shadow = TvType.overImage), color = Color.White, maxLines = 2,
-                overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp))
-            if (item.subtitle.isNotBlank()) {
-                Text(item.subtitle, style = TvType.titleMedium.copy(shadow = TvType.overImage), color = Color.White.copy(alpha = 0.65f),
-                    maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 8.dp))
+            Spacer(Modifier.height(12.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .tvPill(RoundedCornerShape(10.dp), base = Color.Transparent, focusedFill = Color(0xFF333333), focusedScale = 1.02f) {
+                        onDismiss(); onSignOut()
+                    }
+                    .padding(14.dp),
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier.size(48.dp).clip(CircleShape).background(Color(0xFF424242)),
+                ) {
+                    Icon(painterResource(R.drawable.ic_add), null, tint = Color.White, modifier = Modifier.size(22.dp))
+                }
+                Text(stringResource(R.string.tv_settings_sign_out), style = TvType.titleMedium, color = Color.White, modifier = Modifier.padding(start = 16.dp))
             }
         }
     }
 }
 
-/** A shimmering placeholder while a page loads: Home's banner or a big shelf first, then the standard ones. */
+/** Minimal shimmering skeleton matching Spotify TV's quick-pick grid + shelf layout. */
 @Composable
-internal fun TvShelfSkeleton(rows: Int = 3, hero: Boolean = false) {
+internal fun TvShelfSkeleton(rows: Int = 2, hero: Boolean = false) {
     val t = rememberInfiniteTransition(label = "sk")
-    val a by t.animateFloat(0.05f, 0.16f, infiniteRepeatable(tween(900, easing = LinearEasing), RepeatMode.Reverse), label = "a")
+    val a by t.animateFloat(0.06f, 0.14f, infiniteRepeatable(tween(850, easing = LinearEasing), RepeatMode.Reverse), label = "a")
     val bar = Color.White.copy(alpha = a)
-    Column(Modifier.fillMaxSize().padding(top = 20.dp), verticalArrangement = Arrangement.spacedBy(TvSpace.section)) {
-        if (hero) Box(Modifier.padding(horizontal = TvSpace.start).fillMaxWidth().height(300.dp).clip(RoundedCornerShape(14.dp)).background(bar))
-        else SkeletonRow(bar, 196.dp, 5)
-        repeat(rows) { SkeletonRow(bar, 156.dp, 7) }
-    }
-}
-
-@Composable
-private fun SkeletonRow(bar: Color, cardSize: Dp, cards: Int) {
-    Column {
-        Box(Modifier.padding(start = TvSpace.start, bottom = 16.dp).width(200.dp).height(22.dp).clip(RoundedCornerShape(5.dp)).background(bar))
-        Row(Modifier.padding(start = TvSpace.start), horizontalArrangement = Arrangement.spacedBy(TvSpace.item)) {
-            repeat(cards) {
-                Column {
-                    Box(Modifier.size(cardSize).clip(RoundedCornerShape(12.dp)).background(bar))
-                    Box(Modifier.padding(top = 12.dp).width(cardSize * 0.7f).height(12.dp).clip(RoundedCornerShape(4.dp)).background(bar))
+    Column(Modifier.fillMaxSize().padding(horizontal = TvSpace.start, vertical = 20.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
+        if (hero) {
+            Box(Modifier.width(240.dp).height(34.dp).clip(RoundedCornerShape(6.dp)).background(bar))
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                repeat(2) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        repeat(4) { Box(Modifier.weight(1f).height(56.dp).clip(RoundedCornerShape(4.dp)).background(bar)) }
+                    }
+                }
+            }
+        }
+        repeat(rows) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Box(Modifier.width(180.dp).height(20.dp).clip(RoundedCornerShape(5.dp)).background(bar))
+                Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    repeat(6) {
+                        Column {
+                            Box(Modifier.size(132.dp).clip(RoundedCornerShape(TvSpace.coverCorner)).background(bar))
+                            Box(Modifier.padding(top = 8.dp).width(96.dp).height(11.dp).clip(RoundedCornerShape(4.dp)).background(bar))
+                        }
+                    }
                 }
             }
         }
     }
+}
+
+/** Verified blue/green badge matching mobile Potify's artist badge. */
+@Composable
+internal fun TvVerifiedRow(modifier: Modifier = Modifier) {
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = modifier) {
+        Image(
+            painter = painterResource(R.drawable.ic_verified_badge),
+            contentDescription = null,
+            modifier = Modifier.size(16.dp),
+        )
+        Spacer(Modifier.width(6.dp))
+        Text(stringResource(R.string.verified_artist), style = TvType.bodySmall, color = Color.White, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+/** Crisp thin right-edge scroll indicator matching Spotify TV (`playlist.png`, `aritst_popular.png`). */
+internal fun Modifier.tvScrollbar(state: LazyListState): Modifier = this.drawWithContent {
+    drawContent()
+    val info = state.layoutInfo
+    val total = info.totalItemsCount
+    val visible = info.visibleItemsInfo.size
+    if (total <= 0 || visible <= 0 || visible >= total) return@drawWithContent
+    val trackHeight = (size.height - 16.dp.toPx()).coerceAtLeast(1f)
+    val thumbHeight = (trackHeight * visible.toFloat() / total.toFloat()).coerceIn(28.dp.toPx(), trackHeight)
+    val first = state.firstVisibleItemIndex.toFloat()
+    val maxScroll = (total - visible).coerceAtLeast(1).toFloat()
+    val fraction = (first / maxScroll).coerceIn(0f, 1f)
+    val top = 8.dp.toPx() + (trackHeight - thumbHeight) * fraction
+    val w = 3.dp.toPx()
+    val x = size.width - w - 2.dp.toPx()
+    drawRoundRect(
+        color = Color.White.copy(alpha = 0.72f),
+        topLeft = Offset(x, top),
+        size = Size(w, thumbHeight),
+        cornerRadius = CornerRadius(w / 2f, w / 2f),
+    )
 }

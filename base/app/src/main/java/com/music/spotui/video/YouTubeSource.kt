@@ -44,6 +44,7 @@ object YouTubeSource {
     @Volatile private var extractorLocale = ""
     private val infoCache = SingleFlightCache<String, StreamInfo>(24, 30 * 60_000L)
     private val typeCache = SingleFlightCache<String, String>(128, 6 * 3_600_000L)
+    private val heatCache = SingleFlightCache<String, List<com.music.spotui.ui.vibes.HeatMarker>>(64, 6 * 3_600_000L)
     private val staticCache = SingleFlightCache<String, Boolean>(64, 6 * 3_600_000L)
     private val searchCache = SingleFlightCache<String, List<Hit>>(24, 2 * 60_000L)
     private class Undecidable : IOException("Video classification unavailable")
@@ -213,6 +214,29 @@ object YouTubeSource {
                 .find(text.substring(i, minOf(text.length, i + 3000)))?.groupValues?.get(1) ?: throw Undecidable()
         }
     }
+
+    /**
+     * Fetches YouTube's "Most Replayed" heatmap markers via desktop InnerTube `/youtubei/v1/next`
+     * (BitChord-style Best Part detection). Optional and cached per video id.
+     */
+    fun heatMarkers(url: String): List<com.music.spotui.ui.vibes.HeatMarker> = optionalExtraction("heatMarkers") {
+        val id = YouTubeUrlKey.videoId(url) ?: return@optionalExtraction emptyList()
+        heatCache.get(id) {
+            val body = JSONObject().put("context", JSONObject().put("client", JSONObject()
+                .put("clientName", "WEB").put("clientVersion", "2.20250929.01.00")
+                .put("hl", "en").put("gl", "US")))
+                .put("videoId", id).toString()
+            val req = okhttp3.Request.Builder().url("https://www.youtube.com/youtubei/v1/next?prettyPrint=false")
+                .post(body.toRequestBody())
+                .header("Content-Type", "application/json").header("User-Agent", UA)
+                .header("Origin", "https://www.youtube.com").build()
+            val text = InterruptibleHttp.read(http.newCall(req)) {
+                if (!it.isSuccessful) throw IOException("Heatmap HTTP ${it.code}")
+                it.body?.string().orEmpty()
+            }
+            com.music.spotui.ui.vibes.VibesBestPart.parseHeatMarkers(text)
+        }
+    }.orEmpty()
 
     /**
      * True when the video is a still image (the song over its cover): the storyboard

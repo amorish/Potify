@@ -139,7 +139,7 @@ fun AddSongsScreen(page: ContextPageModel, onClose: (added: Boolean) -> Unit) {
                     if (query.isEmpty()) Text(stringResource(R.string.add_songs_search_hint), color = AppMuted, fontSize = 15.sp)
                     BasicTextField(
                         value = query, onValueChange = { query = it }, singleLine = true,
-                        textStyle = TextStyle(color = AppText, fontSize = 15.sp), cursorBrush = SolidColor(Green),
+                        textStyle = androidx.compose.material3.LocalTextStyle.current.copy(color = AppText, fontSize = 15.sp), cursorBrush = SolidColor(Green),
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                         keyboardActions = KeyboardActions(onSearch = { keyboard?.hide() }),
                         modifier = Modifier.fillMaxWidth().focusRequester(focus),

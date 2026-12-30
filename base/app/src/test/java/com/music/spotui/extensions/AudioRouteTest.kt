@@ -141,6 +141,42 @@ class AudioRouteTest {
         assertTrue(AudioRoute.continuation(listOf(song("a")), listOf("a")).isEmpty())
     }
 
+    @Test fun continuationExcludesRecentIdsAndCanonicalDuplicates() {
+        val base = SongsModel(1, "Midnight City", "HU", "M83", "https://i/1", "spotify:track:1", spotifyTrackId = "1", playable = true)
+        val remaster = SongsModel(2, "Midnight City (2022 Remaster)", "HU", "M83", "https://i/2", "spotify:track:2", spotifyTrackId = "2", playable = true)
+        val recent = SongsModel(3, "Wait", "HU", "M83", "https://i/3", "spotify:track:3", spotifyTrackId = "3", playable = true)
+        val fresh = SongsModel(4, "Outro", "HU", "M83", "https://i/4", "spotify:track:4", spotifyTrackId = "4", playable = true)
+        val out = AudioRoute.continuation(
+            radio = listOf(base, remaster, recent, fresh),
+            queued = listOf("1"),
+            recentIds = listOf("3"),
+            recentCanonicalKeys = listOf(AudioRoute.canonicalKey(base.title, base.singer)),
+        )
+        assertEquals(listOf("4"), out.map { it.spotifyTrackId })
+    }
+
+    @Test fun pickAutoplayTrackSkipsSeedRecentAndCanonicalDuplicates() {
+        val pick = AudioRoute.pickAutoplayTrack(
+            seed = "spotify:track:seed",
+            candidates = listOf(
+                Triple("spotify:track:seed", "Seed", "Artist A"),
+                Triple("spotify:track:old", "Old Song", "Artist B"),
+                Triple("spotify:track:remaster", "Old Song (Remastered 2020)", "Artist B, Guest"),
+                Triple("spotify:track:fresh", "New Song", "Artist C"),
+            ),
+            recentUris = listOf("spotify:track:old"),
+            recentCanonicalKeys = listOf(AudioRoute.canonicalKey("Old Song", "Artist B")),
+        )
+        assertEquals("spotify:track:fresh", pick)
+        assertNull(
+            AudioRoute.pickAutoplayTrack(
+                seed = "spotify:track:seed",
+                candidates = listOf(Triple("spotify:track:old", "Old Song", "Artist B")),
+                recentUris = listOf("spotify:track:old"),
+            )
+        )
+    }
+
     @Test fun backFromAFallbackTheLocalQueueGoesOnFromTheSongMovedTo() {
         val rest = listOf(song("q"), song("b"), song("r"))
         assertEquals(listOf("q", "b", "r"), AudioRoute.resumeList(rest, "q")!!.map { it.spotifyTrackId })

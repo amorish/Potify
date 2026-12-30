@@ -117,11 +117,15 @@ jobs:
           ./gradlew assembleRelease :app:collectApks \
             -PappVersionName="$VERSION" \
             -PappVersionCode="$VERSION_CODE" \
-            -PupdateRepo="$GITHUB_REPOSITORY"
+            -PupdateRepo="$GITHUB_REPOSITORY" \
+            -PupdateFallbackUrl="${{ vars.UPDATE_FALLBACK_URL }}"
 
       - name: Verify release APKs
         run: |
-          for apk in app/build/release-apks/*.apk; do
+          cd app/build/release-apks
+          sha256sum *.apk > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          for apk in *.apk; do
             "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs "$apk"
             "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$apk" | grep "package: name='app.potify.dev'"
           done
@@ -160,7 +164,9 @@ jobs:
 
       - uses: softprops/action-gh-release@v3
         with:
-          files: base/app/build/release-apks/*.apk
+          files: |
+            base/app/build/release-apks/*.apk
+            base/app/build/release-apks/SHA256SUMS.txt
           body_path: base/release-notes.md
           generate_release_notes: true
           # "v2.0.0-beta.1": a pre-release, offered only to beta builds.

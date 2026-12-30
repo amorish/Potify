@@ -163,20 +163,25 @@ data class Registry(
     }
 
     /**
-     * One-time version update priority order:
-     * - Audio sources: [preferredIds] present -> `spotify` (account player) -> any remaining installed audio extensions.
+     * Applies preferred priority order:
+     * - Audio sources: when [accountFirst] is true -> `spotify`, then [preferredIds], then remaining;
+     *   otherwise -> [preferredIds], then `spotify`, then remaining.
      * - Download sources: [preferredIds] present -> any remaining installed download extensions.
      * - Area.AUDIO: [preferredIds] present -> any remaining installed audio-area extensions.
      */
-    fun applyPreferredOrder(preferredIds: List<String>): Registry {
+    fun applyPreferredOrder(preferredIds: List<String>, accountFirst: Boolean = false): Registry {
         val installed = extensions.map { it.id }.toSet()
         val head = preferredIds.filter { it in installed }
-        if (head.isEmpty()) return this
+        if (head.isEmpty() && !accountFirst) return this
 
-        fun reorder(key: String, existing: List<String>, includeAccountAfterHead: Boolean): List<String> {
+        fun reorder(key: String, existing: List<String>, includeAccount: Boolean): List<String> {
             val base = (priority[key].orEmpty() + existing).distinct()
-            val tail = base.filterNot { it in head || (includeAccountAfterHead && it == ACCOUNT_SOURCE) }
-            return if (includeAccountAfterHead) head + ACCOUNT_SOURCE + tail else head + tail
+            val tail = base.filterNot { it in head || (includeAccount && it == ACCOUNT_SOURCE) }
+            return when {
+                includeAccount && accountFirst -> listOf(ACCOUNT_SOURCE) + head + tail
+                includeAccount -> head + ACCOUNT_SOURCE + tail
+                else -> head + tail
+            }
         }
 
         val audioExts = extensions.filter { Action.AUDIO_SOURCE.key in it.granted }.map { it.id }
@@ -184,14 +189,14 @@ data class Registry(
         val areaAudioExts = extensions.filter { Action.AUDIO_SOURCE.key in it.granted || Action.DOWNLOAD_SOURCE.key in it.granted }.map { it.id }
 
         val nextPriority = priority.toMutableMap()
-        if (audioExts.isNotEmpty() || head.isNotEmpty()) {
-            nextPriority[Action.AUDIO_SOURCE.key] = reorder(Action.AUDIO_SOURCE.key, audioExts, includeAccountAfterHead = true)
+        if (audioExts.isNotEmpty() || head.isNotEmpty() || accountFirst) {
+            nextPriority[Action.AUDIO_SOURCE.key] = reorder(Action.AUDIO_SOURCE.key, audioExts, includeAccount = true)
         }
         if (dlExts.isNotEmpty()) {
-            nextPriority[Action.DOWNLOAD_SOURCE.key] = reorder(Action.DOWNLOAD_SOURCE.key, dlExts, includeAccountAfterHead = false)
+            nextPriority[Action.DOWNLOAD_SOURCE.key] = reorder(Action.DOWNLOAD_SOURCE.key, dlExts, includeAccount = false)
         }
         if (areaAudioExts.isNotEmpty()) {
-            nextPriority[Area.AUDIO.key] = reorder(Area.AUDIO.key, areaAudioExts, includeAccountAfterHead = false)
+            nextPriority[Area.AUDIO.key] = reorder(Area.AUDIO.key, areaAudioExts, includeAccount = false)
         }
         return copy(priority = nextPriority)
     }

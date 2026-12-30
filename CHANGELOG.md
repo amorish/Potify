@@ -2,6 +2,25 @@
 
 Each release on GitHub shows its section below. The app shows it too when it offers the update. Every detail: [docs/CHANGELOG-full.md](docs/CHANGELOG-full.md).
 
+## 1.4.5
+
+### What's new
+
+#### Features
+- **Smart Shuffle & Track Credits**: Added 3-state **Smart Shuffle** (Normal → Shuffle → Smart Shuffle) across the Player, Playlists, and Queue (with a Settings toggle), recommending fresh outside tracks with a star badge in both Queue and Player, plus a scrollable **Credits** card below lyrics.
+- **Artist Media, World Rank & Rows**: Added looping **Artist header videos**, optional **Artist logo & signature** headers (with Settings toggles), an upgraded **About** card showing **#rank in Top Artists**, uncropped artist artwork, and inline **see more / see less** bios, plus **Featuring** and **Artist Playlists** rows.
+- **Audio Speed, Accuracy & Welcome Choice**: Added standby next-track preloading, acoustic/metadata track matching, adaptive provider weighting, idle prefetch, a **Cache songs** choice during first-time setup, and updated bundled audio defaults (**Melzo — Spotify Pro**, **Melzo — JioSaavn**, and **Qobuz**).
+- **Android TV Overhaul (SpotUI TV)**: Added a redesigned **SpotUI TV** interface with **Live Radio** (with heart **Favourite**, live elapsed timer, clickable **LIVE** button, and stream quality/source display), a dedicated **Podcast & Audiobook** player (`−15s`/`+15s`, speed picker, sleep timer, live captions, chapters/episodes drawer, and About/Host tabs), upgraded show/audiobook pages with sort/filter chips and creator credits, **Clips**, **Apple animated covers**, **Video/Canvas** defaults, **Sources** priority switching, and search filters.
+- **Wear OS Redesign (SpotUI Watch)**: Refreshed **SpotUI Watch** across round and square screens with synced **SpotUI**-matched icons and typography, original **Liked Songs** artwork, smoother **Lyrics** with card-matched backgrounds and word-by-word highlight sweeps, cleaner scrolling, **About** connection status, and an inline Wi-Fi pairing guide.
+
+#### UI & Polish
+- **Search, Playlists & Library**: Refined **Search** with compact sectioned cards, inline voice search, live results below the bar, verified artist badges, and crisper **SpotUI** corner radii; restored classic playlist covers, added underlined linked playlist descriptions, swipe-down search bars, and clean **•** separators; updated **Downloads** and **Cached** with **Songs | Artists | Albums** tabs, locked grid/list views, **2-layer album stack** art, song-count sorting, **Complete cache** menu option, and dynamic image-colored headers.
+- **Player, Settings & Icons**: Replaced the lyrics icon across Mobile, TV, and Wear OS with a distinct tilted stage-mic glyph (removed from song subtitle rows), added **Album-colored progress bar** (exact cover hue with high-contrast lightness, off by default), one-time **NEW** badges on newly added Settings options for updating users only, a clean puzzle **Extensions** shortcut on Profile opening **Sources** priority directly, and smoother extension/sheet/menu transitions with a single global translation toggle.
+
+#### Bug Fixes
+- **Playback, Smart Shuffle & Queue**: Fixed Smart Shuffle auto-playing while paused, glitches when Smart Shuffle starts, premature stopping after several tracks, and the rare repeating queue loop; removed **Lyrics**, **Up next**, **About the artist**, **Shuffle**, and **Repeat** from TV **Live Radio** playback.
+- **Search, Clips & Visuals**: Emitted music search results immediately without waiting on slower podcast/audiobook queries, cut TV search debounce and added search caching, fixed smooth infinite loading waves and instant Canvas transitions in **Clips**, fixed **Artist** avatar images in **Downloads**/**Cached** and full uncropped photos in Artist **About** cards, fixed non-app fallback fonts, and improved **Wear OS** track/queue switching and playlist loading beyond 500 songs.
+
 ## 1.4.4
 
 ### What's new

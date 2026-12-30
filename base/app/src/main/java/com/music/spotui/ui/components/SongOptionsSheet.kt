@@ -97,6 +97,8 @@ fun SongOptionsSheet(
     onRemoveFromPlaylist: (() -> Unit)? = null,
     // The playlist the track is shown in, so the "Add to another playlist" picker can hide it.
     currentPlaylistId: String? = null,
+    // Provided by CachedScreen for partially cached tracks so the user can finish caching the full file.
+    onCompleteCache: (() -> Unit)? = null,
 ) {
     val playerViewModel: com.music.spotui.ui.viewmodel.PlayerViewModel =
         androidx.lifecycle.viewmodel.compose.viewModel()
@@ -206,6 +208,19 @@ fun SongOptionsSheet(
                     )
                 }
                 add(PinnableMenuItem("add_playlist", Icons.AutoMirrored.Filled.PlaylistAdd, stringResource(R.string.context_menu_add_to_playlist), enabled = hasId) { showSavedIn = true })
+                if (onCompleteCache != null) {
+                    add(
+                        PinnableMenuItem(
+                            id = "complete_cache",
+                            iconRes = R.drawable.ic_clock,
+                            label = stringResource(R.string.cached_complete_action),
+                            enabled = hasId,
+                        ) {
+                            onDismiss()
+                            onCompleteCache()
+                        },
+                    )
+                }
                 if (onRemoveFromPlaylist != null) {
                     add(
                         PinnableMenuItem("remove_playlist", Icons.Outlined.Delete, stringResource(R.string.context_menu_remove_from_playlist), enabled = hasId) {
@@ -319,10 +334,14 @@ fun SongOptionsSheet(
                 add(
                     PinnableMenuItem("artist_ban", Icons.Outlined.Block, stringResource(if (artistBan?.second == true) R.string.artist_unban else R.string.artist_ban), enabled = artistBan != null) {
                         val (artist, banned) = artistBan ?: return@PinnableMenuItem
+                        val primaryName = song.singer.substringBefore(",").trim()
+                        val keepOut = !banned
+                        if (keepOut) com.music.spotui.data.preferences.BlockedArtists.block(context, artist, primaryName)
+                        else com.music.spotui.data.preferences.BlockedArtists.unblock(context, artist, primaryName)
                         app.myspoti.host.android.MyspotiRuntime.scope.launch {
-                            runCatching { app.myspoti.host.android.MyspotiRuntime.api.extras.setArtistBanned(artist, !banned) }
+                            runCatching { app.myspoti.host.android.MyspotiRuntime.api.extras.setArtistBanned(artist, keepOut) }
                         }
-                        toast(context.getString(if (banned) R.string.artist_unbanned else R.string.artist_banned, song.singer.substringBefore(",").trim()))
+                        toast(context.getString(if (banned) R.string.artist_unbanned else R.string.artist_banned, primaryName))
                         com.music.spotui.di.Haptics.confirm()
                         onDismiss()
                     },
@@ -462,21 +481,13 @@ internal fun CreditsSheet(song: SongsModel, onDismiss: () -> Unit) {
         value = runCatching { app.myspoti.host.android.MyspotiRuntime.api.extras.credits("spotify:track:${song.spotifyTrackId}") }
             .getOrDefault(app.myspoti.api.Credits(emptyList()))
     }
-    LookSheet(onDismissRequest = onDismiss, containerColor = tone(0xFF1F1F1F), sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
-            Text(stringResource(R.string.track_credits), color = AppText, fontSize = 20.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
-                modifier = Modifier.padding(20.dp, 8.dp))
-            Text(song.title, color = AppMuted, fontSize = 14.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 20.dp))
-            val roles = credits?.roles
-            if (roles == null) androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth().padding(20.dp))
-            else roles.forEach { role ->
-                Column(Modifier.padding(20.dp, 10.dp)) {
-                    Text(role.artists.joinToString(", ") { it.name }, color = AppText, fontSize = 16.sp)
-                    Text(role.role, color = AppMuted, fontSize = 13.sp)
-                }
-            }
-            // What extensions add about the song (trackinfo.provide), under Spotify's credits.
-            if (song.spotifyTrackId.isNotBlank()) {
+    SpotifyCreditsSheet(
+        title = song.title,
+        artist = song.singer,
+        credits = credits,
+        onDismiss = onDismiss,
+        extraContent = if (song.spotifyTrackId.isNotBlank()) {
+            {
                 val info = androidx.compose.runtime.remember(song.spotifyTrackId) {
                     com.music.spotui.extensions.Extensions.trackInfo(song.spotifyTrackId, song.title, song.singer, song.album, song.durationMs.toLong(), song.coverUri)
                 }
@@ -485,8 +496,8 @@ internal fun CreditsSheet(song: SongsModel, onDismiss: () -> Unit) {
                     context = com.music.spotui.extensions.placeJson("track", info.uri, info.title, info.artist),
                 )
             }
-        }
-    }
+        } else null,
+    )
 }
 
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)

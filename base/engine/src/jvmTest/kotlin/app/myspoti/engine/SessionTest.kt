@@ -1032,6 +1032,219 @@ class SessionTest {
         assertEquals(rig.trackUriOf(rig.advanceOf(2)), (q.queued + q.nextUp).first().uri)
     }
 
+    @Test
+    fun natural_end_breaks_advance_cycle_using_show_next() = runTest {
+        val rig = Rig(backgroundScope)
+        rig.start()
+        val tracks = rig.machine["tracks"]!!.jsonArray
+        fun ref(idx: Int, paused: Boolean = false, endsContext: Boolean = false) = kotlinx.serialization.json.buildJsonObject {
+            put("state_index", kotlinx.serialization.json.JsonPrimitive(idx))
+            put("paused", kotlinx.serialization.json.JsonPrimitive(paused))
+            put("ends_context", kotlinx.serialization.json.JsonPrimitive(endsContext))
+        }
+        fun st(id: String, trackIdx: Int, transitions: kotlinx.serialization.json.JsonObject) = kotlinx.serialization.json.JsonObject(
+            rig.states[2].jsonObject + mapOf(
+                "state_id" to kotlinx.serialization.json.JsonPrimitive(id),
+                "track" to kotlinx.serialization.json.JsonPrimitive(trackIdx),
+                "track_uid" to kotlinx.serialization.json.JsonPrimitive("uid-$id"),
+                "transitions" to transitions,
+                "options" to kotlinx.serialization.json.buildJsonObject {
+                    put("shuffling_context", kotlinx.serialization.json.JsonPrimitive(false))
+                    put("repeating_context", kotlinx.serialization.json.JsonPrimitive(false))
+                    put("repeating_track", kotlinx.serialization.json.JsonPrimitive(false))
+                },
+            )
+        )
+        val s0 = st("s0", 0, kotlinx.serialization.json.buildJsonObject {
+            put("advance", ref(1))
+            put("show_next", ref(2))
+        })
+        val s1 = st("s1", 1, kotlinx.serialization.json.buildJsonObject {
+            put("advance", ref(0))
+        })
+        val s2 = st("s2", 2, kotlinx.serialization.json.JsonObject(emptyMap()))
+        val sm = kotlinx.serialization.json.JsonObject(rig.machine + mapOf(
+            "state_machine_id" to kotlinx.serialization.json.JsonPrimitive("cycle-machine"),
+            "tracks" to tracks,
+            "states" to kotlinx.serialization.json.JsonArray(listOf(s0, s1, s2)),
+        ))
+        rig.http.machine = sm
+        val p = kotlinx.serialization.json.JsonObject(rig.payload + mapOf(
+            "state_machine" to sm,
+            "state_ref" to ref(0),
+            "seek_to" to kotlinx.serialization.json.JsonNull,
+        ))
+        val frame = kotlinx.serialization.json.JsonObject(mapOf(
+            "type" to kotlinx.serialization.json.JsonPrimitive("message"),
+            "uri" to kotlinx.serialization.json.JsonPrimitive("hm://track-playback/v1/command"),
+            "payloads" to kotlinx.serialization.json.JsonArray(listOf(p)),
+        )).toString()
+        rig.engine.handleDealerFrame(frame)
+        rig.engine.handlePlayerEvent(PlayerEvent.Playing(0))
+        rig.playFor(0, 1_000)
+        rig.engine.handlePlayerEvent(PlayerEvent.Ended(10_000))
+        runCurrent()
+        assertEquals(tracks[2].jsonObject["metadata"]!!.jsonObject["uri"]!!.jsonPrimitive.content, rig.player.loaded?.trackUri)
+    }
+
+    @Test
+    fun natural_end_with_ends_context_paused_emits_context_ended() = runTest {
+        val rig = Rig(backgroundScope)
+        rig.start()
+        val seen = ArrayList<EngineEvent>()
+        val collect = launch(UnconfinedTestDispatcher(testScheduler)) { rig.engine.events.collect { seen += it } }
+        fun ref(idx: Int, paused: Boolean = false, endsContext: Boolean = false) = kotlinx.serialization.json.buildJsonObject {
+            put("state_index", kotlinx.serialization.json.JsonPrimitive(idx))
+            put("paused", kotlinx.serialization.json.JsonPrimitive(paused))
+            put("ends_context", kotlinx.serialization.json.JsonPrimitive(endsContext))
+        }
+        val s0 = kotlinx.serialization.json.JsonObject(rig.states[2].jsonObject + mapOf(
+            "state_id" to kotlinx.serialization.json.JsonPrimitive("last"),
+            "track" to kotlinx.serialization.json.JsonPrimitive(1),
+            "transitions" to kotlinx.serialization.json.buildJsonObject {
+                put("advance", ref(1, paused = true, endsContext = true))
+            },
+            "options" to kotlinx.serialization.json.buildJsonObject {
+                put("shuffling_context", kotlinx.serialization.json.JsonPrimitive(false))
+                put("repeating_context", kotlinx.serialization.json.JsonPrimitive(false))
+                put("repeating_track", kotlinx.serialization.json.JsonPrimitive(false))
+            },
+        ))
+        val s1 = kotlinx.serialization.json.JsonObject(rig.states[0].jsonObject + mapOf(
+            "state_id" to kotlinx.serialization.json.JsonPrimitive("first"),
+            "track" to kotlinx.serialization.json.JsonPrimitive(0),
+            "transitions" to kotlinx.serialization.json.JsonObject(emptyMap()),
+        ))
+        val sm = kotlinx.serialization.json.JsonObject(rig.machine + mapOf(
+            "state_machine_id" to kotlinx.serialization.json.JsonPrimitive("ends-ctx-machine"),
+            "states" to kotlinx.serialization.json.JsonArray(listOf(s0, s1)),
+        ))
+        rig.http.machine = sm
+        val answer = kotlinx.serialization.json.buildJsonObject {
+            put("state_machine", sm)
+            put("updated_state_ref", ref(0))
+        }.toString()
+        rig.http.answerNext("/state", answer)
+        val p = kotlinx.serialization.json.JsonObject(rig.payload + mapOf(
+            "state_machine" to sm,
+            "state_ref" to ref(0),
+            "seek_to" to kotlinx.serialization.json.JsonNull,
+        ))
+        val frame = kotlinx.serialization.json.JsonObject(mapOf(
+            "type" to kotlinx.serialization.json.JsonPrimitive("message"),
+            "uri" to kotlinx.serialization.json.JsonPrimitive("hm://track-playback/v1/command"),
+            "payloads" to kotlinx.serialization.json.JsonArray(listOf(p)),
+        )).toString()
+        rig.engine.handleDealerFrame(frame)
+        rig.engine.handlePlayerEvent(PlayerEvent.Ended(10_000))
+        runCurrent()
+        assertTrue(seen.any { it is EngineEvent.ContextEnded }, seen.toString())
+        assertNull(rig.engine.queue.value)
+        assertEquals(listOf("last"), seen.filterIsInstance<EngineEvent.TrackLoading>().map { it.stateId })
+        collect.cancel()
+    }
+
+    @Test
+    fun ad_with_no_forward_transition_stalls_instead_of_rewinding_to_earlier_state() = runTest {
+        val rig = Rig(backgroundScope)
+        rig.start()
+        val seen = ArrayList<EngineEvent>()
+        val collect = launch(UnconfinedTestDispatcher(testScheduler)) { rig.engine.events.collect { seen += it } }
+        val baseTracks = rig.machine["tracks"]!!.jsonArray
+        val adTrack = kotlinx.serialization.json.JsonObject(
+            baseTracks[1].jsonObject + ("content_type" to kotlinx.serialization.json.JsonPrimitive("AD"))
+        )
+        val tracks = kotlinx.serialization.json.JsonArray(listOf(baseTracks[0], adTrack))
+        val earlier = kotlinx.serialization.json.JsonObject(rig.states[0].jsonObject + mapOf(
+            "state_id" to kotlinx.serialization.json.JsonPrimitive("earlier"),
+            "track" to kotlinx.serialization.json.JsonPrimitive(0),
+            "transitions" to kotlinx.serialization.json.JsonObject(emptyMap()),
+        ))
+        val adState = kotlinx.serialization.json.JsonObject(rig.states[2].jsonObject + mapOf(
+            "state_id" to kotlinx.serialization.json.JsonPrimitive("ad-dead-end"),
+            "track" to kotlinx.serialization.json.JsonPrimitive(1),
+            "transitions" to kotlinx.serialization.json.JsonObject(emptyMap()),
+        ))
+        val sm = kotlinx.serialization.json.JsonObject(rig.machine + mapOf(
+            "state_machine_id" to kotlinx.serialization.json.JsonPrimitive("ad-dead-end-sm"),
+            "tracks" to tracks,
+            "states" to kotlinx.serialization.json.JsonArray(listOf(earlier, adState)),
+        ))
+        val p = kotlinx.serialization.json.JsonObject(rig.payload + mapOf(
+            "state_machine" to sm,
+            "state_ref" to kotlinx.serialization.json.buildJsonObject {
+                put("state_index", kotlinx.serialization.json.JsonPrimitive(1))
+                put("paused", kotlinx.serialization.json.JsonPrimitive(false))
+            },
+            "seek_to" to kotlinx.serialization.json.JsonNull,
+        ))
+        val frame = kotlinx.serialization.json.JsonObject(mapOf(
+            "type" to kotlinx.serialization.json.JsonPrimitive("message"),
+            "uri" to kotlinx.serialization.json.JsonPrimitive("hm://track-playback/v1/command"),
+            "payloads" to kotlinx.serialization.json.JsonArray(listOf(p)),
+        )).toString()
+        rig.http.failNext("/player/command/", 500)
+        rig.engine.handleDealerFrame(frame)
+        runCurrent()
+        assertNull(rig.player.loaded)
+        assertTrue(seen.any { it is EngineEvent.Failure && it.message.startsWith("ad stalled") }, seen.toString())
+        collect.cancel()
+    }
+
+    @Test
+    fun ad_recovery_uses_show_next_when_skip_and_advance_are_null() = runTest {
+        val rig = Rig(backgroundScope)
+        rig.start()
+        val baseTracks = rig.machine["tracks"]!!.jsonArray
+        val adTrack = kotlinx.serialization.json.JsonObject(
+            baseTracks[1].jsonObject + ("content_type" to kotlinx.serialization.json.JsonPrimitive("AD"))
+        )
+        val tracks = kotlinx.serialization.json.JsonArray(listOf(baseTracks[0], adTrack, baseTracks[2]))
+        val earlier = kotlinx.serialization.json.JsonObject(rig.states[0].jsonObject + mapOf(
+            "state_id" to kotlinx.serialization.json.JsonPrimitive("earlier"),
+            "track" to kotlinx.serialization.json.JsonPrimitive(0),
+            "transitions" to kotlinx.serialization.json.JsonObject(emptyMap()),
+        ))
+        val adState = kotlinx.serialization.json.JsonObject(rig.states[2].jsonObject + mapOf(
+            "state_id" to kotlinx.serialization.json.JsonPrimitive("ad-show"),
+            "track" to kotlinx.serialization.json.JsonPrimitive(1),
+            "transitions" to kotlinx.serialization.json.buildJsonObject {
+                put("show_next", kotlinx.serialization.json.buildJsonObject {
+                    put("state_index", kotlinx.serialization.json.JsonPrimitive(2))
+                    put("paused", kotlinx.serialization.json.JsonPrimitive(false))
+                })
+            },
+        ))
+        val nextMusic = kotlinx.serialization.json.JsonObject(rig.states[3].jsonObject + mapOf(
+            "state_id" to kotlinx.serialization.json.JsonPrimitive("next-music"),
+            "track" to kotlinx.serialization.json.JsonPrimitive(2),
+            "transitions" to kotlinx.serialization.json.JsonObject(emptyMap()),
+        ))
+        val sm = kotlinx.serialization.json.JsonObject(rig.machine + mapOf(
+            "state_machine_id" to kotlinx.serialization.json.JsonPrimitive("ad-show-sm"),
+            "tracks" to tracks,
+            "states" to kotlinx.serialization.json.JsonArray(listOf(earlier, adState, nextMusic)),
+        ))
+        rig.http.machine = sm
+        val p = kotlinx.serialization.json.JsonObject(rig.payload + mapOf(
+            "state_machine" to sm,
+            "state_ref" to kotlinx.serialization.json.buildJsonObject {
+                put("state_index", kotlinx.serialization.json.JsonPrimitive(1))
+                put("paused", kotlinx.serialization.json.JsonPrimitive(false))
+            },
+            "seek_to" to kotlinx.serialization.json.JsonNull,
+        ))
+        val frame = kotlinx.serialization.json.JsonObject(mapOf(
+            "type" to kotlinx.serialization.json.JsonPrimitive("message"),
+            "uri" to kotlinx.serialization.json.JsonPrimitive("hm://track-playback/v1/command"),
+            "payloads" to kotlinx.serialization.json.JsonArray(listOf(p)),
+        )).toString()
+        rig.http.failNext("/player/command/", 500)
+        rig.engine.handleDealerFrame(frame)
+        runCurrent()
+        assertEquals(baseTracks[2].jsonObject["metadata"]!!.jsonObject["uri"]!!.jsonPrimitive.content, rig.player.loaded?.trackUri)
+    }
+
     /** A rig playing state 2 from 0, 10 s in (started_playing sent, next track preloaded). */
     private suspend fun playing(scope: kotlinx.coroutines.test.TestScope): Rig {
         val rig = Rig(scope.backgroundScope)

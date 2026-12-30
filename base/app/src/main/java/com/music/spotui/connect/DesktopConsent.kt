@@ -128,7 +128,7 @@ class DesktopConsentActivity : ComponentActivity() {
         // Nothing asked (gone already, or the app restarted under it): nothing to show.
         val o = DesktopConsent.open.value ?: run { finish(); return }
         asked = o
-        setContent { ConsentPage(o) }
+        setContent { com.music.spotui.ui.theme.SpotuiTheme { ConsentPage(o) } }
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() = DesktopConsent.finish(o, null)
         })

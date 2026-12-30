@@ -42,6 +42,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.Column
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DragHandle
@@ -71,8 +72,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.LocalPinnableContainer
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
 import android.os.SystemClock
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -135,7 +139,11 @@ private fun LazyItemScope.queueMotion(): Modifier =
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun TvQueuePanel(modifier: Modifier = Modifier, contentPadding: PaddingValues = PaddingValues()) {
+fun TvQueuePanel(
+    modifier: Modifier = Modifier,
+    contentPadding: PaddingValues = PaddingValues(),
+    compact: Boolean = false,
+) {
     val queue by SongPlayer.engineQueue
     val song = Graph.currentSongState
     val shuffle = song.shuffle.value
@@ -348,7 +356,7 @@ fun TvQueuePanel(modifier: Modifier = Modifier, contentPadding: PaddingValues = 
         }
     }
 
-    val startPad = TvPanels.Gutter + contentPadding.calculateStartPadding(direction)
+    val startPad = (if (compact) 0.dp else TvPanels.Gutter) + contentPadding.calculateStartPadding(direction)
     LazyColumn(
         state = listState,
         modifier = modifier
@@ -364,57 +372,59 @@ fun TvQueuePanel(modifier: Modifier = Modifier, contentPadding: PaddingValues = 
         contentPadding = PaddingValues(
             start = startPad,
             top = topPad,
-            end = TvPanels.Gutter + contentPadding.calculateEndPadding(direction),
+            end = (if (compact) 0.dp else TvPanels.Gutter) + contentPadding.calculateEndPadding(direction),
             bottom = bottomPad,
         ),
     ) {
-        item(key = "header") {
-            QueueHeader(
-                shuffle = shuffle,
-                repeatMode = repeatMode,
-                onShuffle = {
-                    SongPlayer.setShuffle(!shuffle)
-                    song.shuffle.value = !shuffle
-                },
-                onRepeat = { SongPlayer.cycleRepeat() },
-                onSaveAsPlaylist = if (saveableTrackIds.isNotEmpty()) { { saveDialogOpen = true } } else null,
-                onSurpriseMe = {
-                    if (!moodBusy) {
+        if (!compact) {
+            item(key = "header") {
+                QueueHeader(
+                    shuffle = shuffle,
+                    repeatMode = repeatMode,
+                    onShuffle = {
+                        SongPlayer.setShuffle(!shuffle)
+                        song.shuffle.value = !shuffle
+                    },
+                    onRepeat = { SongPlayer.cycleRepeat() },
+                    onSaveAsPlaylist = if (saveableTrackIds.isNotEmpty()) { { saveDialogOpen = true } } else null,
+                    onSurpriseMe = {
+                        if (!moodBusy) {
+                            moodBusy = true
+                            discoveryScope.launch {
+                                try {
+                                    com.music.spotui.ui.components.QueueDiscovery.surpriseMe(context)
+                                } finally {
+                                    moodBusy = false
+                                }
+                            }
+                        }
+                    },
+                )
+            }
+            item(key = "mood-chips") {
+                com.music.spotui.ui.components.QueueMoodChipStrip(
+                    activeMood = activeMood,
+                    busy = moodBusy,
+                    immersive = true,
+                    onSelect = { mood ->
+                        activeMood = mood
                         moodBusy = true
                         discoveryScope.launch {
                             try {
-                                com.music.spotui.ui.components.QueueDiscovery.surpriseMe(context)
+                                val added = com.music.spotui.ui.components.QueueDiscovery.reshapeQueue(mood)
+                                val msg = if (added > 0) context.getString(R.string.queue_mood_added, added, context.getString(mood.labelRes))
+                                else context.getString(R.string.queue_mood_empty)
+                                android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
                             } finally {
                                 moodBusy = false
                             }
                         }
-                    }
-                },
-            )
+                    },
+                    modifier = Modifier.padding(top = 8.dp, bottom = 4.dp),
+                )
+            }
         }
-        item(key = "mood-chips") {
-            com.music.spotui.ui.components.QueueMoodChipStrip(
-                activeMood = activeMood,
-                busy = moodBusy,
-                immersive = true,
-                onSelect = { mood ->
-                    activeMood = mood
-                    moodBusy = true
-                    discoveryScope.launch {
-                        try {
-                            val added = com.music.spotui.ui.components.QueueDiscovery.reshapeQueue(mood)
-                            val msg = if (added > 0) context.getString(R.string.queue_mood_added, added, context.getString(mood.labelRes))
-                            else context.getString(R.string.queue_mood_empty)
-                            android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
-                        } finally {
-                            moodBusy = false
-                        }
-                    }
-                },
-                modifier = Modifier.padding(top = 8.dp, bottom = 4.dp),
-            )
-        }
-        if (hasCurrent) {
+        if (!compact && hasCurrent) {
             item(key = "heading-now") {
                 QueueHeading(
                     title = stringResource(R.string.immersive_queue_now_playing),
@@ -458,6 +468,7 @@ fun TvQueuePanel(modifier: Modifier = Modifier, contentPadding: PaddingValues = 
         val autoAt = autoplayStart(order, byKey)
         val rowItem: @Composable LazyItemScope.(String) -> Unit = rowItem@{ k ->
             if (k == HEADING_NEXT) {
+                if (compact) return@rowItem
                 // A place the dragged row swaps with (it then changes part), never dragged itself.
                 ReorderableItem(reorder, key = k, enabled = false, animateItemModifier = queueMotion()) {
                     QueueHeading(
@@ -627,6 +638,7 @@ private fun QueueEntry(row: QRow, removed: SnapshotStateList<String>, dragging: 
             cover = item.song.coverUri,
             isCurrent = false,
             explicit = item.song.explicit,
+            isSmartPick = com.music.spotui.ui.screens.SmartShuffle.isRecommendation(item.song.spotifyTrackId),
             onClick = { SongPlayer.skipTo(item) },
             handle = {
                 Icon(
@@ -663,10 +675,14 @@ private fun QueueHeader(
             QueueToggle(Icons.AutoMirrored.Rounded.PlaylistAdd, stringResource(R.string.save_queue_as_playlist), false, onSaveAsPlaylist)
             Spacer(Modifier.width(8.dp))
         }
-        QueueToggle(Icons.Rounded.Shuffle, stringResource(R.string.immersive_queue_shuffle), shuffle, onShuffle)
+        QueueToggle(painterResource(R.drawable.ic_player_shuffle), stringResource(R.string.immersive_queue_shuffle), shuffle, onShuffle)
         Spacer(Modifier.width(8.dp))
         QueueToggle(
-            when (repeatMode) { 2 -> Icons.Rounded.RepeatOne; 3 -> RepeatIcons.once; else -> Icons.Rounded.Repeat },
+            when (repeatMode) {
+                2 -> rememberVectorPainter(RepeatIcons.repeatOne)
+                3 -> rememberVectorPainter(RepeatIcons.once)
+                else -> painterResource(R.drawable.ic_repeat)
+            },
             stringResource(R.string.immersive_queue_repeat),
             repeatMode != 0,
             onRepeat,
@@ -676,7 +692,11 @@ private fun QueueHeader(
 
 /** A round toggle: lit white when on, a quiet disc when off. */
 @Composable
-private fun QueueToggle(icon: ImageVector, description: String, on: Boolean, onClick: () -> Unit) {
+private fun QueueToggle(icon: ImageVector, description: String, on: Boolean, onClick: () -> Unit) =
+    QueueToggle(rememberVectorPainter(icon), description, on, onClick)
+
+@Composable
+private fun QueueToggle(painter: Painter, description: String, on: Boolean, onClick: () -> Unit) {
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
@@ -685,7 +705,7 @@ private fun QueueToggle(icon: ImageVector, description: String, on: Boolean, onC
             .background(if (on) Color.White else Color.White.copy(alpha = 0.14f))
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClick),
     ) {
-        Icon(icon, contentDescription = description, tint = if (on) Color.Black else Color.White, modifier = Modifier.size(20.dp))
+        Icon(painter, contentDescription = description, tint = if (on) Color.Black else Color.White, modifier = Modifier.size(20.dp))
     }
 }
 
@@ -708,12 +728,13 @@ private fun QueueHeading(
 
 @OptIn(ExperimentalGlideComposeApi::class)
 @Composable
-private fun QueueRow(
+internal fun QueueRow(
     title: String,
     artist: String,
     cover: String,
     isCurrent: Boolean,
     explicit: Boolean,
+    isSmartPick: Boolean = false,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     handle: (@Composable () -> Unit)? = null,
@@ -750,6 +771,15 @@ private fun QueueRow(
                 overflow = TextOverflow.Ellipsis,
             )
             Row(verticalAlignment = Alignment.CenterVertically) {
+                if (isSmartPick) {
+                    Icon(
+                        Icons.Outlined.AutoAwesome,
+                        contentDescription = stringResource(R.string.smart_shuffle_recommended),
+                        tint = TvPanels.Accent,
+                        modifier = Modifier.size(14.dp),
+                    )
+                    Spacer(Modifier.width(4.dp))
+                }
                 if (explicit) {
                     ExplicitBadge()
                     Spacer(Modifier.width(6.dp))

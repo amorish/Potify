@@ -45,7 +45,7 @@ android {
     // signed with the first key, as "Orpheon Beta"; releases are "app.orpheon",
     // signed with their own key, as "Orpheon". (Provisional ids: the rename from Myspoti.)
     // Local builds (no version given) are on the beta side, like the phone test builds.
-    val version = (findProperty("appVersionName") as String?) ?: "1.4.4"
+    val version = (findProperty("appVersionName") as String?) ?: "1.4.5"
     // "-beta" as in UpdateChecker.isBeta, one predicate for the app id, the label and the log stripping.
     val beta = findProperty("appVersionName") == null || version.contains("-beta")
     val localTestApp = findProperty("localTest") != null
@@ -61,10 +61,12 @@ android {
         minSdk = 29
         targetSdk = 36
         // CI release builds pass the tag's version (-PappVersionName / -PappVersionCode).
-        versionCode = (findProperty("appVersionCode") as String?)?.toIntOrNull() ?: 104004
+        versionCode = (findProperty("appVersionCode") as String?)?.toIntOrNull() ?: 104005
         versionName = version
         buildConfigField("int", "HOTFIX_REV", "${(findProperty("hotfixRev") as String?)?.toIntOrNull() ?: 0}")
         buildConfigField("String", "UPDATE_REPO", "\"${if (automixLab) "" else (findProperty("updateRepo") as String?) ?: System.getenv("MYSPOTI_UPDATE_REPO") ?: ""}\"")
+        val updateFallbackUrl = (findProperty("updateFallbackUrl") as String?) ?: System.getenv("MYSPOTI_UPDATE_FALLBACK_URL") ?: ""
+        buildConfigField("String", "UPDATE_FALLBACK_URL", "\"${if (automixLab) "" else updateFallbackUrl}\"")
         buildConfigField("String", "PROJECT_URL", "\"$projectUrl\"")
         buildConfigField("String", "APK_NAME", "\"$APK_NAME\"")
         val badgeServerUrl = (findProperty("badgeServerUrl") as String?) ?: System.getenv("MYSPOTI_BADGE_SERVER_URL") ?: ""
@@ -130,6 +132,7 @@ android {
             }
             manifestPlaceholders["cliEnabled"] = "true"
             buildConfigField("String", "UPDATE_REPO", "\"\"")
+            buildConfigField("String", "UPDATE_FALLBACK_URL", "\"\"")
         }
         release {
             // Real key when provided (CI releases); otherwise the debug key, so a local
@@ -140,6 +143,7 @@ android {
             if (findProperty("overDev") != null && !automixLab) {
                 manifestPlaceholders["appLabel"] = "Potify dev"
                 buildConfigField("String", "UPDATE_REPO", "\"\"")
+                buildConfigField("String", "UPDATE_FALLBACK_URL", "\"\"")
             }
             // The Mix Lab stays drivable from the CLI in its optimised build, as in its debug one.
             if (automixLab) manifestPlaceholders["cliEnabled"] = "true"
@@ -274,7 +278,7 @@ dependencies {
  */
 tasks.register("collectApks") {
     mustRunAfter("assembleRelease")
-    val version = (findProperty("appVersionName") as String?) ?: "1.4.4"
+    val version = (findProperty("appVersionName") as String?) ?: "1.4.5"
     val beta = version.contains("-beta")
     val app = when { findProperty("overDev") != null -> "$APK_NAME-dev"; beta -> "$APK_NAME-Beta"; else -> APK_NAME }
     // Copies: the configuration cache cannot keep a reference to the script's own values.

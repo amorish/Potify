@@ -65,8 +65,26 @@ object NativeAudio : app.myspoti.spotify.AccountAudio, app.myspoti.spotify.sync.
 
     @Volatile private var staleDeviceIds: Set<String> = loadInitialStaleIds()
 
-    /** Songs whose radio failed and for which Spotify's own autoplay was asked once (see [started]). */
-    private val autoplayFallbackAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    /** Rolling history of recently played tracks so autoplay does not bounce between the same radio songs. */
+    private val recentPlayedUris = ArrayDeque<String>()
+    private val recentPlayedKeys = ArrayDeque<String>()
+    private val autoplayRecentLock = Any()
+    private const val MAX_RECENT_AUTOPLAY = 100
+
+    private fun rememberPlayedTrack(uri: String, title: String, artists: String) {
+        if (!uri.startsWith("spotify:track:")) return
+        val key = com.music.spotui.extensions.AudioRoute.canonicalKey(title, artists)
+        synchronized(autoplayRecentLock) {
+            recentPlayedUris.remove(uri)
+            recentPlayedUris.addLast(uri)
+            while (recentPlayedUris.size > MAX_RECENT_AUTOPLAY) recentPlayedUris.removeFirst()
+            if (key.isNotBlank()) {
+                recentPlayedKeys.remove(key)
+                recentPlayedKeys.addLast(key)
+                while (recentPlayedKeys.size > MAX_RECENT_AUTOPLAY) recentPlayedKeys.removeFirst()
+            }
+        }
+    }
 
     /** Last time a takeover was undone, so a device that keeps taking playback cannot loop. */
     private var lastTakeBackAt = 0L
@@ -650,6 +668,7 @@ object NativeAudio : app.myspoti.spotify.AccountAudio, app.myspoti.spotify.sync.
                     val at = System.currentTimeMillis()
                     if (n.playing) {
                         pausedSince = 0L
+                        rememberPlayedTrack(n.uri, n.name, n.artists)
                         val pos = if (!n.buffering) n.positionMs + ((at - n.atMs) * n.speed).toLong() else n.positionMs
                         lastPlay = LastPlay(n.uri, n.contextUri, pos.coerceAtMost(n.durationMs), at)
                     } else if (pausedSince == 0L) pausedSince = at
@@ -734,31 +753,37 @@ object NativeAudio : app.myspoti.spotify.AccountAudio, app.myspoti.spotify.sync.
                             // last song. Only a different song already playing here cancels it.
                             fun stillOnEndedSong() = engine === e && e.now.value?.uri.let { it == null || it == seed }
                             if (!stillOnEndedSong()) return@runCatching
-                            val radio = kotlinx.coroutines.withTimeout(10_000) {
-                                spotify.extras.radio(seed) ?: error("radio unavailable")
+                            val (seenUris, seenKeys) = synchronized(autoplayRecentLock) {
+                                recentPlayedUris.toList() to recentPlayedKeys.toList()
                             }
-                            if (!stillOnEndedSong()) return@runCatching
-                            val tracks = kotlinx.coroutines.withTimeout(10_000) {
-                                spotify.playlists.tracks(radio, 0, 30).items
-                            }.filter { it.uri != seed && it.uri.startsWith("spotify:track:") }
-                            if (!stillOnEndedSong()) return@runCatching
-                            val first = tracks.firstOrNull() ?: error("radio returned no next song")
-                            log("autoplay: continuing in song radio")
-                            e.play(radio, first.uri)
-                        }.onFailure { t ->
-                            log("autoplay failed: ${t.javaClass.simpleName}: ${t.message}")
-                            // A radio we could not ask must not end the music. The song alone
-                            // lets Spotify's own autoplay choose what comes next; once per song
-                            // so a radio that keeps failing cannot loop on the same track.
-                            val now = System.currentTimeMillis()
-                            if (now - (autoplayFallbackAt[seed] ?: 0L) > 60_000) {
-                                if (autoplayFallbackAt.size > 64) autoplayFallbackAt.clear()
-                                autoplayFallbackAt[seed] = now
-                                scope.launch {
-                                    runCatching { if (engine === e) e.play(seed) }
-                                        .onFailure { log("autoplay fallback failed: ${it.message}") }
+                            val seeds = listOfNotNull(seed, seenUris.asReversed().firstOrNull { it != seed })
+                            var chosen: Pair<String, String>? = null
+                            for (candidateSeed in seeds) {
+                                val radio = kotlinx.coroutines.withTimeout(10_000) {
+                                    spotify.extras.radio(candidateSeed)
+                                } ?: continue
+                                if (!stillOnEndedSong()) return@runCatching
+                                val items = kotlinx.coroutines.withTimeout(10_000) {
+                                    spotify.playlists.tracks(radio, 0, 50).items
+                                }
+                                if (!stillOnEndedSong()) return@runCatching
+                                val pick = com.music.spotui.extensions.AudioRoute.pickAutoplayTrack(
+                                    seed = seed,
+                                    candidates = items.map { Triple(it.uri, it.name, it.artists.joinToString(", ") { a -> a.name }) },
+                                    recentUris = seenUris,
+                                    recentCanonicalKeys = seenKeys,
+                                )
+                                if (pick != null) {
+                                    chosen = radio to pick
+                                    break
                                 }
                             }
+                            val (radio, nextUri) = chosen ?: error("radio returned no unseen next song")
+                            log("autoplay: continuing in song radio")
+                            e.play(radio, nextUri)
+                        }.onFailure { t ->
+                            // Never replay the ended seed track on failure: that traps playback on the same song.
+                            log("autoplay failed: ${t.javaClass.simpleName}: ${t.message}")
                         }
                     }
                 }

@@ -40,6 +40,11 @@ class AdBlockTest {
         assertEquals(body, AdBlock.withoutAds(body, blocking = true))
     }
 
+    @Test fun `withoutAds does not rewrite advance to a cyclic skip_next`() {
+        val body = """{"state_machine":{"tracks":[{"content_type":"TRACK","metadata":{"uri":"spotify:track:1"}},{"content_type":"AD","metadata":{"uri":"spotify:ad:1"}},{"content_type":"TRACK","metadata":{"uri":"spotify:track:2"}}],"states":[{"track":0,"transitions":{"advance":{"state_index":1},"skip_next":{"state_index":2}}},{"track":1,"transitions":{}},{"track":2,"transitions":{"advance":{"state_index":0}}}]}}"""
+        assertEquals(body, AdBlock.withoutAds(body, blocking = true))
+    }
+
     @Test fun `while the blocker is off the page is refused nothing, ads and trackers alike`() {
         assertFalse(AdBlock.active.value)
         assertFalse(AdBlock.isBlocked(adAudio))

@@ -162,7 +162,7 @@ fun SetupScreen(onDone: () -> Unit) {
     val reduce = com.music.spotui.ui.look.rememberReduceMotion()
     // Back goes to the previous step.
     androidx.activity.compose.BackHandler(enabled = index > 0) { index-- }
-    Box(Modifier.fillMaxSize().background(Color(0xFF070A08))) {
+    Box(Modifier.fillMaxSize().background(Color(0xFF080A08))) {
         AuroraTopBackdrop(
             reduceMotion = reduce,
             modifier = Modifier.fillMaxWidth().height(420.dp).align(Alignment.TopCenter),
@@ -227,7 +227,7 @@ internal const val STEP_ACCOUNT = 5
 fun AccountChoiceScreen(onBack: () -> Unit, onDone: () -> Unit) {
     androidx.activity.compose.BackHandler(onBack = onBack)
     val reduce = com.music.spotui.ui.look.rememberReduceMotion()
-    Box(Modifier.fillMaxSize().background(Color(0xFF070A08))) {
+    Box(Modifier.fillMaxSize().background(Color(0xFF080A08))) {
         AuroraTopBackdrop(
             reduceMotion = reduce,
             modifier = Modifier.fillMaxWidth().height(420.dp).align(Alignment.TopCenter),
@@ -370,9 +370,16 @@ private fun Modifier.riseIn(index: Int): Modifier {
 @Composable
 private fun PermissionsStep(onNext: () -> Unit) {
     val context = LocalContext.current
-    // Re-read when coming back from a system dialog or the settings.
+    // Re-read permissions immediately when returning from a system dialog or Android Settings (no polling loop).
     var tick by remember { mutableIntStateOf(0) }
-    LaunchedEffect(Unit) { while (true) { kotlinx.coroutines.delay(800); tick++ } }
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    androidx.compose.runtime.DisposableEffect(lifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) tick++
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { tick++ }
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 16.dp),
@@ -549,9 +556,9 @@ private fun AuroraTopBackdrop(reduceMotion: Boolean, modifier: Modifier = Modifi
                 .background(
                     Brush.verticalGradient(
                         0f to Color.Transparent,
-                        0.45f to Color(0xFF070A08).copy(alpha = 0.35f),
-                        0.82f to Color(0xFF070A08).copy(alpha = 0.88f),
-                        1f to Color(0xFF070A08),
+                        0.45f to Color(0xFF080A08).copy(alpha = 0.35f),
+                        0.82f to Color(0xFF080A08).copy(alpha = 0.88f),
+                        1f to Color(0xFF080A08),
                     ),
                 ),
         )
@@ -569,6 +576,7 @@ private fun ExtensionsStep(onBrowse: () -> Unit, onLater: () -> Unit) {
         }
     }
     var installBundle by remember { mutableStateOf(!allInstalled) }
+    var cacheSongs by remember { mutableStateOf(com.music.spotui.data.preferences.CacheSongsChoicePref.enabled) }
     var installing by remember { mutableStateOf(false) }
     var currentName by remember { mutableStateOf("") }
 
@@ -582,6 +590,45 @@ private fun ExtensionsStep(onBrowse: () -> Unit, onLater: () -> Unit) {
             SetupSubtitle(stringResource(R.string.setup_ext_subtitle), Modifier.riseIn(row++))
         }
         Spacer(Modifier.height(2.dp))
+        Column(
+            modifier = Modifier
+                .riseIn(row++)
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(tone(0xFF141816))
+                .border(1.dp, AppAccent.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            CardTitle(stringResource(R.string.setup_cache_songs_title))
+            CardDetail(stringResource(R.string.setup_cache_songs_detail), lineHeight = 17.sp)
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                for ((choice, labelRes) in listOf(true to R.string.setup_cache_yes, false to R.string.setup_cache_no)) {
+                    val active = cacheSongs == choice
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(38.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(if (active) AppAccent else tone(0xFF222825))
+                            .border(1.dp, if (active) AppAccent else tone(0xFF39403C), RoundedCornerShape(50))
+                            .clickable(enabled = !installing) {
+                                cacheSongs = choice
+                                com.music.spotui.data.preferences.CacheSongsChoicePref.set(context, choice)
+                                com.music.spotui.extensions.Extensions.applySourceOrderForCacheChoice(choice)
+                            },
+                    ) {
+                        Text(
+                            stringResource(labelRes),
+                            color = if (active) Color.Black else AppText,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                }
+            }
+        }
         Column(
             modifier = Modifier
                 .riseIn(row++)
@@ -625,7 +672,9 @@ private fun ExtensionsStep(onBrowse: () -> Unit, onLater: () -> Unit) {
                 },
                 onClick = {
                     if (installing) return@SetupButton
+                    com.music.spotui.data.preferences.CacheSongsChoicePref.set(context, cacheSongs)
                     if (!installBundle) {
+                        com.music.spotui.extensions.Extensions.applySourceOrderForCacheChoice(cacheSongs)
                         onBrowse()
                         return@SetupButton
                     }
@@ -634,6 +683,7 @@ private fun ExtensionsStep(onBrowse: () -> Unit, onLater: () -> Unit) {
                         val added = com.music.spotui.extensions.Extensions.installDefaultBundle { name ->
                             currentName = name
                         }
+                        com.music.spotui.extensions.Extensions.applySourceOrderForCacheChoice(cacheSongs)
                         if (added == 0 && !allInstalled) {
                             android.widget.Toast.makeText(
                                 context, context.getString(R.string.setup_ext_install_failed), android.widget.Toast.LENGTH_LONG,
@@ -645,7 +695,13 @@ private fun ExtensionsStep(onBrowse: () -> Unit, onLater: () -> Unit) {
                 },
                 modifier = Modifier.fillMaxWidth().height(52.dp),
             )
-            SetupLinkButton(stringResource(R.string.setup_ext_home), { if (!installing) onLater() }, Modifier.fillMaxWidth().height(46.dp))
+            SetupLinkButton(stringResource(R.string.setup_ext_home), {
+                if (!installing) {
+                    com.music.spotui.data.preferences.CacheSongsChoicePref.set(context, cacheSongs)
+                    com.music.spotui.extensions.Extensions.applySourceOrderForCacheChoice(cacheSongs)
+                    onLater()
+                }
+            }, Modifier.fillMaxWidth().height(46.dp))
         }
     }
 }

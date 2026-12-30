@@ -230,31 +230,69 @@ fun ExtensionsScreen(navController: NavController) {
             }
             if (registry.extensions.isEmpty()) {
                 InstalledEmptyState(onBrowse = { tab = 0 })
-            } else {
+            }
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 6.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(tone(0xFF171717))
+                    .border(1.dp, tone(0xFF282828), RoundedCornerShape(14.dp)),
+            ) {
+                if (registry.extensions.isNotEmpty()) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                com.music.spotui.extensions.ExtensionUpdates.setAutoUpdate(
+                                    ctx, !com.music.spotui.extensions.ExtensionUpdates.autoUpdate,
+                                )
+                            }
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                    ) {
+                        Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                            Text(
+                                stringResource(R.string.extensions_auto_update_title),
+                                color = AppText,
+                                fontSize = 14.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                stringResource(R.string.extensions_auto_update_detail),
+                                color = AppMuted,
+                                fontSize = 12.sp,
+                                lineHeight = 16.sp,
+                                modifier = Modifier.padding(top = 2.dp),
+                            )
+                        }
+                        androidx.compose.material3.Switch(
+                            checked = com.music.spotui.extensions.ExtensionUpdates.autoUpdate,
+                            onCheckedChange = { com.music.spotui.extensions.ExtensionUpdates.setAutoUpdate(ctx, it) },
+                        )
+                    }
+                    HorizontalDivider(color = tone(0xFF282828), modifier = Modifier.padding(horizontal = 14.dp))
+                }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 6.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(tone(0xFF171717))
-                        .border(1.dp, tone(0xFF282828), RoundedCornerShape(14.dp))
                         .clickable {
-                            com.music.spotui.extensions.ExtensionUpdates.setAutoUpdate(
-                                ctx, !com.music.spotui.extensions.ExtensionUpdates.autoUpdate,
+                            com.music.spotui.extensions.ExtensionUpdates.setAutoTranslate(
+                                ctx, !com.music.spotui.extensions.ExtensionUpdates.autoTranslate,
                             )
                         }
                         .padding(horizontal = 14.dp, vertical = 12.dp),
                 ) {
                     Column(Modifier.weight(1f).padding(end = 12.dp)) {
                         Text(
-                            stringResource(R.string.extensions_auto_update_title),
+                            stringResource(R.string.extensions_auto_translate_title),
                             color = AppText,
                             fontSize = 14.5.sp,
                             fontWeight = FontWeight.SemiBold,
                         )
                         Text(
-                            stringResource(R.string.extensions_auto_update_detail),
+                            stringResource(R.string.extensions_auto_translate_detail),
                             color = AppMuted,
                             fontSize = 12.sp,
                             lineHeight = 16.sp,
@@ -262,8 +300,8 @@ fun ExtensionsScreen(navController: NavController) {
                         )
                     }
                     androidx.compose.material3.Switch(
-                        checked = com.music.spotui.extensions.ExtensionUpdates.autoUpdate,
-                        onCheckedChange = { com.music.spotui.extensions.ExtensionUpdates.setAutoUpdate(ctx, it) },
+                        checked = com.music.spotui.extensions.ExtensionUpdates.autoTranslate,
+                        onCheckedChange = { com.music.spotui.extensions.ExtensionUpdates.setAutoTranslate(ctx, it) },
                     )
                 }
             }
@@ -427,16 +465,19 @@ private fun CategoryChips(categories: List<Category>, selected: Category?, onSel
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         (listOf<Category?>(null) + categories).forEach { c ->
             val on = c == selected
+            val bg = com.music.spotui.ui.components.animatedTint(if (on) chipOn else chipOff, label = "extChipBg")
+            val fg = com.music.spotui.ui.components.animatedTint(if (on) Color.Black else AppText, label = "extChipFg")
+            val border = com.music.spotui.ui.components.animatedTint(if (on) Color.Transparent else tone(0xFF3E3E3E), label = "extChipBorder")
             Text(
                 stringResource(categoryLabel(c)),
-                color = if (on) Color.Black else AppText,
+                color = fg,
                 fontSize = 13.sp,
                 fontWeight = if (on) FontWeight.Bold else FontWeight.SemiBold,
                 maxLines = 1,
                 modifier = Modifier
                     .clip(RoundedCornerShape(50))
-                    .background(if (on) chipOn else chipOff)
-                    .then(if (!on) Modifier.border(1.dp, tone(0xFF3E3E3E), RoundedCornerShape(50)) else Modifier)
+                    .background(bg)
+                    .border(1.dp, border, RoundedCornerShape(50))
                     .clickable { onSelect(if (on) null else c) }
                     .padding(horizontal = 16.dp, vertical = 8.dp),
             )
@@ -626,21 +667,15 @@ private fun StoreRow(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(top = 2.dp),
                 )
-                else -> Row(verticalAlignment = Alignment.Top, modifier = Modifier.padding(top = 2.dp)) {
-                    Text(
-                        lineText,
-                        color = if (hidden) Warning else AppMuted,
-                        fontSize = 12.5.sp,
-                        maxLines = 2,
-                        lineHeight = 17.sp,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                    if (tr.eligible) {
-                        Spacer(Modifier.width(4.dp))
-                        TranslateDescriptionIcon(tr, iconSize = 16.dp)
-                    }
-                }
+                else -> Text(
+                    lineText,
+                    color = if (hidden) Warning else AppMuted,
+                    fontSize = 12.5.sp,
+                    maxLines = 2,
+                    lineHeight = 17.sp,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 2.dp),
+                )
             }
         }
         if (notWorkingReason != null) {
@@ -789,13 +824,9 @@ private fun InstalledRow(e: InstalledExtension, error: String?, status: app.mysp
                 when {
                     notWorkingReason != null -> Text(notWorkingReason, color = AppMuted, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     !e.enabled -> Text(stringResource(R.string.extension_off), color = AppMuted, fontSize = 12.sp)
-                    else -> Row(verticalAlignment = Alignment.CenterVertically) {
+                    else -> {
                         val shown = tr.text.ifBlank { authorLine(e.author, e.origin?.repo) }.cleanExtDashes()
-                        Text(shown, color = AppMuted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                        if (tr.eligible) {
-                            Spacer(Modifier.width(4.dp))
-                            TranslateDescriptionIcon(tr, iconSize = 15.dp)
-                        }
+                        Text(shown, color = AppMuted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
                 m?.let { ActionIcons(it.asks().filter { a -> a.key in e.granted }) }

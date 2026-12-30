@@ -39,7 +39,7 @@ fun getCachedLibraryEntries(context: Context): List<LibraryEntry> = runCatching 
     val arr = JSONArray(raw)
     // Legacy cache entries written before `pinned` was persisted would flash the wrong list order
     // at startup; wait briefly for ScreenCache.libraryRoot instead.
-    if (arr.length() > 0 && !arr.getJSONObject(0).has("pinned")) return emptyList()
+    if (arr.length() > 0 && (!arr.getJSONObject(0).has("pinned") || !arr.getJSONObject(0).has("ownerUri"))) return emptyList()
     (0 until arr.length()).map { i ->
         arr.getJSONObject(i).let { o ->
             LibraryEntry(

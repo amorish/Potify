@@ -1558,7 +1558,7 @@ object SongPlayer {
     fun playSong(
         song: String, context: Context? = null, contextUri: String? = null, order: List<String>? = null, positionMs: Long? = null,
         songs: List<SongsModel>? = null, askExtensions: Boolean = true, alone: Boolean = false,
-        spotifyFirst: Boolean = false, singleShot: Boolean = false,
+        spotifyFirst: Boolean = false, singleShot: Boolean = false, preserveFallback: Boolean = false,
     ) {
         userActed()
         LocalPlayer.cancelPrefetch()
@@ -1570,6 +1570,7 @@ object SongPlayer {
         pendingDrag = null
         main.removeCallbacks(expirePendingDrag)
         MixedPlaylistQueue.clear()
+        smartOrderDue = null
         if (order == null) AppShuffle.clear()
         // Data saver on mobile data: Spotify can't stream, only downloads and Local Files play.
         if (com.music.spotui.data.DataSaver.active) {
@@ -1589,7 +1590,7 @@ object SongPlayer {
                 routedId!!,
                 songs?.firstOrNull { it.spotifyTrackId == routedId },
                 knownContextName(ctx),
-                { playSong(song, context, contextUri, order, positionMs, askExtensions = false, alone = alone, singleShot = singleShot) },
+                { playSong(song, context, contextUri, order, positionMs, askExtensions = false, alone = alone, singleShot = singleShot, preserveFallback = true) },
                 songs = songs,
                 contextUri = ctx, spotifyFirst = spotifyFirst,
             ) { isLatest, shown ->
@@ -1602,7 +1603,9 @@ object SongPlayer {
             AppLog.d("audio: $it, Spotify plays $routedId")
         }
         routeAsk.incrementAndGet(); routingState.value = null
-        spotifyFallbackId = null; fallbackRest = null; fallbackWatch?.cancel()
+        if (!preserveFallback) {
+            spotifyFallbackId = null; fallbackRest = null; fallbackWatch?.cancel()
+        }
         LocalPlayer.stop()
         cancelBurst()
         cancelPendingToggle()
@@ -2017,7 +2020,7 @@ object SongPlayer {
         // The local queue after it, for the extensions to go on with once Spotify has played it.
         fallbackRest = Triple(id, LocalPlayer.upcoming().map { (_, u) -> localSong(u).copy(spotifyTrackId = LocalPlayer.spotifyIdOf(u)) }, LocalPlayer.contextName)
         playSong(buildSpotifyPlayQuery(id, t.title, t.artist), contextUri = LocalPlayer.contextUri.ifBlank { null },
-            positionMs = positionMs.takeIf { it > 0 }, askExtensions = false)
+            positionMs = positionMs.takeIf { it > 0 }, askExtensions = false, preserveFallback = true)
         watchFallback(id, t.title)
         return true
     }
@@ -2084,7 +2087,7 @@ object SongPlayer {
             // The next one is not on the extensions either: Spotify is tried for it, watched the same way.
             spotifyPlayed.add(next.spotifyTrackId)
             fallbackRest = Triple(next.spotifyTrackId, songs.drop(1), name)
-            playSong(buildSpotifyPlayQuery(next.spotifyTrackId, next.title, next.singer), positionMs = null, askExtensions = false)
+            playSong(buildSpotifyPlayQuery(next.spotifyTrackId, next.title, next.singer), positionMs = null, askExtensions = false, preserveFallback = true)
             watchFallback(next.spotifyTrackId, next.title)
         }) { isLatest, _ ->
             com.music.spotui.extensions.ExtensionAudio.playList(songs, next, name, shuffle = false, isLatest = isLatest)
@@ -2217,7 +2220,7 @@ object SongPlayer {
         spotifyFallbackId = trackId
         val end = (t.durationMs.takeIf { it > 0 } ?: LocalPlayer.duration()) - END_LEAD_MS
         playSong(buildSpotifyPlayQuery(trackId, t.title, t.artist), contextUri = SPOTIFY_TRACK_PREFIX + trackId,
-            positionMs = end.takeIf { it > 0 }, askExtensions = false)
+            positionMs = end.takeIf { it > 0 }, askExtensions = false, preserveFallback = true)
     }
 
     private const val POSITION_SAVE_MS = 10_000L
@@ -2430,6 +2433,8 @@ object SongPlayer {
         if (resumeThroughExtensions(wasLocal)) { Haptics.click(); return }
         // Smart shuffle was turned off while paused: the list's order comes back as it plays on.
         plainOrderDue?.let { if (restorePlainOrder(it)) return }
+        // Smart shuffle was turned on while paused: apply the mixed order now instead of autoplaying earlier.
+        smartOrderDue?.let { if (applyDeferredSmartOrder(it)) return }
         // Myspoti's shuffle turned on or off while paused: the song goes on in the list's new order.
         if (AppShuffle.resume()) { Haptics.click(); return }
         if (!isEpisode && refusedWithoutAccountPlayer(null, trackIdOf(_nowPlaying.value.uri))) return
@@ -3055,15 +3060,68 @@ object SongPlayer {
     @Volatile private var smartPlayed: String? = null
     /** Smart shuffle ended on this list while paused: its order comes back at the next play. */
     @Volatile private var plainOrderDue: String? = null
+    /** Smart shuffle turned on while paused: holds the mixed order until the user presses Play. */
+    private data class DeferredSmartOrder(
+        val ctx: String,
+        val trackId: String,
+        val startSong: SongsModel,
+        val order: List<String>,
+        val songs: List<SongsModel>,
+    )
+    @Volatile private var smartOrderDue: DeferredSmartOrder? = null
 
     /** The list and order of the last play, kept for the replays that name a song only. */
     @Volatile private var playedOrder: Pair<String, List<String>?>? = null
 
-    private fun endSmartShuffle(ctx: String) {
-        if (smartPlayed != ctx) return
+    internal fun deferSmartShuffle(ctx: String, startSong: SongsModel, mixed: List<SongsModel>) {
+        val uris = mixed.map { "spotify:track:${it.spotifyTrackId}" }
+        plainOrderDue = null
         smartPlayed = null
-        if (_nowPlaying.value.contextUri != ctx) return
-        if (playing) restorePlainOrder(ctx) else plainOrderDue = ctx
+        smartOrderDue = DeferredSmartOrder(ctx, startSong.spotifyTrackId, startSong, uris, mixed)
+        val fallback = mixed.drop(1).associateBy { "spotify:track:${it.spotifyTrackId}" }
+        previewQueueNextUp(ctx, uris.drop(1), fallback)
+    }
+
+    private fun applyDeferredSmartOrder(d: DeferredSmartOrder): Boolean {
+        smartOrderDue = null
+        if (com.music.spotui.ui.screens.SmartShuffle.on.value != d.ctx ||
+            _nowPlaying.value.contextUri != d.ctx ||
+            LocalPlayer.active.value ||
+            trackIdOf(_nowPlaying.value.uri) != d.trackId
+        ) return false
+        Log.d(TAG, "smart shuffle on (deferred from pause): playing ${d.ctx} in mixed order")
+        playSong(
+            d.startSong.url,
+            contextUri = d.ctx,
+            order = d.order,
+            positionMs = getCurrentPosition().takeIf { it > 0L },
+            songs = d.songs,
+            askExtensions = false,
+        )
+        return true
+    }
+
+    private fun endSmartShuffle(ctx: String) {
+        val hadDeferred = smartOrderDue?.ctx == ctx
+        if (hadDeferred) smartOrderDue = null
+        main.post {
+            val recIds = com.music.spotui.ui.screens.SmartShuffle.recommended.value
+            com.music.spotui.ui.screens.SmartShuffle.recommended.value = emptySet()
+            if (LocalPlayer.active.value) {
+                smartPlayed = null
+                if (recIds.isNotEmpty()) LocalPlayer.removeUpcomingMatching(recIds)
+                return@post
+            }
+            if (hadDeferred && smartPlayed != ctx) {
+                clearQueuePreview()
+                apiQueue?.let(::applyQueue)
+                return@post
+            }
+            if (smartPlayed != ctx) return@post
+            smartPlayed = null
+            if (_nowPlaying.value.contextUri != ctx) return@post
+            if (playing) restorePlainOrder(ctx) else plainOrderDue = ctx
+        }
     }
 
     /** Plays the song now playing again in [ctx] as it was before the smart shuffle, where it is. */
