@@ -307,10 +307,15 @@ fun SumUpSearchScreen(
                 }
             } else {
                 item(key = "browse-sections") {
-                    BrowseAllSection { genre, title ->
-                        if (genre == NEW_RELEASES_GENRE) navController.navigate(com.music.spotui.ui.navigation.Routes.NewReleases.route)
-                        else navController.navigate(categoryRoute(genre, title))
-                    }
+                    BrowseAllSection(
+                        onCategoryClick = { genre, title ->
+                            if (genre == NEW_RELEASES_GENRE) navController.navigate(com.music.spotui.ui.navigation.Routes.NewReleases.route)
+                            else navController.navigate(categoryRoute(genre, title))
+                        },
+                        onSeeAll = { key ->
+                            navController.navigate("${com.music.spotui.ui.navigation.Routes.BrowseSection.route}/${android.net.Uri.encode(key)}")
+                        },
+                    )
                 }
             }
         } else {
@@ -877,11 +882,138 @@ fun SearchPlaylistRow(playlist: com.music.spotui.data.entity.LibraryEntry, onCli
 const val NEW_RELEASES_GENRE = "new-releases"
 
 /** One browse category tile: Spotify's own category (title, colour, artwork). */
-private data class BrowseTile(val key: String, val title: String, val color: Color, val image: String)
-private data class BrowseSectionUi(val title: String?, val items: List<BrowseTile>)
+internal data class BrowseTile(val key: String, val title: String, val color: Color, val image: String)
+internal data class BrowseSectionUi(val id: String, val title: String?, val items: List<BrowseTile>, val isTopCompact: Boolean = false)
+
+internal object BrowseSectionCache {
+    private val map = java.util.concurrent.ConcurrentHashMap<String, BrowseSectionUi>()
+    fun putAll(sections: List<BrowseSectionUi>) {
+        sections.forEach { map[it.id] = it }
+    }
+    fun get(id: String): BrowseSectionUi? = map[id]
+}
+
+private const val TOP_COMPACT_COUNT = 6
+private const val SECTION_PREVIEW_COUNT = 6
+
+private fun normalizeBrowseSections(raw: List<BrowseSectionUi>): List<BrowseSectionUi> {
+    if (raw.isEmpty()) return emptyList()
+    // If Spotify already returned multiple titled sections, keep them as-is with the top 6 compact.
+    val hasTitledMulti = raw.size > 1 && raw.drop(1).any { !it.title.isNullOrBlank() }
+    if (hasTitledMulti) {
+        val first = raw.first()
+        val topItems = first.items.take(TOP_COMPACT_COUNT)
+        val overflow = first.items.drop(TOP_COMPACT_COUNT)
+        val out = ArrayList<BrowseSectionUi>()
+        if (topItems.isNotEmpty()) out += BrowseSectionUi("sec_top", null, topItems, isTopCompact = true)
+        if (overflow.isNotEmpty()) out += BrowseSectionUi("sec_more_for_you", first.title ?: "More for you", overflow)
+        raw.drop(1).forEachIndexed { i, sec ->
+            if (sec.items.isNotEmpty()) {
+                val safeId = "sec_${i}_${sec.title.orEmpty().lowercase(java.util.Locale.ROOT).replace(Regex("[^a-z0-9]+"), "_")}"
+                out += sec.copy(id = safeId, isTopCompact = false)
+            }
+        }
+        return out
+    }
+
+    // Spotify's web API returns one flat "Browse all" list — classify the real tiles into
+    // Spotify mobile's exact subsection order (preserving real URIs, colors, and covers).
+    val all = raw.flatMap { it.items }.distinctBy { it.key.ifBlank { it.title.lowercase(java.util.Locale.ROOT) } }
+    if (all.isEmpty()) return emptyList()
+
+    fun norm(t: BrowseTile) = t.title.lowercase(java.util.Locale.ROOT)
+    val used = HashSet<String>()
+    fun pick(pred: (String) -> Boolean, max: Int = Int.MAX_VALUE): List<BrowseTile> {
+        val list = ArrayList<BrowseTile>()
+        for (t in all) {
+            val k = t.key.ifBlank { norm(t) }
+            if (k in used) continue
+            if (pred(norm(t))) {
+                used += k
+                list += t
+                if (list.size >= max) break
+            }
+        }
+        return list
+    }
+
+    val topKeywords = listOf("music", "podcast", "audiobook", "live event", "made for you", "home of i-pop", "i-pop", "bollywood")
+    val top = ArrayList<BrowseTile>()
+    for (kw in topKeywords) {
+        if (top.size >= TOP_COMPACT_COUNT) break
+        val match = all.firstOrNull { t ->
+            val k = t.key.ifBlank { norm(t) }
+            k !in used && (norm(t) == kw || (kw.length > 5 && kw in norm(t) && (kw != "podcast" || "chart" !in norm(t)) && (kw != "music" || norm(t) == "music")))
+        }
+        if (match != null) {
+            used += match.key.ifBlank { norm(match) }
+            top += match
+        }
+    }
+    if (top.size < TOP_COMPACT_COUNT) {
+        for (t in all) {
+            if (top.size >= TOP_COMPACT_COUNT) break
+            val k = t.key.ifBlank { norm(t) }
+            if (k !in used && "new releases" !in norm(t)) {
+                used += k
+                top += t
+            }
+        }
+    }
+
+    val moreForYou = pick({ n ->
+        n.contains("new release") || n.contains("upcoming") || n.contains("chart") || n.contains("wrapped") ||
+            n.contains("new year") || n.contains("echo") || n.contains("trending")
+    })
+    val genres = pick({ n ->
+        listOf(
+            "pop", "rock", "indie", "alternative", "dance", "electronic", "classical", "hip-hop", "hip hop",
+            "rap", "r&b", "soul", "jazz", "metal", "country", "k-pop", "latin", "afro", "folk", "punk",
+            "blues", "funk", "ambient", "reggae", "punjabi", "hindi", "tamil", "telugu", "malayalam",
+            "desi", "devotional", "sufi", "instrumental", "acoustic", "lo-fi", "lofi", "ghazal",
+        ).any { it in n } && "podcast" !in n && "audiobook" !in n
+    })
+    val podcasts = if (com.music.spotui.data.api.Features.PODCASTS) {
+        pick({ n ->
+            listOf(
+                "podcast", "arts", "entertainment", "history", "self-care", "business", "technology",
+                "comedy", "true crime", "news", "sport", "education", "health", "society", "culture",
+                "documentary", "science",
+            ).any { it in n }
+        })
+    } else emptyList()
+    val audiobooks = pick({ n ->
+        listOf(
+            "audiobook", "romance", "self-help", "happiness", "literature", "fiction", "historical",
+            "biography", "memoir", "thriller", "fantasy", "sci-fi", "mystery",
+        ).any { it in n }
+    })
+    val moods = pick({ n ->
+        listOf(
+            "love", "sleep", "mood", "party", "student", "chill", "workout", "focus", "study",
+            "gaming", "cooking", "dining", "travel", "commute", "wellness", "kids", "family",
+            "summer", "winter", "monsoon", "rain", "romantic", "sad", "happy", "energy", "relax",
+            "at home", "feel good",
+        ).any { it in n }
+    })
+    val explore = all.filter { (it.key.ifBlank { norm(it) }) !in used }
+
+    return buildList {
+        if (top.isNotEmpty()) add(BrowseSectionUi("sec_top", null, top, isTopCompact = true))
+        if (moreForYou.isNotEmpty()) add(BrowseSectionUi("sec_more_for_you", "More for you", moreForYou))
+        if (genres.isNotEmpty()) add(BrowseSectionUi("sec_genres", "Genres", genres))
+        if (podcasts.isNotEmpty()) add(BrowseSectionUi("sec_podcasts", "Podcasts", podcasts))
+        if (audiobooks.isNotEmpty()) add(BrowseSectionUi("sec_audiobooks", "Audiobooks", audiobooks))
+        if (moods.isNotEmpty()) add(BrowseSectionUi("sec_moods", "Moods & Activities", moods))
+        if (explore.isNotEmpty()) add(BrowseSectionUi("sec_explore", "Explore", explore))
+    }
+}
 
 @Composable
-fun BrowseAllSection(onCategoryClick: (genre: String, title: String) -> Unit) {
+fun BrowseAllSection(
+    onCategoryClick: (genre: String, title: String) -> Unit,
+    onSeeAll: (sectionKey: String) -> Unit = {},
+) {
     val newReleases = stringResource(R.string.browse_new_releases)
     var retryTick by remember { androidx.compose.runtime.mutableIntStateOf(0) }
     val sections by androidx.compose.runtime.produceState<List<BrowseSectionUi>?>(initialValue = null, newReleases, retryTick) {
@@ -900,7 +1032,9 @@ fun BrowseAllSection(onCategoryClick: (genre: String, title: String) -> Unit) {
                         .getOrDefault(tone(0xFF333333))
                     BrowseTile(c.uri, c.title, color, c.image)
                 }
-            return listOf(BrowseSectionUi(null, tiles))
+            return normalizeBrowseSections(listOf(BrowseSectionUi("flat", "Explore", tiles))).also {
+                BrowseSectionCache.putAll(it)
+            }
         }
         if (cached.isNotEmpty()) value = toFlatSection(cached)
 
@@ -916,7 +1050,7 @@ fun BrowseAllSection(onCategoryClick: (genre: String, title: String) -> Unit) {
             if (attempt < 2) kotlinx.coroutines.delay(if (attempt == 0) 600L else 1200L)
         }
         if (apiSections.isNotEmpty()) {
-            val ui = apiSections.mapNotNull { sec ->
+            val ui = apiSections.mapIndexedNotNull { idx, sec ->
                 val tiles = sec.items
                     .filter { com.music.spotui.data.api.Features.PODCASTS || !it.title.contains("odcast", ignoreCase = true) }
                     .map { c ->
@@ -924,12 +1058,19 @@ fun BrowseAllSection(onCategoryClick: (genre: String, title: String) -> Unit) {
                             .getOrDefault(tone(0xFF333333))
                         BrowseTile(c.uri, c.title, color, c.images.firstOrNull()?.url.orEmpty())
                     }
-                if (tiles.isEmpty()) null else BrowseSectionUi(sec.title?.takeIf { it.isNotBlank() && !it.equals("Browse all", ignoreCase = true) }, tiles)
+                if (tiles.isEmpty()) null else BrowseSectionUi(
+                    id = "api_$idx",
+                    title = sec.title?.takeIf { it.isNotBlank() && !it.equals("Browse all", ignoreCase = true) },
+                    items = tiles,
+                )
             }
             val firstList = ui.firstOrNull()?.let { first ->
                 first.copy(items = listOf(BrowseTile(NEW_RELEASES_GENRE, newReleases, Color(0xFFE8115B), "")) + first.items)
             }
-            value = if (firstList != null) listOf(firstList) + ui.drop(1) else emptyList()
+            val rawCombined = if (firstList != null) listOf(firstList) + ui.drop(1) else emptyList()
+            val normalized = normalizeBrowseSections(rawCombined)
+            BrowseSectionCache.putAll(normalized)
+            value = normalized
             val mapped = apiSections.flatMap { it.items }.map { c ->
                 com.music.spotui.data.api.CachedBrowseCategory(
                     uri = c.uri,
@@ -944,7 +1085,6 @@ fun BrowseAllSection(onCategoryClick: (genre: String, title: String) -> Unit) {
         }
     }
     Column(modifier = Modifier.fillMaxWidth()) {
-        // No "Browse all" heading (matches Spotify img3 LEFT).
         androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
             val cols = com.music.spotui.ui.components.WindowSize.columnsIn(maxWidth, 2, 220.dp)
             Crossfade(
@@ -989,24 +1129,55 @@ fun BrowseAllSection(onCategoryClick: (genre: String, title: String) -> Unit) {
                     else -> {
                         Column(Modifier.fillMaxWidth()) {
                             currentSections.forEachIndexed { secIdx, sec ->
-                                if (!sec.title.isNullOrBlank()) {
-                                    Text(
-                                        text = sec.title,
-                                        color = AppText,
-                                        fontSize = 19.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = if (secIdx == 0) 8.dp else 18.dp, bottom = 6.dp),
-                                    )
+                                val showSeeAll = !sec.isTopCompact && sec.items.size > SECTION_PREVIEW_COUNT
+                                val visibleItems = if (sec.isTopCompact) {
+                                    sec.items.take(TOP_COMPACT_COUNT)
+                                } else {
+                                    sec.items.take(SECTION_PREVIEW_COUNT)
                                 }
-                                sec.items.chunked(cols).forEach { rowItems ->
+                                if (!sec.title.isNullOrBlank()) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(start = 16.dp, end = 12.dp, top = if (secIdx == 0) 8.dp else 22.dp, bottom = 8.dp),
+                                    ) {
+                                        Text(
+                                            text = sec.title,
+                                            color = AppText,
+                                            fontSize = 19.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        if (showSeeAll) {
+                                            Text(
+                                                text = stringResource(R.string.stats_see_all),
+                                                color = AppMuted,
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(50))
+                                                    .clickable { onSeeAll(sec.id) }
+                                                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                                            )
+                                        }
+                                    }
+                                }
+                                visibleItems.chunked(cols).forEach { rowItems ->
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .padding(horizontal = 12.dp, vertical = 4.dp),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                                     ) {
                                         rowItems.forEach { t ->
-                                            BrowseCategoryTile(t.title, t.color, t.image, Modifier.weight(1f)) { onCategoryClick(t.key, t.title) }
+                                            BrowseCategoryTile(
+                                                name = t.title,
+                                                color = t.color,
+                                                cover = t.image,
+                                                compact = sec.isTopCompact,
+                                                modifier = Modifier.weight(1f),
+                                            ) { onCategoryClick(t.key, t.title) }
                                         }
                                         repeat(cols - rowItems.size) { Spacer(Modifier.weight(1f)) }
                                     }
@@ -1026,12 +1197,17 @@ private fun BrowseCategoryTile(
     name: String,
     color: Color,
     cover: String,
+    compact: Boolean = false,
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
+    val tileHeight = if (compact) 60.dp else 96.dp
+    val imgSize = if (compact) 48.dp else 66.dp
+    val imgOffX = if (compact) 12.dp else 14.dp
+    val imgOffY = if (compact) 6.dp else 8.dp
     Box(
         modifier = modifier
-            .height(68.dp)
+            .height(tileHeight)
             .clip(RoundedCornerShape(4.dp))
             .background(color)
             .clickable(
@@ -1046,8 +1222,8 @@ private fun BrowseCategoryTile(
                 contentDescription = null,
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .size(54.dp)
-                    .offset(x = 14.dp, y = 8.dp)
+                    .size(imgSize)
+                    .offset(x = imgOffX, y = imgOffY)
                     .rotate(25f)
                     .clip(RoundedCornerShape(4.dp)),
             )
@@ -1055,15 +1231,89 @@ private fun BrowseCategoryTile(
         Text(
             text = name,
             color = AppText,
-            fontSize = 14.5.sp,
+            fontSize = if (compact) 13.5.sp else 15.sp,
             fontWeight = FontWeight.Bold,
-            lineHeight = 17.sp,
+            lineHeight = if (compact) 16.sp else 18.sp,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier
-                .fillMaxWidth(0.74f)
-                .padding(horizontal = 10.dp, vertical = 10.dp),
+                .fillMaxWidth(0.72f)
+                .padding(horizontal = if (compact) 10.dp else 12.dp, vertical = if (compact) 9.dp else 11.dp),
         )
+    }
+}
+
+/** Dedicated full-grid screen opened when tapping "See all" on any Search browse subsection. */
+@Composable
+fun BrowseSectionScreen(navController: NavController, sectionKey: String) {
+    val section = remember(sectionKey) { BrowseSectionCache.get(sectionKey) }
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(com.music.spotui.ui.theme.PageFill)
+            .statusBarsPadding(),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(56.dp)
+                .padding(horizontal = 8.dp),
+        ) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                contentDescription = stringResource(R.string.accessibility_navigate_back),
+                tint = AppText,
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .clickable { navController.navigateUp() }
+                    .padding(10.dp)
+                    .size(24.dp),
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = section?.title.orEmpty(),
+                color = AppText,
+                fontSize = 20.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
+            val cols = com.music.spotui.ui.components.WindowSize.columnsIn(maxWidth, 2, 220.dp)
+            LazyColumn(
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                    top = 4.dp,
+                    bottom = com.music.spotui.ui.components.bottomBarsSpace(),
+                ),
+            ) {
+                val rows = section?.items.orEmpty().chunked(cols)
+                items(rows.size) { rowIdx ->
+                    val rowItems = rows[rowIdx]
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        rowItems.forEach { t ->
+                            BrowseCategoryTile(
+                                name = t.title,
+                                color = t.color,
+                                cover = t.image,
+                                compact = false,
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                if (t.key == NEW_RELEASES_GENRE) navController.navigate(com.music.spotui.ui.navigation.Routes.NewReleases.route)
+                                else navController.navigate(categoryRoute(t.key, t.title))
+                            }
+                        }
+                        repeat(cols - rowItems.size) { Spacer(Modifier.weight(1f)) }
+                    }
+                }
+            }
+        }
     }
 }
 

@@ -37,6 +37,13 @@ object ListenHistory {
     }
 
     const val MIN_PLAYED_MS = 30_000L
+    const val DEFAULT_ACCOUNT_KEY = "default"
+    const val BACKUP_FORMAT = "potify-listen-history"
+    const val BACKUP_VERSION = 1
+
+    /** Invoked off the main path whenever local listen history grows or switches accounts. */
+    @Volatile var onChanged: (() -> Unit)? = null
+
     private var file: File? = null
     private val lock = Any()
 
@@ -44,18 +51,74 @@ object ListenHistory {
         file = File(context.filesDir, "listen_history.jsonl")
     }
 
+    private fun listenToJson(listen: Listen): JSONObject = JSONObject()
+        .put("at", listen.atMs)
+        .put("key", listen.key)
+        .put("title", listen.title)
+        .put("artist", listen.artist)
+        .put("album", listen.album)
+        .put("cover", listen.cover)
+        .put("ms", listen.playedMs)
+        .put("src", listen.source.name)
+        .put("artists", org.json.JSONArray(listen.artists))
+
+    private fun listenFromJson(o: JSONObject): Listen? = runCatching {
+        val srcName = o.optString("src", "SPOTIFY")
+        val source = runCatching { Source.valueOf(srcName) }.getOrDefault(Source.SPOTIFY)
+        val artist = o.optString("artist")
+        val artists = o.optJSONArray("artists")
+            ?.let { a -> List(a.length()) { idx -> a.optString(idx) } }
+            ?.filter { it.isNotBlank() }
+        Listen(
+            atMs = o.getLong("at"),
+            key = o.optString("key"),
+            title = o.optString("title"),
+            artist = artist,
+            album = o.optString("album"),
+            cover = o.optString("cover"),
+            playedMs = o.getLong("ms"),
+            source = source,
+            artists = artists?.ifEmpty { null }
+                ?: if (source == Source.CLIPS) emptyList()
+                else listOf(artist.substringBefore(",").trim()).filter { it.isNotEmpty() },
+        )
+    }.getOrNull()
+
+    private fun dedupKey(l: Listen): Triple<Long, String, String> =
+        if (l.source == Source.CLIPS) {
+            Triple(l.atMs / 1000L, CLIPS_KEY, l.playedMs.toString())
+        } else {
+            Triple(
+                l.atMs / 1000L,
+                l.title.trim().lowercase(java.util.Locale.ROOT),
+                l.artist.trim().lowercase(java.util.Locale.ROOT),
+            )
+        }
+
+    private fun isValidForStorage(l: Listen): Boolean =
+        if (l.source == Source.CLIPS) l.playedMs >= 1_000L
+        else l.playedMs >= MIN_PLAYED_MS && l.title.isNotBlank()
+
+    private fun readListensFromFile(target: File): List<Listen> {
+        if (!target.isFile) return emptyList()
+        return runCatching {
+            target.readLines().mapNotNull { line ->
+                if (line.isBlank()) null
+                else runCatching { listenFromJson(JSONObject(line)) }.getOrNull()
+            }
+        }.getOrDefault(emptyList())
+    }
+
     fun record(listen: Listen) {
         if (listen.playedMs < MIN_PLAYED_MS || listen.title.isBlank()) return
         val f = file ?: return
-        val line = JSONObject()
-            .put("at", listen.atMs).put("key", listen.key).put("title", listen.title).put("artist", listen.artist)
-            .put("album", listen.album).put("cover", listen.cover).put("ms", listen.playedMs).put("src", listen.source.name)
-            .put("artists", org.json.JSONArray(listen.artists))
-            .toString()
+        val line = listenToJson(listen).toString()
         synchronized(lock) {
+            f.parentFile?.mkdirs()
             f.appendText(line + "\n")
             loaded?.let { loaded = it + listen }
         }
+        onChanged?.invoke()
     }
 
     /**
@@ -77,17 +140,13 @@ object ListenHistory {
             source = Source.CLIPS,
             artists = emptyList(),
         )
-        val line = JSONObject()
-            .put("at", entry.atMs).put("key", entry.key).put("title", "")
-            .put("artist", "").put("album", "").put("cover", "")
-            .put("ms", entry.playedMs).put("src", Source.CLIPS.name)
-            .put("artists", org.json.JSONArray())
-            .toString()
+        val line = listenToJson(entry).toString()
         synchronized(lock) {
             f.parentFile?.mkdirs()
             f.appendText(line + "\n")
             loaded?.let { loaded = it + entry }
         }
+        onChanged?.invoke()
     }
 
     /** The history as last read, kept while the file only grows by [record]: not read again for every screen. */
@@ -96,18 +155,174 @@ object ListenHistory {
     fun all(): List<Listen> = synchronized(lock) {
         loaded?.let { return it }
         val f = file?.takeIf { it.exists() } ?: return emptyList()
-        val list = f.readLines().mapNotNull { line ->
-            runCatching {
-                val o = JSONObject(line)
-                val artist = o.optString("artist")
-                val artists = o.optJSONArray("artists")?.let { a -> List(a.length()) { a.getString(it) } }?.filter { it.isNotBlank() }
-                Listen(o.getLong("at"), o.getString("key"), o.getString("title"), artist, o.optString("album"),
-                    o.optString("cover"), o.getLong("ms"), Source.valueOf(o.optString("src", "SPOTIFY")),
-                    artists?.ifEmpty { null } ?: listOf(artist.substringBefore(",").trim()))
-            }.getOrNull()
-        }
+        val list = readListensFromFile(f)
         loaded = list
         list
+    }
+
+    /** Returns the active account key or [DEFAULT_ACCOUNT_KEY] when single/unclaimed. */
+    fun currentOwnerKey(): String = synchronized(lock) { ownerKey() ?: DEFAULT_ACCOUNT_KEY }
+
+    /** Snapshots every account's listens (active + parked) for persistent local backup. */
+    fun allAccountsSnapshot(): Map<String, List<Listen>> = synchronized(lock) {
+        val out = linkedMapOf<String, List<Listen>>()
+        val activeKey = ownerKey() ?: DEFAULT_ACCOUNT_KEY
+        val activeList = all()
+        if (activeList.isNotEmpty()) out[activeKey] = activeList
+        val dir = file?.parentFile?.let { File(it, "listen-history") }
+        if (dir != null && dir.isDirectory) {
+            dir.listFiles()?.filter { it.isFile && it.extension == "jsonl" }?.forEach { pf ->
+                val key = pf.nameWithoutExtension.ifBlank { return@forEach }
+                val list = readListensFromFile(pf)
+                if (list.isNotEmpty()) {
+                    val existing = out[key].orEmpty()
+                    out[key] = if (existing.isEmpty()) list else mergeDeduplicated(existing, list).first
+                }
+            }
+        }
+        out
+    }
+
+    private fun mergeDeduplicated(existing: List<Listen>, incoming: List<Listen>): Pair<List<Listen>, List<Listen>> {
+        val seen = HashSet<Triple<Long, String, String>>(existing.size + incoming.size)
+        for (l in existing) seen += dedupKey(l)
+        val added = ArrayList<Listen>()
+        for (l in incoming) {
+            if (!isValidForStorage(l)) continue
+            if (seen.add(dedupKey(l))) added += l
+        }
+        return if (added.isEmpty()) existing to emptyList()
+        else (existing + added).sortedBy { it.atMs } to added
+    }
+
+    private fun sha256Hex(text: String): String {
+        val digest = java.security.MessageDigest.getInstance("SHA-256").digest(text.toByteArray(Charsets.UTF_8))
+        return digest.joinToString("") { "%02x".format(it) }
+    }
+
+    /** Encodes all account histories into a versioned JSON backup envelope with SHA-256 integrity checksum. */
+    fun encodeBackupJson(
+        accounts: Map<String, List<Listen>>,
+        exportedAtMs: Long = System.currentTimeMillis(),
+    ): String {
+        val accountsObj = JSONObject()
+        var total = 0
+        accounts.toSortedMap().forEach { (acctKey, listens) ->
+            val arr = org.json.JSONArray()
+            listens.sortedBy { it.atMs }.forEach { l ->
+                if (isValidForStorage(l)) {
+                    arr.put(listenToJson(l))
+                    total++
+                }
+            }
+            if (arr.length() > 0) accountsObj.put(acctKey, arr)
+        }
+        val payload = accountsObj.toString()
+        return JSONObject()
+            .put("format", BACKUP_FORMAT)
+            .put("version", BACKUP_VERSION)
+            .put("exportedAtMs", exportedAtMs)
+            .put("count", total)
+            .put("checksum", sha256Hex(payload))
+            .put("accounts", accountsObj)
+            .toString()
+    }
+
+    data class BackupDecodeResult(
+        val accounts: Map<String, List<Listen>>,
+        val version: Int = BACKUP_VERSION,
+        val checksumValid: Boolean = true,
+        val unsupportedVersion: Boolean = false,
+        val salvaged: Boolean = false,
+    ) {
+        val totalCount: Int get() = accounts.values.sumOf { it.size }
+    }
+
+    /**
+     * Decodes a Potify backup envelope (with checksum check), a Spotify export JSON array,
+     * or raw `.jsonl` lines (partial-file salvage).
+     */
+    fun decodeBackupJson(rawText: String): BackupDecodeResult {
+        val trimmed = rawText.trim()
+        if (trimmed.isEmpty()) return BackupDecodeResult(emptyMap())
+        if (trimmed.startsWith("[")) {
+            val parsed = parseSpotifyExportJson(trimmed)
+            return BackupDecodeResult(
+                accounts = if (parsed.isEmpty()) emptyMap() else mapOf(DEFAULT_ACCOUNT_KEY to parsed),
+            )
+        }
+        if (trimmed.startsWith("{")) {
+            val envelope = runCatching { JSONObject(trimmed) }.getOrNull()
+            if (envelope != null && envelope.optString("format") == BACKUP_FORMAT) {
+                val version = envelope.optInt("version", 1)
+                if (version > BACKUP_VERSION) {
+                    return BackupDecodeResult(emptyMap(), version = version, unsupportedVersion = true)
+                }
+                val accountsObj = envelope.optJSONObject("accounts") ?: JSONObject()
+                val expectedHash = envelope.optString("checksum")
+                val hashOk = expectedHash.isBlank() || sha256Hex(accountsObj.toString()).equals(expectedHash, ignoreCase = true)
+                val out = linkedMapOf<String, List<Listen>>()
+                val keys = accountsObj.keys()
+                while (keys.hasNext()) {
+                    val acctKey = keys.next()
+                    val arr = accountsObj.optJSONArray(acctKey) ?: continue
+                    val list = ArrayList<Listen>(arr.length())
+                    for (i in 0 until arr.length()) {
+                        val o = arr.optJSONObject(i) ?: continue
+                        listenFromJson(o)?.takeIf(::isValidForStorage)?.let(list::add)
+                    }
+                    if (list.isNotEmpty()) out[acctKey] = list
+                }
+                return BackupDecodeResult(out, version = version, checksumValid = hashOk, salvaged = !hashOk)
+            }
+        }
+        // Fallback: line-by-line JSONL salvage if truncated or raw JSONL backup.
+        val salvaged = rawText.lineSequence().mapNotNull { line ->
+            val l = line.trim()
+            if (!l.startsWith("{")) null
+            else runCatching { listenFromJson(JSONObject(l)) }.getOrNull()?.takeIf(::isValidForStorage)
+        }.toList()
+        return BackupDecodeResult(
+            accounts = if (salvaged.isEmpty()) emptyMap() else mapOf(DEFAULT_ACCOUNT_KEY to salvaged),
+            checksumValid = false,
+            salvaged = salvaged.isNotEmpty(),
+        )
+    }
+
+    /** Merges [incoming] listens into [accountKey] (active or parked) without shrinking existing history. */
+    fun mergeAccountSnapshot(accountKey: String, incoming: List<Listen>): Int {
+        if (incoming.isEmpty()) return 0
+        val f = file ?: return 0
+        var addedCount = 0
+        synchronized(lock) {
+            val activeOwner = ownerKey()
+            val targetActive = activeOwner == null || accountKey == activeOwner || accountKey == DEFAULT_ACCOUNT_KEY
+            if (targetActive) {
+                val existing = all()
+                val (merged, added) = mergeDeduplicated(existing, incoming)
+                if (added.isNotEmpty()) {
+                    f.parentFile?.mkdirs()
+                    val sb = StringBuilder()
+                    added.forEach { sb.append(listenToJson(it)).append('\n') }
+                    f.appendText(sb.toString())
+                    loaded = merged
+                    addedCount = added.size
+                }
+            } else {
+                val pf = parked(accountKey) ?: return 0
+                val existing = readListensFromFile(pf)
+                val (_, added) = mergeDeduplicated(existing, incoming)
+                if (added.isNotEmpty()) {
+                    pf.parentFile?.mkdirs()
+                    val sb = StringBuilder()
+                    added.forEach { sb.append(listenToJson(it)).append('\n') }
+                    pf.appendText(sb.toString())
+                    addedCount = added.size
+                }
+            }
+        }
+        if (addedCount > 0) onChanged?.invoke()
+        return addedCount
     }
 
     /**
@@ -177,42 +392,20 @@ object ListenHistory {
     fun importListens(incoming: List<Listen>): Int {
         if (incoming.isEmpty()) return 0
         val f = file ?: return 0
-        synchronized(lock) {
+        val addedCount = synchronized(lock) {
             val existing = all()
-            val seen = HashSet<Triple<Long, String, String>>(existing.size + incoming.size)
-            for (l in existing) {
-                seen += Triple(
-                    l.atMs / 1000L,
-                    l.title.trim().lowercase(java.util.Locale.ROOT),
-                    l.artist.trim().lowercase(java.util.Locale.ROOT),
-                )
-            }
-            val added = ArrayList<Listen>()
-            val sb = StringBuilder()
-            for (l in incoming) {
-                if (l.playedMs < MIN_PLAYED_MS || l.title.isBlank()) continue
-                val key = Triple(
-                    l.atMs / 1000L,
-                    l.title.trim().lowercase(java.util.Locale.ROOT),
-                    l.artist.trim().lowercase(java.util.Locale.ROOT),
-                )
-                if (!seen.add(key)) continue
-                added += l
-                sb.append(
-                    JSONObject()
-                        .put("at", l.atMs).put("key", l.key).put("title", l.title).put("artist", l.artist)
-                        .put("album", l.album).put("cover", l.cover).put("ms", l.playedMs).put("src", l.source.name)
-                        .put("artists", org.json.JSONArray(l.artists))
-                        .toString(),
-                ).append('\n')
-            }
+            val (merged, added) = mergeDeduplicated(existing, incoming)
             if (added.isNotEmpty()) {
                 f.parentFile?.mkdirs()
+                val sb = StringBuilder()
+                added.forEach { sb.append(listenToJson(it)).append('\n') }
                 f.appendText(sb.toString())
-                loaded = (existing + added).sortedBy { it.atMs }
+                loaded = merged
             }
-            return added.size
+            added.size
         }
+        if (addedCount > 0) onChanged?.invoke()
+        return addedCount
     }
 
     fun clear() = synchronized(lock) { loaded = null; file?.delete(); owner()?.delete() }
@@ -254,6 +447,7 @@ object ListenHistory {
             owner()?.writeText(key)
         }
         loaded = null
+        onChanged?.invoke()
     }
 
     /** The account [key] is removed from the phone: its history put aside goes with it. */

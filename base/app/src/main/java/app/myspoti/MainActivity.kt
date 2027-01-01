@@ -213,6 +213,11 @@ class MainActivity : AppCompatActivity() {
                         }
                         // A pass QR code scanned with the camera: the yes before sending this phone's setup.
                         if (signedIn) com.music.spotui.pass.PassLinkHost()
+                        // Once-per-install New Year 2027 wishes & community achievements overlay (Phone & TV).
+                        if (signedIn && !setupNeeded && !inPip && !showingLogin) {
+                            if (tv) com.music.spotui.ui.components.NewYear2027TvHost()
+                            else com.music.spotui.ui.components.NewYear2027Host()
+                        }
                         // "Ask each time": the download quality question, above every screen.
                         com.music.spotui.ui.components.DownloadAskHost()
                         // An extension about to change the Spotify account waits for the user's yes.
@@ -403,6 +408,7 @@ class MainActivity : AppCompatActivity() {
         super.onStop()
         // The sign-in is only in memory until the WebView saves it: leaving the app (and being swiped away) must not lose it.
         MyspotiRuntime.host.flushCookies()
+        com.music.spotui.data.local.ListenHistoryBackup.flushIfDirty()
         app.myspoti.host.android.MainThreadWatch.stop()
         if (!isChangingConfigurations) {
             com.music.spotui.di.AppForeground.onBackground()
@@ -475,6 +481,7 @@ class MainActivity : AppCompatActivity() {
             com.music.spotui.di.SessionActions.signedIn()
             prefs.edit().putBoolean("LoggedIn", true).apply()
             MyspotiRuntime.host.flushCookies()
+        com.music.spotui.data.local.ListenHistoryBackup.flushIfDirty()
             MyspotiRuntime.host.attach(root, visible = false)
             startActivity(Intent(this, MainActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
@@ -488,6 +495,7 @@ class MainActivity : AppCompatActivity() {
         if (!signedIn || showingLogin || connecting) {
             AppLog.d("session established: player shown")
             MyspotiRuntime.host.flushCookies()
+        com.music.spotui.data.local.ListenHistoryBackup.flushIfDirty()
         }
         if (!signedIn) {
             prefs.edit().putBoolean("LoggedIn", true).apply()

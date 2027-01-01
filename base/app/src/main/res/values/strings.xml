@@ -225,4 +225,19 @@
     <string name="credits_section_performers" tools:ignore="MissingTranslation">Performers</string>
     <string name="credits_section_sources" tools:ignore="MissingTranslation">Sources</string>
     <string name="search_filter_all" tools:ignore="MissingTranslation">All</string>
+    <string name="artist_song_added" tools:ignore="MissingTranslation">Added</string>
+    <string name="stats_backup_now_title" tools:ignore="MissingTranslation">Back up report now</string>
+    <string name="stats_backup_done" tools:ignore="MissingTranslation">Listening report backed up (%1$d listens)</string>
+    <string name="stats_backup_failed" tools:ignore="MissingTranslation">Could not back up listening report</string>
+    <string name="stats_restore_backup_title" tools:ignore="MissingTranslation">Restore from backup</string>
+    <string name="stats_restore_backup_detail" tools:ignore="MissingTranslation">Keep your listening history after reinstalling by restoring from Downloads/Potify or selecting your backup file.</string>
+    <string name="stats_restore_backup_done" tools:ignore="MissingTranslation">Restored %1$d listens from backup</string>
+    <string name="stats_restore_backup_none" tools:ignore="MissingTranslation">Backup already merged — no new listens found</string>
+    <string name="stats_restore_backup_failed" tools:ignore="MissingTranslation">Could not read backup file</string>
+    <string name="stats_backup_folder_title" tools:ignore="MissingTranslation">Choose auto-backup folder</string>
+    <string name="stats_backup_folder_saved" tools:ignore="MissingTranslation">Auto-backup folder saved</string>
+    <string name="stats_auto_backup_on" tools:ignore="MissingTranslation">Auto-backup: On</string>
+    <string name="stats_auto_backup_off" tools:ignore="MissingTranslation">Auto-backup: Off</string>
+    <string name="stats_auto_backup_label" tools:ignore="MissingTranslation">Auto-backup</string>
+    <string name="stats_top_albums_screen" tools:ignore="MissingTranslation">Top albums</string>
 </resources>

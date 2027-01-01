@@ -126,4 +126,18 @@ class VibesFeedLogicTest {
             assertFalse("Should block '${s.title}'", VibesFeedLogic.isQualityClipCandidate(s))
         }
     }
+
+    @Test fun rollingCooldownSuppressesRecentTrendingAndPrunesExpired() {
+        val today = 20_500L
+        val raw = mapOf(
+            "recent" to (today - 2L),
+            "border" to (today - 10L),
+            "expired" to (today - 11L),
+        )
+        val pruned = VibesFeedLogic.pruneCooldownMap(raw, todayEpoch = today, maxAgeDays = 10L)
+        assertEquals(setOf("recent", "border"), pruned.keys)
+        val active = VibesFeedLogic.activeCooldownKeys(raw, todayEpoch = today, maxAgeDays = 10L)
+        assertEquals(setOf("recent", "border"), active)
+        assertFalse("expired" in active)
+    }
 }

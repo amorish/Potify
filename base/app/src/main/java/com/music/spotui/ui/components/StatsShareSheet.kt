@@ -99,11 +99,21 @@ data class StatsShareArtist(
     val rank: Int,
     val name: String,
     val imageUrl: String,
+    val playCount: Int? = null,
 )
 
 data class StatsShareSong(
     val rank: Int,
     val title: String,
+    val imageUrl: String,
+    val playCount: Int? = null,
+    val subtitle: String = "",
+)
+
+data class StatsShareAlbum(
+    val rank: Int,
+    val title: String,
+    val subtitle: String,
     val imageUrl: String,
     val playCount: Int? = null,
 )
@@ -113,11 +123,13 @@ data class StatsSharePayload(
     val artists: List<StatsShareArtist>,
     val songs: List<StatsShareSong>,
     val summaryText: String,
+    val albums: List<StatsShareAlbum> = emptyList(),
 )
 
 private val SummaryCardBg = Color(0xFF2B2B2B)
 private val DefaultSongsCardBg = Color(0xFF4A231E)
 private val DefaultArtistsCardBg = Color(0xFF1A1B1C)
+private val DefaultAlbumsCardBg = Color(0xFF23303B)
 private const val CardAspectRatio = 9f / 15.5f
 
 /**
@@ -162,15 +174,21 @@ fun StatsShareSheet(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val pagerState = rememberPagerState(initialPage = initialPage.coerceIn(0, 2), pageCount = { 3 })
+    val hasAlbums = payload.albums.isNotEmpty()
+    val totalPages = if (hasAlbums) 4 else 3
+    val pagerState = rememberPagerState(initialPage = initialPage.coerceIn(0, totalPages - 1), pageCount = { totalPages })
     val dateUpper = remember(payload.dateLabel) { payload.dateLabel.uppercase(Locale.getDefault()) }
     val topSongCover = payload.songs.firstOrNull()?.imageUrl.orEmpty()
     val topArtistCover = payload.artists.firstOrNull()?.imageUrl.orEmpty()
+    val topAlbumCover = payload.albums.firstOrNull()?.imageUrl.orEmpty()
     var songCardBg by remember(topSongCover) {
         mutableStateOf(Palette.cachedFirst(topSongCover)?.let { darkenTint(it, 0.56f) } ?: DefaultSongsCardBg)
     }
     var artistCardBg by remember(topArtistCover) {
         mutableStateOf(DefaultArtistsCardBg)
+    }
+    var albumCardBg by remember(topAlbumCover) {
+        mutableStateOf(Palette.cachedFirst(topAlbumCover)?.let { darkenTint(it, 0.52f) } ?: DefaultAlbumsCardBg)
     }
     LaunchedEffect(topSongCover) {
         if (topSongCover.isBlank()) return@LaunchedEffect
@@ -181,6 +199,11 @@ fun StatsShareSheet(
         if (topArtistCover.isBlank()) return@LaunchedEffect
         val (first, _) = Palette.warm(context, topArtistCover)
         artistCardBg = darkenTint(first, 0.24f)
+    }
+    LaunchedEffect(topAlbumCover) {
+        if (topAlbumCover.isBlank()) return@LaunchedEffect
+        val (first, _) = Palette.warm(context, topAlbumCover)
+        albumCardBg = darkenTint(first, 0.52f)
     }
 
     val footerText = stringResource(R.string.stats_share_my_stats)
@@ -224,7 +247,8 @@ fun StatsShareSheet(
                         when (page) {
                             0 -> StatsSummaryCard(dateUpper, payload.artists.take(5), payload.songs.take(5), footerText)
                             1 -> StatsTopSongsCard(dateUpper, payload.songs.take(5), songCardBg, footerText)
-                            else -> StatsTopArtistsCard(dateUpper, payload.artists.take(5), artistCardBg, footerText)
+                            2 -> StatsTopArtistsCard(dateUpper, payload.artists.take(5), artistCardBg, footerText)
+                            else -> StatsTopAlbumsCard(dateUpper, payload.albums.take(5), albumCardBg, footerText)
                         }
                     }
                 }
@@ -234,7 +258,7 @@ fun StatsShareSheet(
 
             // Subtle page indicator dots.
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                repeat(3) { idx ->
+                repeat(totalPages) { idx ->
                     val active = pagerState.currentPage == idx
                     Box(
                         Modifier
@@ -260,7 +284,12 @@ fun StatsShareSheet(
                     if (busy) return@StatsShareAction
                     busy = true
                     val currentPage = pagerState.currentPage
-                    val bgArgb = (if (currentPage == 1) songCardBg else if (currentPage == 2) artistCardBg else SummaryCardBg).toArgb()
+                    val bgArgb = when (currentPage) {
+                        1 -> songCardBg
+                        2 -> artistCardBg
+                        3 -> albumCardBg
+                        else -> SummaryCardBg
+                    }.toArgb()
                     scope.launch {
                         try {
                             shareStatsCardPng(context, payload, currentPage, dateUpper, bgArgb, footerText, chooserTitle)
@@ -564,25 +593,38 @@ private fun StatsTopSongsCard(
                             Text(
                                 s.title,
                                 color = Color.White,
-                                fontFamily = BarlowCondensed,
-                                fontWeight = FontWeight.ExtraBold,
-                                fontSize = 23.sp,
-                                letterSpacing = (-0.58).sp,
-                                lineHeight = 22.sp,
+                                fontFamily = AppSans,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 16.sp,
+                                lineHeight = 19.sp,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                             )
+                            if (s.subtitle.isNotBlank()) {
+                                Text(
+                                    s.subtitle,
+                                    color = Color.White.copy(alpha = 0.8f),
+                                    style = TextStyle(
+                                        fontFamily = AppSans,
+                                        fontWeight = FontWeight.Normal,
+                                        fontSize = 10.sp,
+                                    ),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(top = 2.dp),
+                                )
+                            }
                             s.playCount?.takeIf { it > 0 }?.let { c ->
                                 Text(
                                     stringResource(R.string.recap_plays, c),
-                                    color = Color.White.copy(alpha = 0.78f),
+                                    color = Color.White.copy(alpha = 0.72f),
                                     style = TextStyle(
                                         fontFamily = AppSans,
                                         fontWeight = FontWeight.Normal,
                                         fontSize = 8.5.sp,
                                         fontFeatureSettings = "tnum",
                                     ),
-                                    modifier = Modifier.padding(top = 3.dp),
+                                    modifier = Modifier.padding(top = 1.dp),
                                 )
                             }
                         }
@@ -619,20 +661,34 @@ private fun StatsTopSongsCard(
                             Text(
                                 s.title,
                                 color = Color.White,
-                                fontFamily = BarlowCondensed,
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 14.5.sp,
+                                fontFamily = AppSans,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 11.5.sp,
+                                lineHeight = 14.sp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
-                            s.playCount?.takeIf { it > 0 }?.let { c ->
+                            if (s.subtitle.isNotBlank()) {
                                 Text(
-                                    stringResource(R.string.recap_plays, c),
-                                    color = Color.White.copy(alpha = 0.72f),
+                                    s.subtitle,
+                                    color = Color.White.copy(alpha = 0.78f),
                                     style = TextStyle(
                                         fontFamily = AppSans,
                                         fontWeight = FontWeight.Normal,
-                                        fontSize = 8.5.sp,
+                                        fontSize = 9.sp,
+                                    ),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            s.playCount?.takeIf { it > 0 }?.let { c ->
+                                Text(
+                                    stringResource(R.string.recap_plays, c),
+                                    color = Color.White.copy(alpha = 0.68f),
+                                    style = TextStyle(
+                                        fontFamily = AppSans,
+                                        fontWeight = FontWeight.Normal,
+                                        fontSize = 8.sp,
                                         fontFeatureSettings = "tnum",
                                     ),
                                 )
@@ -709,18 +765,31 @@ private fun StatsTopArtistsCard(
                             ),
                             modifier = Modifier.width(12.dp),
                         )
-                        Text(
-                            a.name,
-                            color = Color.White,
-                            fontFamily = BarlowCondensed,
-                            fontWeight = FontWeight.ExtraBold,
-                            fontSize = 23.sp,
-                            letterSpacing = (-0.58).sp,
-                            lineHeight = 22.sp,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f).padding(end = 8.dp),
-                        )
+                        Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                            Text(
+                                a.name,
+                                color = Color.White,
+                                fontFamily = AppSans,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 16.sp,
+                                lineHeight = 19.sp,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            a.playCount?.takeIf { it > 0 }?.let { c ->
+                                Text(
+                                    stringResource(R.string.recap_plays, c),
+                                    color = Color.White.copy(alpha = 0.78f),
+                                    style = TextStyle(
+                                        fontFamily = AppSans,
+                                        fontWeight = FontWeight.Normal,
+                                        fontSize = 9.5.sp,
+                                        fontFeatureSettings = "tnum",
+                                    ),
+                                    modifier = Modifier.padding(top = 2.dp),
+                                )
+                            }
+                        }
                         Box(
                             Modifier
                                 .size(70.dp)
@@ -750,16 +819,30 @@ private fun StatsTopArtistsCard(
                             ),
                             modifier = Modifier.width(12.dp),
                         )
-                        Text(
-                            a.name,
-                            color = Color.White,
-                            fontFamily = BarlowCondensed,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 15.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f).padding(end = 6.dp),
-                        )
+                        Column(Modifier.weight(1f).padding(end = 6.dp)) {
+                            Text(
+                                a.name,
+                                color = Color.White,
+                                fontFamily = AppSans,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 11.5.sp,
+                                lineHeight = 14.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            a.playCount?.takeIf { it > 0 }?.let { c ->
+                                Text(
+                                    stringResource(R.string.recap_plays, c),
+                                    color = Color.White.copy(alpha = 0.72f),
+                                    style = TextStyle(
+                                        fontFamily = AppSans,
+                                        fontWeight = FontWeight.Normal,
+                                        fontSize = 8.5.sp,
+                                        fontFeatureSettings = "tnum",
+                                    ),
+                                )
+                            }
+                        }
                         Box(
                             Modifier
                                 .size(38.dp)
@@ -769,6 +852,164 @@ private fun StatsTopArtistsCard(
                             if (a.imageUrl.isNotBlank()) {
                                 GlideImage(
                                     model = a.imageUrl,
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(8.dp))
+        StatsCardFooter(footerText)
+    }
+}
+
+@OptIn(ExperimentalGlideComposeApi::class)
+@Composable
+private fun StatsTopAlbumsCard(
+    dateUpper: String,
+    albums: List<StatsShareAlbum>,
+    bgColor: Color,
+    footerText: String,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .aspectRatio(CardAspectRatio)
+            .clip(RoundedCornerShape(14.dp))
+            .background(bgColor)
+            .padding(horizontal = 12.dp, vertical = 14.dp),
+    ) {
+        Text(
+            text = "$dateUpper · ${stringResource(R.string.stats_top_albums_screen)}",
+            color = Color.White,
+            fontFamily = BarlowCondensed,
+            fontWeight = FontWeight.Bold,
+            fontSize = 16.sp,
+            letterSpacing = (-0.32).sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(bottom = 10.dp),
+        )
+
+        Column(
+            verticalArrangement = Arrangement.SpaceEvenly,
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+        ) {
+            albums.forEachIndexed { idx, alb ->
+                if (idx == 0) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                        Text(
+                            "1",
+                            color = Color.White.copy(alpha = 0.9f),
+                            style = TextStyle(
+                                fontFamily = BarlowCondensed,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 12.sp,
+                                fontFeatureSettings = "tnum",
+                            ),
+                            modifier = Modifier.width(12.dp),
+                        )
+                        Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                            Text(
+                                alb.title,
+                                color = Color.White,
+                                fontFamily = AppSans,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 16.sp,
+                                lineHeight = 19.sp,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (alb.subtitle.isNotBlank()) {
+                                Text(
+                                    alb.subtitle,
+                                    color = Color.White.copy(alpha = 0.8f),
+                                    style = TextStyle(fontFamily = AppSans, fontWeight = FontWeight.Normal, fontSize = 10.sp),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(top = 2.dp),
+                                )
+                            }
+                            alb.playCount?.takeIf { it > 0 }?.let { c ->
+                                Text(
+                                    stringResource(R.string.recap_plays, c),
+                                    color = Color.White.copy(alpha = 0.72f),
+                                    style = TextStyle(fontFamily = AppSans, fontWeight = FontWeight.Normal, fontSize = 8.5.sp, fontFeatureSettings = "tnum"),
+                                    modifier = Modifier.padding(top = 1.dp),
+                                )
+                            }
+                        }
+                        Box(
+                            Modifier
+                                .size(68.dp)
+                                .clip(RoundedCornerShape(5.dp))
+                                .background(Color.Black.copy(alpha = 0.25f)),
+                        ) {
+                            if (alb.imageUrl.isNotBlank()) {
+                                GlideImage(
+                                    model = alb.imageUrl,
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                        Text(
+                            "${idx + 1}",
+                            color = Color.White.copy(alpha = 0.9f),
+                            style = TextStyle(
+                                fontFamily = BarlowCondensed,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 12.sp,
+                                fontFeatureSettings = "tnum",
+                            ),
+                            modifier = Modifier.width(12.dp),
+                        )
+                        Column(Modifier.weight(1f).padding(end = 6.dp)) {
+                            Text(
+                                alb.title,
+                                color = Color.White,
+                                fontFamily = AppSans,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 11.5.sp,
+                                lineHeight = 14.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (alb.subtitle.isNotBlank()) {
+                                Text(
+                                    alb.subtitle,
+                                    color = Color.White.copy(alpha = 0.78f),
+                                    style = TextStyle(fontFamily = AppSans, fontWeight = FontWeight.Normal, fontSize = 9.sp),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            alb.playCount?.takeIf { it > 0 }?.let { c ->
+                                Text(
+                                    stringResource(R.string.recap_plays, c),
+                                    color = Color.White.copy(alpha = 0.68f),
+                                    style = TextStyle(fontFamily = AppSans, fontWeight = FontWeight.Normal, fontSize = 8.sp, fontFeatureSettings = "tnum"),
+                                )
+                            }
+                        }
+                        Box(
+                            Modifier
+                                .size(38.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(Color.Black.copy(alpha = 0.25f)),
+                        ) {
+                            if (alb.imageUrl.isNotBlank()) {
+                                GlideImage(
+                                    model = alb.imageUrl,
                                     contentDescription = null,
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier.fillMaxSize(),
@@ -987,29 +1228,39 @@ private suspend fun shareStatsCardPng(
                             c.drawText("1", pad, midY - (rp.ascent() + rp.descent()) / 2f, rp)
                             val tp = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
                                 color = android.graphics.Color.WHITE
-                                textSize = 112f
-                                typeface = condensedExtraBold
-                                letterSpacing = -0.025f
+                                textSize = 78f
+                                typeface = appBold
                             }
                             val layout = StaticLayout.Builder.obtain(s.title, 0, s.title.length, tp, 520)
                                 .setMaxLines(2).setEllipsize(android.text.TextUtils.TruncateAt.END)
-                                .setLineSpacing(0f, 0.95f)
+                                .setLineSpacing(0f, 1.05f)
                                 .setAlignment(Layout.Alignment.ALIGN_NORMAL).build()
+                            val hasSub = s.subtitle.isNotBlank()
                             val hasPlays = (s.playCount ?: 0) > 0
-                            val blockH = layout.height + if (hasPlays) 56f else 0f
+                            val blockH = layout.height + (if (hasSub) 54f else 0f) + (if (hasPlays) 50f else 0f)
                             val blockTop = midY - blockH / 2f
                             c.save()
                             c.translate(pad + 60f, blockTop)
                             layout.draw(c)
                             c.restore()
+                            var nextY = blockTop + layout.height
+                            if (hasSub) {
+                                val sp = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                                    color = 0xDDEEEEEE.toInt()
+                                    textSize = 44f
+                                    typeface = appRegular
+                                }
+                                c.drawText(android.text.TextUtils.ellipsize(s.subtitle, sp, 520f, android.text.TextUtils.TruncateAt.END).toString(), pad + 60f, nextY + 46f, sp)
+                                nextY += 54f
+                            }
                             s.playCount?.takeIf { it > 0 }?.let { cnt ->
                                 c.drawText(
                                     context.getString(R.string.recap_plays, cnt),
                                     pad + 60f,
-                                    blockTop + layout.height + 46f,
+                                    nextY + 42f,
                                     Paint(Paint.ANTI_ALIAS_FLAG).apply {
                                         color = 0xFFD0D0D0.toInt()
-                                        textSize = 40f
+                                        textSize = 38f
                                         typeface = appRegular
                                         fontFeatureSettings = "tnum"
                                     },
@@ -1031,20 +1282,36 @@ private suspend fun shareStatsCardPng(
                             c.drawText("${i + 1}", pad, midY - (rp.ascent() + rp.descent()) / 2f, rp)
                             val tp = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
                                 color = android.graphics.Color.WHITE
-                                textSize = 68f
-                                typeface = condensedSemiBold
+                                textSize = 54f
+                                typeface = appBold
+                            }
+                            val hasSub = s.subtitle.isNotBlank()
+                            val hasPlays = (s.playCount ?: 0) > 0
+                            val titleY = when {
+                                hasSub && hasPlays -> midY - 30f
+                                hasSub || hasPlays -> midY - 12f
+                                else -> midY - (tp.ascent() + tp.descent()) / 2f
                             }
                             val titleLine = android.text.TextUtils.ellipsize(s.title, tp, 668f, android.text.TextUtils.TruncateAt.END).toString()
-                            val hasPlays = (s.playCount ?: 0) > 0
-                            c.drawText(titleLine, pad + 64f, if (hasPlays) midY - 6f else midY - (tp.ascent() + tp.descent()) / 2f, tp)
+                            c.drawText(titleLine, pad + 64f, titleY, tp)
+                            var subY = titleY + 46f
+                            if (hasSub) {
+                                val sp = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                                    color = 0xDDEEEEEE.toInt()
+                                    textSize = 40f
+                                    typeface = appRegular
+                                }
+                                c.drawText(android.text.TextUtils.ellipsize(s.subtitle, sp, 668f, android.text.TextUtils.TruncateAt.END).toString(), pad + 64f, subY, sp)
+                                subY += 44f
+                            }
                             s.playCount?.takeIf { it > 0 }?.let { cnt ->
                                 c.drawText(
                                     context.getString(R.string.recap_plays, cnt),
                                     pad + 64f,
-                                    midY + 46f,
+                                    subY,
                                     Paint(Paint.ANTI_ALIAS_FLAG).apply {
                                         color = 0xFFD0D0D0.toInt()
-                                        textSize = 40f
+                                        textSize = 36f
                                         typeface = appRegular
                                         fontFeatureSettings = "tnum"
                                     },
@@ -1057,7 +1324,7 @@ private suspend fun shareStatsCardPng(
                         }
                     }
                 }
-                else -> {
+                2 -> {
                     val header = "$dateUpper · $topArtistsTitle"
                     val hp = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
                         color = android.graphics.Color.WHITE
@@ -1081,18 +1348,33 @@ private suspend fun shareStatsCardPng(
                             c.drawText("1", pad, midY - (rp.ascent() + rp.descent()) / 2f, rp)
                             val tp = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
                                 color = android.graphics.Color.WHITE
-                                textSize = 114f
-                                typeface = condensedExtraBold
-                                letterSpacing = -0.025f
+                                textSize = 78f
+                                typeface = appBold
                             }
                             val layout = StaticLayout.Builder.obtain(a.name, 0, a.name.length, tp, 520)
                                 .setMaxLines(2).setEllipsize(android.text.TextUtils.TruncateAt.END)
-                                .setLineSpacing(0f, 0.95f)
+                                .setLineSpacing(0f, 1.05f)
                                 .setAlignment(Layout.Alignment.ALIGN_NORMAL).build()
+                            val hasPlays = (a.playCount ?: 0) > 0
+                            val blockH = layout.height + if (hasPlays) 56f else 0f
+                            val blockTop = midY - blockH / 2f
                             c.save()
-                            c.translate(pad + 60f, midY - layout.height / 2f)
+                            c.translate(pad + 60f, blockTop)
                             layout.draw(c)
                             c.restore()
+                            a.playCount?.takeIf { it > 0 }?.let { cnt ->
+                                c.drawText(
+                                    context.getString(R.string.recap_plays, cnt),
+                                    pad + 60f,
+                                    blockTop + layout.height + 46f,
+                                    Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                                        color = 0xFFD0D0D0.toInt()
+                                        textSize = 40f
+                                        typeface = appRegular
+                                        fontFeatureSettings = "tnum"
+                                    },
+                                )
+                            }
                             val cx = w - pad - rowH / 2f
                             if (bmp != null) drawCircleBitmap(c, bmp, cx, midY, rowH / 2f)
                             else c.drawCircle(cx, midY, rowH / 2f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x22FFFFFF })
@@ -1109,14 +1391,150 @@ private suspend fun shareStatsCardPng(
                             c.drawText("${i + 1}", pad, midY - (rp.ascent() + rp.descent()) / 2f, rp)
                             val tp = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
                                 color = android.graphics.Color.WHITE
-                                textSize = 70f
-                                typeface = condensedSemiBold
+                                textSize = 54f
+                                typeface = appBold
                             }
+                            val hasPlays = (a.playCount ?: 0) > 0
                             val nameLine = android.text.TextUtils.ellipsize(a.name, tp, 668f, android.text.TextUtils.TruncateAt.END).toString()
-                            c.drawText(nameLine, pad + 64f, midY - (tp.ascent() + tp.descent()) / 2f, tp)
+                            c.drawText(nameLine, pad + 64f, if (hasPlays) midY - 10f else midY - (tp.ascent() + tp.descent()) / 2f, tp)
+                            a.playCount?.takeIf { it > 0 }?.let { cnt ->
+                                c.drawText(
+                                    context.getString(R.string.recap_plays, cnt),
+                                    pad + 64f,
+                                    midY + 42f,
+                                    Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                                        color = 0xFFD0D0D0.toInt()
+                                        textSize = 38f
+                                        typeface = appRegular
+                                        fontFeatureSettings = "tnum"
+                                    },
+                                )
+                            }
                             val cx = w - pad - artSize / 2f
                             if (bmp != null) drawCircleBitmap(c, bmp, cx, midY, artSize / 2f)
                             else c.drawCircle(cx, midY, artSize / 2f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x22FFFFFF })
+                            y += artSize + 64f
+                        }
+                    }
+                }
+                else -> {
+                    val topAlbumsTitle = context.getString(R.string.stats_top_albums_screen)
+                    val albums = payload.albums.take(5)
+                    val header = "$dateUpper · $topAlbumsTitle"
+                    val hp = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = android.graphics.Color.WHITE
+                        textSize = 78f
+                        typeface = condensedBold
+                        letterSpacing = -0.02f
+                    }
+                    c.drawText(android.text.TextUtils.ellipsize(header, hp, w - pad * 2, android.text.TextUtils.TruncateAt.END).toString(), pad, 154f, hp)
+                    var y = 278f
+                    albums.forEachIndexed { i, alb ->
+                        val bmp = loadBitmap(context, alb.imageUrl, if (i == 0) 400 else 220)
+                        if (i == 0) {
+                            val rowH = 340f
+                            val midY = y + rowH / 2f
+                            val rp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                                color = android.graphics.Color.WHITE
+                                textSize = 54f
+                                typeface = condensedSemiBold
+                                fontFeatureSettings = "tnum"
+                            }
+                            c.drawText("1", pad, midY - (rp.ascent() + rp.descent()) / 2f, rp)
+                            val tp = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                                color = android.graphics.Color.WHITE
+                                textSize = 78f
+                                typeface = appBold
+                            }
+                            val layout = StaticLayout.Builder.obtain(alb.title, 0, alb.title.length, tp, 520)
+                                .setMaxLines(2).setEllipsize(android.text.TextUtils.TruncateAt.END)
+                                .setLineSpacing(0f, 1.05f)
+                                .setAlignment(Layout.Alignment.ALIGN_NORMAL).build()
+                            val hasSub = alb.subtitle.isNotBlank()
+                            val hasPlays = (alb.playCount ?: 0) > 0
+                            val blockH = layout.height + (if (hasSub) 54f else 0f) + (if (hasPlays) 50f else 0f)
+                            val blockTop = midY - blockH / 2f
+                            c.save()
+                            c.translate(pad + 60f, blockTop)
+                            layout.draw(c)
+                            c.restore()
+                            var nextY = blockTop + layout.height
+                            if (hasSub) {
+                                val sp = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                                    color = 0xDDEEEEEE.toInt()
+                                    textSize = 44f
+                                    typeface = appRegular
+                                }
+                                c.drawText(android.text.TextUtils.ellipsize(alb.subtitle, sp, 520f, android.text.TextUtils.TruncateAt.END).toString(), pad + 60f, nextY + 46f, sp)
+                                nextY += 54f
+                            }
+                            alb.playCount?.takeIf { it > 0 }?.let { cnt ->
+                                c.drawText(
+                                    context.getString(R.string.recap_plays, cnt),
+                                    pad + 60f,
+                                    nextY + 42f,
+                                    Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                                        color = 0xFFD0D0D0.toInt()
+                                        textSize = 38f
+                                        typeface = appRegular
+                                        fontFeatureSettings = "tnum"
+                                    },
+                                )
+                            }
+                            val dst = RectF(w - pad - rowH, y, w - pad, y + rowH)
+                            if (bmp != null) drawRoundedBitmap(c, bmp, dst, 22f)
+                            else c.drawRoundRect(dst, 22f, 22f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x44000000 })
+                            y += rowH + 92f
+                        } else {
+                            val artSize = 186f
+                            val midY = y + artSize / 2f
+                            val rp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                                color = android.graphics.Color.WHITE
+                                textSize = 54f
+                                typeface = condensedSemiBold
+                                fontFeatureSettings = "tnum"
+                            }
+                            c.drawText("${i + 1}", pad, midY - (rp.ascent() + rp.descent()) / 2f, rp)
+                            val tp = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                                color = android.graphics.Color.WHITE
+                                textSize = 54f
+                                typeface = appBold
+                            }
+                            val hasSub = alb.subtitle.isNotBlank()
+                            val hasPlays = (alb.playCount ?: 0) > 0
+                            val titleY = when {
+                                hasSub && hasPlays -> midY - 30f
+                                hasSub || hasPlays -> midY - 12f
+                                else -> midY - (tp.ascent() + tp.descent()) / 2f
+                            }
+                            val titleLine = android.text.TextUtils.ellipsize(alb.title, tp, 668f, android.text.TextUtils.TruncateAt.END).toString()
+                            c.drawText(titleLine, pad + 64f, titleY, tp)
+                            var subY = titleY + 46f
+                            if (hasSub) {
+                                val sp = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                                    color = 0xDDEEEEEE.toInt()
+                                    textSize = 40f
+                                    typeface = appRegular
+                                }
+                                c.drawText(android.text.TextUtils.ellipsize(alb.subtitle, sp, 668f, android.text.TextUtils.TruncateAt.END).toString(), pad + 64f, subY, sp)
+                                subY += 44f
+                            }
+                            alb.playCount?.takeIf { it > 0 }?.let { cnt ->
+                                c.drawText(
+                                    context.getString(R.string.recap_plays, cnt),
+                                    pad + 64f,
+                                    subY,
+                                    Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                                        color = 0xFFD0D0D0.toInt()
+                                        textSize = 36f
+                                        typeface = appRegular
+                                        fontFeatureSettings = "tnum"
+                                    },
+                                )
+                            }
+                            val dst = RectF(w - pad - artSize, y, w - pad, y + artSize)
+                            if (bmp != null) drawRoundedBitmap(c, bmp, dst, 18f)
+                            else c.drawRoundRect(dst, 18f, 18f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x44000000 })
                             y += artSize + 64f
                         }
                     }

@@ -8,7 +8,7 @@
         android:pathData="M128 51 C119 51 114 43 104 39 C83 30 59 39 48 56 C34 77 37 99 51 117 L116 199 C123 208 133 208 140 199 L205 117 C219 99 222 77 208 56 C197 39 173 30 152 39 C142 43 137 51 128 51 Z"
         android:fillColor="#00000000"
         android:strokeColor="#FFFFFFFF"
-        android:strokeWidth="8"
+        android:strokeWidth="17.5"
         android:strokeLineCap="round"
         android:strokeLineJoin="round" />
 </vector>

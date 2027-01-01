@@ -200,6 +200,7 @@ internal fun TvClips(onPlayFull: () -> Unit, onOpenExtensions: () -> Unit = {}) 
         audioMissingHint = false
 
         val item = current ?: return@LaunchedEffect
+        VibesRepository.recordViewed(context, item)
         val reqId = item.song.spotifyTrackId
         val canMedia = !DataSaver.active &&
             !energy.policy.lowPower &&
@@ -258,6 +259,32 @@ internal fun TvClips(onPlayFull: () -> Unit, onOpenExtensions: () -> Unit = {}) 
 
     LaunchedEffect(muted) {
         previewPlayer.setMuted(muted)
+    }
+
+    // Drop upcoming TV clip cards immediately when the user likes or adds a song to a playlist.
+    LaunchedEffect(Unit) {
+        SongPlayer.likedTaps.collect { (tid, liked) ->
+            if (liked && tid.isNotBlank()) {
+                val match = items.firstOrNull { it.song.spotifyTrackId == tid }?.song
+                VibesRepository.recordExcluded(context, tid, match?.title.orEmpty(), match?.singer.orEmpty())
+                val keepUpTo = index.coerceAtLeast(0)
+                var i = items.lastIndex
+                while (i > keepUpTo) {
+                    if (VibesRepository.isExcludedSong(items[i].song)) items.removeAt(i)
+                    i--
+                }
+            }
+        }
+    }
+    LaunchedEffect(Unit) {
+        com.music.spotui.data.api.PlaylistMembership.addedIds.collect {
+            val keepUpTo = index.coerceAtLeast(0)
+            var i = items.lastIndex
+            while (i > keepUpTo) {
+                if (VibesRepository.isExcludedSong(items[i].song)) items.removeAt(i)
+                i--
+            }
+        }
     }
 
     LaunchedEffect(loopUrl, playing, loopReady) {

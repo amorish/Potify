@@ -519,8 +519,11 @@ private fun HomeHeaderRow(navController: NavController, facet: String, facets: L
                 if (com.music.spotui.data.api.Features.PODCASTS) add("podcasts-chip")
                 if (!com.music.spotui.data.preferences.HideAudiobooksPref.on) add("audiobooks-chip")
             }
+            // Keep "All" visible at all times so users can switch back cleanly from any selected label.
+            HomePill(stringResource(R.string.filter_chip_all_label), selected = facet.isEmpty()) {
+                if (facet.isNotEmpty()) onFacet("")
+            }
             if (facet.isEmpty()) {
-                HomePill(stringResource(R.string.filter_chip_all_label), selected = true) {}
                 availableParents.forEach { chipId ->
                     HomePill(labels.getValue(chipId)) { onFacet(chipId) }
                 }

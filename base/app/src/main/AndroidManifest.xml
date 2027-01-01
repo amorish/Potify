@@ -36,6 +36,7 @@
     <application
         android:name="app.myspoti.MyspotiApplication"
         android:allowBackup="false"
+        android:hasFragileUserData="true"
         android:largeHeap="true"
         android:icon="@mipmap/ic_launcher"
         android:label="${appLabel}"

@@ -7,17 +7,20 @@ import com.music.spotui.data.DataSaver
 import com.music.spotui.data.api.Api
 import com.music.spotui.data.api.AppleAnimatedArtwork
 import com.music.spotui.data.api.LyricsApi
+import com.music.spotui.data.api.PlaylistMembership
 import com.music.spotui.data.api.ScreenCache
 import com.music.spotui.data.entity.HomeItem
 import com.music.spotui.data.entity.Lyrics
 import com.music.spotui.data.entity.SongsModel
 import com.music.spotui.data.entity.providerUri
+import com.music.spotui.data.local.LocalPlaylists
 import com.music.spotui.data.preferences.HiddenSongs
 import com.music.spotui.data.preferences.VibesDismissedStore
 import com.music.spotui.di.Graph
 import com.music.spotui.di.SongPlayer
 import com.music.spotui.ui.components.HomePlaylistPreview
 import com.music.spotui.video.YouTubeSource
+import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -70,10 +73,17 @@ object VibesRepository {
     private const val KEY_DAILY_SEEN = "daily_seen_ids"
     private const val KEY_DAILY_SEEN_CANON = "daily_seen_canon"
     private const val EXCLUDED_TTL_MS = 15 * 60_000L
-    private const val MAX_PERSISTED_EXCLUDED = 3_000
-    private const val MAX_DAILY_SEEN = 300
+    private const val EXCLUDED_IDS_FILE = "vibes_excluded_ids.txt"
+    private const val EXCLUDED_CANON_FILE = "vibes_excluded_canon.txt"
+    private const val SEEN_HISTORY_FILE = "vibes_seen_history.txt"
+    private const val TRENDING_HISTORY_FILE = "vibes_trending_history.txt"
+    private const val MAX_LIKED_SCAN = 20_000
+    private const val SEEN_COOLDOWN_DAYS = 14L
+    private const val TRENDING_COOLDOWN_DAYS = 10L
+    private const val MAX_SEEN_ENTRIES = 4_000
 
     private val bgScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val fileLock = Any()
 
     // Curated editorial discovery playlists (rotated daily for fresh Explore picks).
     private val explorePlaylists = listOf(
@@ -97,18 +107,34 @@ object VibesRepository {
         "Hot Rhythmic",
     )
 
+    // Wide pool of trending/chart/new-release playlists so Trending never loops the same tracks.
     private val trendingQueries = listOf(
         "Today's Top Hits",
         "Top 50 - Global",
         "Global Top 50",
+        "Viral 50 - Global",
         "Viral Hits",
         "Pop Rising",
+        "New Music Friday",
         "Hot Hits",
+        "All New Indie",
+        "Trending Now",
+        "RapCaviar",
+        "Rock This",
+        "Are & Be",
+        "Fresh Finds",
+        "Mint",
+        "Global Viral",
     )
 
     @Volatile private var cachedExcludedIds: Set<String> = emptySet()
     @Volatile private var cachedExcludedCanonical: Set<String> = emptySet()
     @Volatile private var excludedBuiltAtMs = 0L
+    @Volatile private var seenIdsByDay: Map<String, Long>? = null
+    @Volatile private var seenCanonByDay: Map<String, Long>? = null
+    @Volatile private var trendingIdsByDay: Map<String, Long>? = null
+    @Volatile private var trendingCanonByDay: Map<String, Long>? = null
+    private var trendingCursor = ((LocalDate.now().toEpochDay() * 3L) % trendingQueries.size).toInt().coerceAtLeast(0)
     private val refreshingExcluded = AtomicBoolean(false)
 
     @Volatile private var sessionFeed: List<VibeItem> = emptyList()
@@ -148,38 +174,181 @@ object VibesRepository {
         excludedBuiltAtMs = 0L
     }
 
-    private fun loadDailySeen(context: Context): Pair<Set<String>, Set<String>> {
-        val p = context.applicationContext.getSharedPreferences(PREF_EXCLUDED, Context.MODE_PRIVATE)
-        val savedDay = p.getString(KEY_FEED_DAY, "").orEmpty()
-        if (savedDay != todayKey()) return emptySet<String>() to emptySet()
-        val ids = p.getStringSet(KEY_DAILY_SEEN, emptySet()).orEmpty().toSet()
-        val canon = p.getStringSet(KEY_DAILY_SEEN_CANON, emptySet()).orEmpty().toSet()
+    private fun readHistoryMaps(file: File, maxAgeDays: Long): Pair<MutableMap<String, Long>, MutableMap<String, Long>> {
+        val today = todayEpoch()
+        val ids = HashMap<String, Long>()
+        val canon = HashMap<String, Long>()
+        if (file.isFile) {
+            runCatching {
+                file.forEachLine { line ->
+                    val parts = line.split('\t')
+                    if (parts.size >= 2) {
+                        val id = parts[0]
+                        val day = parts[1].toLongOrNull() ?: return@forEachLine
+                        val c = parts.getOrNull(2).orEmpty()
+                        if (id.isNotBlank()) ids[id] = maxOf(ids[id] ?: Long.MIN_VALUE, day)
+                        if (c.isNotBlank()) canon[c] = maxOf(canon[c] ?: Long.MIN_VALUE, day)
+                    }
+                }
+            }
+        }
+        return VibesFeedLogic.pruneCooldownMap(ids, today, maxAgeDays, MAX_SEEN_ENTRIES).toMutableMap() to
+            VibesFeedLogic.pruneCooldownMap(canon, today, maxAgeDays, MAX_SEEN_ENTRIES).toMutableMap()
+    }
+
+    private fun writeHistoryMaps(file: File, ids: Map<String, Long>, canon: Map<String, Long>) = synchronized(fileLock) {
+        runCatching {
+            file.parentFile?.mkdirs()
+            val sb = StringBuilder()
+            ids.forEach { (id, day) -> sb.append(id).append('\t').append(day).append('\n') }
+            // Store canonical-only keys on lines with empty id slot so both reload cleanly.
+            canon.forEach { (c, day) -> sb.append('\t').append(day).append('\t').append(c).append('\n') }
+            file.writeText(sb.toString())
+        }
+    }
+
+    private fun ensureSeenLoaded(context: Context) {
+        if (seenIdsByDay != null && seenCanonByDay != null && trendingIdsByDay != null && trendingCanonByDay != null) return
+        val dir = context.applicationContext.filesDir
+        synchronized(fileLock) {
+            if (seenIdsByDay == null || seenCanonByDay == null) {
+                val (sIds, sCanon) = readHistoryMaps(File(dir, SEEN_HISTORY_FILE), SEEN_COOLDOWN_DAYS)
+                // Migrate any existing same-day prefs entries so nothing repeats during upgrade.
+                val p = context.applicationContext.getSharedPreferences(PREF_EXCLUDED, Context.MODE_PRIVATE)
+                val today = todayEpoch()
+                if (p.getString(KEY_FEED_DAY, "") == todayKey()) {
+                    p.getStringSet(KEY_DAILY_SEEN, emptySet()).orEmpty().forEach { sIds.putIfAbsent(it, today) }
+                    p.getStringSet(KEY_DAILY_SEEN_CANON, emptySet()).orEmpty().forEach { sCanon.putIfAbsent(it, today) }
+                }
+                seenIdsByDay = sIds
+                seenCanonByDay = sCanon
+            }
+            if (trendingIdsByDay == null || trendingCanonByDay == null) {
+                val (tIds, tCanon) = readHistoryMaps(File(dir, TRENDING_HISTORY_FILE), TRENDING_COOLDOWN_DAYS)
+                trendingIdsByDay = tIds
+                trendingCanonByDay = tCanon
+            }
+        }
+    }
+
+    private fun loadCooldownSets(context: Context): Pair<Set<String>, Set<String>> {
+        ensureSeenLoaded(context)
+        val today = todayEpoch()
+        val ids = VibesFeedLogic.activeCooldownKeys(seenIdsByDay.orEmpty(), today, SEEN_COOLDOWN_DAYS) +
+            VibesFeedLogic.activeCooldownKeys(trendingIdsByDay.orEmpty(), today, TRENDING_COOLDOWN_DAYS)
+        val canon = VibesFeedLogic.activeCooldownKeys(seenCanonByDay.orEmpty(), today, SEEN_COOLDOWN_DAYS) +
+            VibesFeedLogic.activeCooldownKeys(trendingCanonByDay.orEmpty(), today, TRENDING_COOLDOWN_DAYS)
         return ids to canon
+    }
+
+    /** Records a card the user actually landed on so it stays suppressed for [SEEN_COOLDOWN_DAYS]. */
+    fun recordViewed(context: Context, item: VibeItem) {
+        val song = item.song
+        val id = song.spotifyTrackId
+        if (id.isBlank()) return
+        val app = context.applicationContext
+        val canon = VibesFeedLogic.canonicalTrackKey(song.title, song.singer)
+        val today = todayEpoch()
+        bgScope.launch {
+            ensureSeenLoaded(app)
+            val nextIds = HashMap(seenIdsByDay.orEmpty()).apply { put(id, today) }
+            val nextCanon = HashMap(seenCanonByDay.orEmpty()).apply { if (canon.isNotEmpty()) put(canon, today) }
+            val pIds = VibesFeedLogic.pruneCooldownMap(nextIds, today, SEEN_COOLDOWN_DAYS, MAX_SEEN_ENTRIES)
+            val pCanon = VibesFeedLogic.pruneCooldownMap(nextCanon, today, SEEN_COOLDOWN_DAYS, MAX_SEEN_ENTRIES)
+            seenIdsByDay = pIds
+            seenCanonByDay = pCanon
+            writeHistoryMaps(File(app.filesDir, SEEN_HISTORY_FILE), pIds, pCanon)
+            if (item.category == VibeCategory.TRENDING) {
+                recordTrendingSeen(app, listOf(song))
+            }
+        }
+    }
+
+    private fun recordTrendingSeen(context: Context, songs: Collection<SongsModel>) {
+        if (songs.isEmpty()) return
+        ensureSeenLoaded(context)
+        val today = todayEpoch()
+        val nextIds = HashMap(trendingIdsByDay.orEmpty())
+        val nextCanon = HashMap(trendingCanonByDay.orEmpty())
+        songs.forEach { s ->
+            val id = s.spotifyTrackId
+            if (id.isNotBlank()) nextIds[id] = today
+            val c = VibesFeedLogic.canonicalTrackKey(s.title, s.singer)
+            if (c.isNotEmpty()) nextCanon[c] = today
+        }
+        val pIds = VibesFeedLogic.pruneCooldownMap(nextIds, today, TRENDING_COOLDOWN_DAYS, MAX_SEEN_ENTRIES)
+        val pCanon = VibesFeedLogic.pruneCooldownMap(nextCanon, today, TRENDING_COOLDOWN_DAYS, MAX_SEEN_ENTRIES)
+        trendingIdsByDay = pIds
+        trendingCanonByDay = pCanon
+        writeHistoryMaps(File(context.applicationContext.filesDir, TRENDING_HISTORY_FILE), pIds, pCanon)
     }
 
     private fun recordDailySeen(context: Context, items: Collection<VibeItem>) {
         if (items.isEmpty()) return
-        val p = context.applicationContext.getSharedPreferences(PREF_EXCLUDED, Context.MODE_PRIVATE)
-        val day = todayKey()
-        val sameDay = p.getString(KEY_FEED_DAY, "") == day
-        val existingIds = if (sameDay) p.getStringSet(KEY_DAILY_SEEN, emptySet()).orEmpty() else emptySet()
-        val existingCanon = if (sameDay) p.getStringSet(KEY_DAILY_SEEN_CANON, emptySet()).orEmpty() else emptySet()
-        val mergedIds = LinkedHashSet<String>(existingIds.size + items.size)
-        val mergedCanon = LinkedHashSet<String>(existingCanon.size + items.size)
+        ensureSeenLoaded(context)
+        val today = todayEpoch()
+        val nextIds = HashMap(seenIdsByDay.orEmpty())
+        val nextCanon = HashMap(seenCanonByDay.orEmpty())
+        val trendingSongs = ArrayList<SongsModel>()
         items.forEach { v ->
-            mergedIds.add(v.song.spotifyTrackId)
+            val id = v.song.spotifyTrackId
+            if (id.isNotBlank()) nextIds[id] = today
             val c = VibesFeedLogic.canonicalTrackKey(v.song.title, v.song.singer)
-            if (c.isNotEmpty()) mergedCanon.add(c)
+            if (c.isNotEmpty()) nextCanon[c] = today
+            if (v.category == VibeCategory.TRENDING) trendingSongs += v.song
         }
-        mergedIds.addAll(existingIds)
-        mergedCanon.addAll(existingCanon)
-        val keepIds = if (mergedIds.size > MAX_DAILY_SEEN) mergedIds.take(MAX_DAILY_SEEN).toSet() else mergedIds
-        val keepCanon = if (mergedCanon.size > MAX_DAILY_SEEN) mergedCanon.take(MAX_DAILY_SEEN).toSet() else mergedCanon
-        p.edit()
-            .putString(KEY_FEED_DAY, day)
-            .putStringSet(KEY_DAILY_SEEN, keepIds)
-            .putStringSet(KEY_DAILY_SEEN_CANON, keepCanon)
-            .apply()
+        val pIds = VibesFeedLogic.pruneCooldownMap(nextIds, today, SEEN_COOLDOWN_DAYS, MAX_SEEN_ENTRIES)
+        val pCanon = VibesFeedLogic.pruneCooldownMap(nextCanon, today, SEEN_COOLDOWN_DAYS, MAX_SEEN_ENTRIES)
+        seenIdsByDay = pIds
+        seenCanonByDay = pCanon
+        writeHistoryMaps(File(context.applicationContext.filesDir, SEEN_HISTORY_FILE), pIds, pCanon)
+        if (trendingSongs.isNotEmpty()) recordTrendingSeen(context, trendingSongs)
+    }
+
+    /** Immediately excludes a track the user just liked or added to a playlist from future Clips. */
+    fun recordExcluded(context: Context, trackId: String, title: String = "", artist: String = "") {
+        if (trackId.isBlank()) return
+        val app = context.applicationContext
+        val canon = if (title.isNotBlank()) VibesFeedLogic.canonicalTrackKey(title, artist) else ""
+        cachedExcludedIds = cachedExcludedIds + trackId
+        if (canon.isNotEmpty()) cachedExcludedCanonical = cachedExcludedCanonical + canon
+        bgScope.launch {
+            savePersistedExcluded(app, cachedExcludedIds, cachedExcludedCanonical)
+        }
+    }
+
+    private fun currentExcluded(context: Context): Pair<Set<String>, Set<String>> {
+        val (persistedIds, persistedCanon) = loadPersistedExcluded(context)
+        val outIds = HashSet<String>(persistedIds)
+        val outCanon = HashSet<String>(persistedCanon)
+        outIds += VibesDismissedStore.ids(context)
+        outIds += PlaylistMembership.addedIds.value
+        outCanon += PlaylistMembership.addedCanonical.value
+        SongPlayer.library.entries.forEach { (uri, saved) ->
+            if (saved && uri.startsWith("spotify:track:")) {
+                outIds += uri.removePrefix("spotify:track:")
+            }
+        }
+        Api.LikedCache.tracks?.forEach { s ->
+            if (s.spotifyTrackId.isNotBlank()) outIds += s.spotifyTrackId
+            val c = VibesFeedLogic.canonicalTrackKey(s.title, s.singer)
+            if (c.isNotEmpty()) outCanon += c
+        }
+        runCatching {
+            LocalPlaylists.playlists.values.forEach { pl ->
+                pl.items.forEach { item ->
+                    val c = VibesFeedLogic.canonicalTrackKey(item.title, item.artist)
+                    if (c.isNotEmpty()) outCanon += c
+                }
+            }
+            LocalPlaylists.additions.values.forEach { list ->
+                list.forEach { item ->
+                    val c = VibesFeedLogic.canonicalTrackKey(item.title, item.artist)
+                    if (c.isNotEmpty()) outCanon += c
+                }
+            }
+        }
+        return outIds to outCanon
     }
 
     fun cachedSessionFeed(context: Context): List<VibeItem> {
@@ -189,12 +358,7 @@ object VibesRepository {
         if (sessionFeed.isEmpty() || sessionFeedDay != today || (savedFp.isNotEmpty() && sessionTasteFp != savedFp)) {
             return emptyList()
         }
-        val (blockedIds, blockedCanon) = loadPersistedExcluded(context)
-        val blocked = HashSet<String>(blockedIds)
-        blocked += VibesDismissedStore.ids(context)
-        SongPlayer.library.entries.forEach { (uri, saved) ->
-            if (saved && uri.startsWith("spotify:track:")) blocked += uri.removePrefix("spotify:track:")
-        }
+        val (blocked, blockedCanon) = currentExcluded(context)
         val seenIds = HashSet<String>()
         val seenCanon = HashSet<String>(blockedCanon)
         return sessionFeed.filter { item ->
@@ -221,10 +385,20 @@ object VibesRepository {
         if (cachedExcludedIds.isNotEmpty() || cachedExcludedCanonical.isNotEmpty()) {
             return cachedExcludedIds to cachedExcludedCanonical
         }
-        val p = context.applicationContext.getSharedPreferences(PREF_EXCLUDED, Context.MODE_PRIVATE)
-        val savedIds = p.getStringSet(KEY_EXCLUDED_IDS, emptySet()).orEmpty().toSet()
-        val savedCanon = p.getStringSet(KEY_EXCLUDED_CANON, emptySet()).orEmpty().toSet()
-        // If upgrading from a cache that only stored IDs, force an immediate canonical-key rebuild.
+        val app = context.applicationContext
+        val dir = app.filesDir
+        val p = app.getSharedPreferences(PREF_EXCLUDED, Context.MODE_PRIVATE)
+        val idsFile = File(dir, EXCLUDED_IDS_FILE)
+        val canonFile = File(dir, EXCLUDED_CANON_FILE)
+        val savedIds = synchronized(fileLock) {
+            if (idsFile.isFile) idsFile.readLines().filter { it.isNotBlank() }.toSet()
+            else p.getStringSet(KEY_EXCLUDED_IDS, emptySet()).orEmpty().toSet()
+        }
+        val savedCanon = synchronized(fileLock) {
+            if (canonFile.isFile) canonFile.readLines().filter { it.isNotBlank() }.toSet()
+            else p.getStringSet(KEY_EXCLUDED_CANON, emptySet()).orEmpty().toSet()
+        }
+        // If upgrading from a cache that only stored IDs, force an immediate full rebuild.
         excludedBuiltAtMs = if (savedCanon.isEmpty() && savedIds.isNotEmpty()) 0L else p.getLong(KEY_EXCLUDED_AT, 0L)
         if (savedIds.isNotEmpty()) cachedExcludedIds = savedIds
         if (savedCanon.isNotEmpty()) cachedExcludedCanonical = savedCanon
@@ -232,16 +406,21 @@ object VibesRepository {
     }
 
     private fun savePersistedExcluded(context: Context, ids: Set<String>, canonical: Set<String>) {
-        val keepIds = if (ids.size > MAX_PERSISTED_EXCLUDED) ids.take(MAX_PERSISTED_EXCLUDED).toSet() else ids
-        val keepCanon = if (canonical.size > MAX_PERSISTED_EXCLUDED) canonical.take(MAX_PERSISTED_EXCLUDED).toSet() else canonical
-        cachedExcludedIds = keepIds
-        cachedExcludedCanonical = keepCanon
+        val app = context.applicationContext
+        val dir = app.filesDir
+        cachedExcludedIds = ids
+        cachedExcludedCanonical = canonical
         val now = System.currentTimeMillis()
         excludedBuiltAtMs = now
-        context.applicationContext.getSharedPreferences(PREF_EXCLUDED, Context.MODE_PRIVATE)
+        synchronized(fileLock) {
+            runCatching {
+                dir.mkdirs()
+                File(dir, EXCLUDED_IDS_FILE).writeText(ids.joinToString("\n"))
+                File(dir, EXCLUDED_CANON_FILE).writeText(canonical.joinToString("\n"))
+            }
+        }
+        app.getSharedPreferences(PREF_EXCLUDED, Context.MODE_PRIVATE)
             .edit()
-            .putStringSet(KEY_EXCLUDED_IDS, keepIds)
-            .putStringSet(KEY_EXCLUDED_CANON, keepCanon)
             .putLong(KEY_EXCLUDED_AT, now)
             .apply()
     }
@@ -270,19 +449,13 @@ object VibesRepository {
         val rng = Random(batchSeed)
         val dayRng = Random(daySeed * 31L + exploreCursor)
 
-        val (persistedIds, persistedCanon) = loadPersistedExcluded(context)
-        val excluded = HashSet<String>(persistedIds)
-        val excludedCanon = HashSet<String>(persistedCanon)
-        excluded += VibesDismissedStore.ids(context)
-        // Avoid repeating tracks (or alternate versions) already shown earlier today on fresh sessions.
-        val (dailySeenIds, dailySeenCanon) = loadDailySeen(context)
-        val combinedShown = alreadyShownIds + if (alreadyShownIds.isEmpty()) dailySeenIds else emptySet()
-        val combinedShownCanon = if (alreadyShownIds.isEmpty()) dailySeenCanon else emptySet()
-        SongPlayer.library.entries.forEach { (uri, saved) ->
-            if (saved && uri.startsWith("spotify:track:")) {
-                excluded += uri.removePrefix("spotify:track:")
-            }
-        }
+        val (baseExcluded, baseExcludedCanon) = currentExcluded(context)
+        val excluded = HashSet<String>(baseExcluded)
+        val excludedCanon = HashSet<String>(baseExcludedCanon)
+        // Always honor rolling multi-day cooldowns (both trending & recently viewed) across sessions & pages.
+        val (cooldownIds, cooldownCanon) = loadCooldownSets(context)
+        val combinedShown = alreadyShownIds + cooldownIds
+        val combinedShownCanon = cooldownCanon
 
         val explorePlaylist = explorePlaylists[exploreCursor % explorePlaylists.size]
         exploreCursor = (exploreCursor + 1) % explorePlaylists.size
@@ -299,8 +472,8 @@ object VibesRepository {
                 runCatching { api.library.likedTracks(offset = olderLikedOffset, limit = 25).items }
                     .getOrDefault(emptyList())
             }
-            val trendingJob = async { fetchTrendingTracks(dayRng) }
-            val exploreJob = async { fetchCuratedPlaylistTracks(explorePlaylist, dayRng) }
+            val trendingJob = async { fetchTrendingTracks(rng, excluded + combinedShown, excludedCanon + combinedShownCanon) }
+            val exploreJob = async { fetchCuratedPlaylistTracks(explorePlaylist, dayRng, maxOffset = 30) }
             arrayOf(likedJob.await(), olderJob.await(), trendingJob.await(), exploreJob.await())
         }
 
@@ -409,7 +582,7 @@ object VibesRepository {
         )
 
         if (items.isEmpty()) {
-            val backup = (loadHomeFallbackTracks() + searchTracksSafe("top hits", offset = rng.nextInt(0, 10), limit = 30))
+            val backup = (loadHomeFallbackTracks() + searchTracksSafe("top hits", offset = rng.nextInt(5, 35), limit = 30))
                 .filter { !HiddenSongs.isHidden(it.spotifyTrackId) }
             items = VibesFeedLogic.interleaveCategories(
                 forYou = emptyList(),
@@ -418,8 +591,9 @@ object VibesRepository {
                 niche = emptyList(),
                 explore = emptyList(),
                 excludedIds = excluded,
-                alreadyShownIds = alreadyShownIds,
+                alreadyShownIds = combinedShown,
                 excludedCanonicalKeys = excludedCanon,
+                alreadyShownCanonicalKeys = combinedShownCanon,
                 seed = batchSeed + 17,
             )
         }
@@ -436,25 +610,45 @@ object VibesRepository {
         items
     }
 
-    private suspend fun fetchTrendingTracks(rng: Random): List<SongsModel> {
-        val query = trendingQueries[rng.nextInt(trendingQueries.size)]
-        val fromPlaylist = fetchCuratedPlaylistTracks(query, rng)
-        if (fromPlaylist.isNotEmpty()) return fromPlaylist
+    private suspend fun fetchTrendingTracks(
+        rng: Random,
+        blockedIds: Set<String>,
+        blockedCanon: Set<String>,
+    ): List<SongsModel> {
+        val collected = ArrayList<SongsModel>()
+        val seen = HashSet<String>()
+        var attempts = 0
+        while (attempts < 3 && collected.size < 18) {
+            val query = trendingQueries[trendingCursor % trendingQueries.size]
+            trendingCursor = (trendingCursor + 1) % trendingQueries.size
+            attempts++
+            val batch = fetchCuratedPlaylistTracks(query, rng, maxOffset = 45)
+            for (s in batch) {
+                val id = s.spotifyTrackId
+                if (id in blockedIds || !seen.add(id)) continue
+                val canon = VibesFeedLogic.canonicalTrackKey(s.title, s.singer)
+                if (canon.isNotEmpty() && canon in blockedCanon) continue
+                collected += s
+            }
+        }
+        if (collected.isNotEmpty()) return collected
 
         return loadHomeFallbackTracks().ifEmpty {
-            searchTracksSafe("popular hits", offset = 0, limit = 20)
+            searchTracksSafe("popular hits", offset = rng.nextInt(5, 40), limit = 25)
         }
     }
 
-    private suspend fun fetchCuratedPlaylistTracks(query: String, rng: Random): List<SongsModel> {
+    private suspend fun fetchCuratedPlaylistTracks(query: String, rng: Random, maxOffset: Int = 14): List<SongsModel> {
         val api = MyspotiRuntime.api
         val fromPlaylist = runCatching {
-            val candidates = api.search.playlists(query, offset = 0, limit = 5).items
-            val picked = candidates.firstOrNull { pl ->
+            val candidates = api.search.playlists(query, offset = 0, limit = 6).items
+            val picked = candidates.filter { pl ->
                 val name = pl.name.lowercase(Locale.ROOT)
                 "karaoke" !in name && "instrumental" !in name && "sleep" !in name && "lullaby" !in name
-            } ?: candidates.firstOrNull() ?: return@runCatching emptyList()
-            val offset = rng.nextInt(0, 14)
+            }.let { good ->
+                if (good.isNotEmpty()) good[rng.nextInt(good.size)] else candidates.firstOrNull()
+            } ?: return@runCatching emptyList()
+            val offset = if (maxOffset > 0) rng.nextInt(0, maxOffset) else 0
             api.playlists.tracks(picked.uri, offset = offset, limit = 28).items
                 .map(Graph.api::songOf)
                 .ifEmpty {
@@ -480,8 +674,8 @@ object VibesRepository {
                 val outIds = HashSet<String>(seedLikedIds)
                 val outCanon = HashSet<String>(seedLikedCanon)
                 runCatching {
-                    var offset = 50
-                    while (offset < 1_000) {
+                    var offset = 0
+                    while (offset < MAX_LIKED_SCAN) {
                         val page = api.library.likedTracks(offset = offset, limit = 50)
                         page.items.forEach { saved ->
                             saved.track.uri.substringAfterLast(':').takeIf { it.isNotBlank() }?.let(outIds::add)
@@ -489,37 +683,13 @@ object VibesRepository {
                             if (c.isNotEmpty()) outCanon += c
                         }
                         val next = page.nextOffset ?: break
+                        if (next <= offset) break
                         offset = next
                     }
                 }
-                runCatching {
-                    val lists = api.playlists.mine().take(25)
-                    val sem = Semaphore(3)
-                    val gathered = coroutineScope {
-                        lists.map { pl ->
-                            async {
-                                sem.withPermit {
-                                    runCatching {
-                                        api.playlists.tracks(pl.uri, offset = 0, limit = 100).items.map { item ->
-                                            val id = item.uri.substringAfterLast(':')
-                                            val canon = VibesFeedLogic.canonicalTrackKey(
-                                                item.name,
-                                                item.artists.firstOrNull()?.name.orEmpty(),
-                                            )
-                                            id to canon
-                                        }
-                                    }.getOrDefault(emptyList())
-                                }
-                            }
-                        }
-                    }
-                    gathered.forEach { list ->
-                        list.await().forEach { (id, canon) ->
-                            if (id.isNotBlank()) outIds += id
-                            if (canon.isNotEmpty()) outCanon += canon
-                        }
-                    }
-                }
+                val (plIds, plCanon) = PlaylistMembership.refreshBlocking(appContext)
+                outIds += plIds
+                outCanon += plCanon
                 outIds += VibesDismissedStore.ids(appContext)
                 savePersistedExcluded(appContext, outIds, outCanon)
                 onUpdated?.invoke()
@@ -573,10 +743,12 @@ object VibesRepository {
     fun isExcluded(trackId: String): Boolean = trackId in cachedExcludedIds
 
     fun isExcludedSong(song: SongsModel): Boolean {
-        if (song.spotifyTrackId in cachedExcludedIds) return true
+        val id = song.spotifyTrackId
+        if (id in cachedExcludedIds || id in PlaylistMembership.addedIds.value) return true
+        if (id.isNotBlank() && SongPlayer.library["spotify:track:$id"] == true) return true
         if (com.music.spotui.data.preferences.BlockedArtists.isBlockedCredit(song.singer)) return true
         val canon = VibesFeedLogic.canonicalTrackKey(song.title, song.singer)
-        return canon.isNotEmpty() && canon in cachedExcludedCanonical
+        return canon.isNotEmpty() && (canon in cachedExcludedCanonical || PlaylistMembership.isLocalOrCanonical(song.title, song.singer))
     }
 
     suspend fun resolveCanvasUrl(trackId: String): String? = withContext(Dispatchers.IO) {

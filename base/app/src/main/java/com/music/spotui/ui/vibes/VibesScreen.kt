@@ -302,6 +302,22 @@ fun VibesScreen(navController: NavController) {
         VibesRepository.rememberSessionFeed(items.toList())
     }
 
+    // Live-exclude newly liked songs (and keep upcoming cards free of newly added playlist songs).
+    LaunchedEffect(Unit) {
+        SongPlayer.likedTaps.collect { (tid, liked) ->
+            if (liked && tid.isNotBlank()) {
+                val match = items.firstOrNull { it.song.spotifyTrackId == tid }?.song
+                VibesRepository.recordExcluded(context, tid, match?.title.orEmpty(), match?.singer.orEmpty())
+                exclusionVersion++
+            }
+        }
+    }
+    LaunchedEffect(Unit) {
+        com.music.spotui.data.api.PlaylistMembership.addedIds.collect {
+            if (items.isNotEmpty()) exclusionVersion++
+        }
+    }
+
     fun fetchMore(reset: Boolean = false) {
         if (reset) {
             loading = true
@@ -486,6 +502,7 @@ fun VibesScreen(navController: NavController) {
         val pageChanged = idx != lastCardIdx
         lastCardIdx = idx
         if (pageChanged) {
+            VibesRepository.recordViewed(context, cur)
             userPaused = false
             videoResumeAtMsMap.remove(curId)
             videoResumeElapsedMap.remove(curId)

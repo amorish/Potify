@@ -36,6 +36,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.AddCircleOutline
+import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Favorite
@@ -290,16 +292,18 @@ fun SavedInSheet(
                                 name = likedLabel,
                                 subtitle = "",
                                 saved = liked,
+                                isLikedRow = true,
                                 cover = {
-                                    Box(
-                                        contentAlignment = Alignment.Center,
+                                    GlideImage(
+                                        model = com.music.spotui.data.api.Api.HomeCache.LIKED_COVER,
+                                        contentDescription = null,
+                                        contentScale = ContentScale.Crop,
+                                        failure = placeholder(R.drawable.ic_liked_songs_s),
+                                        loading = placeholder(R.drawable.ic_liked_songs_s),
                                         modifier = Modifier
                                             .size(48.dp)
-                                            .clip(RoundedCornerShape(4.dp))
-                                            .background(Brush.linearGradient(listOf(Color(0xFF450AF5), Color(0xFF8E8EE5), Color(0xFFC4EFD9)))),
-                                    ) {
-                                        Icon(Icons.Default.Favorite, contentDescription = null, tint = AppText, modifier = Modifier.size(20.dp))
-                                    }
+                                            .clip(RoundedCornerShape(4.dp)),
+                                    )
                                 },
                             ) {
                                 val next = !liked
@@ -411,6 +415,7 @@ private fun SavedInRow(
     name: String,
     subtitle: String,
     saved: Boolean,
+    isLikedRow: Boolean = false,
     cover: @Composable () -> Unit,
     onToggle: () -> Unit,
 ) {
@@ -435,16 +440,26 @@ private fun SavedInRow(
                 Text(subtitle, color = Color.Gray, fontSize = 13.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
             }
         }
-        AnimatedAddCheckIcon(
-            added = saved,
-            addedIcon = Icons.Default.CheckCircle,
-            unaddedIcon = Icons.Default.Add,
-            addedContentDescription = stringResource(R.string.curation_button_saved_text),
-            unaddedContentDescription = stringResource(R.string.add_to_playlist_new_playlist_button_text),
-            addedTint = SpotifyGreen,
-            unaddedTint = AppMuted,
-            size = 26.dp,
-            itemKey = name,
-        )
+        if (isLikedRow) {
+            com.music.spotui.ui.screens.LikeButton(
+                liked = saved,
+                size = 24.dp,
+                trackKey = name,
+                unlikedTint = AppMuted,
+                onClick = onToggle,
+            )
+        } else {
+            AnimatedAddCheckIcon(
+                added = saved,
+                addedIcon = Icons.Default.CheckCircle,
+                unaddedIcon = Icons.Outlined.AddCircleOutline,
+                addedContentDescription = stringResource(R.string.curation_button_saved_text),
+                unaddedContentDescription = stringResource(R.string.add_to_playlist_new_playlist_button_text),
+                addedTint = SpotifyGreen,
+                unaddedTint = AppMuted,
+                size = 26.dp,
+                itemKey = name,
+            )
+        }
     }
 }

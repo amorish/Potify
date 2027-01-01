@@ -244,6 +244,29 @@ object VibesFeedLogic {
         seed = seed,
     )
 
+    /** Keeps only entries seen within [maxAgeDays] of [todayEpoch], capped to the most recent [maxEntries]. */
+    fun pruneCooldownMap(
+        entries: Map<String, Long>,
+        todayEpoch: Long,
+        maxAgeDays: Long,
+        maxEntries: Int = 4_000,
+    ): Map<String, Long> {
+        val cutoff = todayEpoch - maxAgeDays
+        val fresh = entries.entries
+            .filter { it.key.isNotBlank() && it.value >= cutoff }
+            .sortedByDescending { it.value }
+        return fresh.take(maxEntries).associate { it.key to it.value }
+    }
+
+    /** Returns IDs/keys still inside their cooldown window ([maxAgeDays] from [todayEpoch]). */
+    fun activeCooldownKeys(entries: Map<String, Long>, todayEpoch: Long, maxAgeDays: Long): Set<String> {
+        val cutoff = todayEpoch - maxAgeDays
+        return entries.entries.asSequence()
+            .filter { it.key.isNotBlank() && it.value >= cutoff }
+            .map { it.key }
+            .toSet()
+    }
+
     fun pickBestStartMs(durationMs: Long): Long =
         if (durationMs <= 40_000L) 0L else (durationMs * 0.32f).toLong().coerceAtLeast(0L)
 

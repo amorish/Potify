@@ -26,15 +26,22 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.outlined.Autorenew
+import androidx.compose.material.icons.outlined.Backup
+import androidx.compose.material.icons.outlined.FileDownload
+import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.material.icons.outlined.Restore
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -277,7 +284,47 @@ fun RecapScreen(navController: NavController) {
     var hasImportedHistory by remember { mutableStateOf(importPrefs.getBoolean("spotify_history_imported", false)) }
     var historyRev by remember { mutableIntStateOf(0) }
     var importing by remember { mutableStateOf(false) }
+    var backingUp by remember { mutableStateOf(false) }
+    val backupStatus by com.music.spotui.data.local.ListenHistoryBackup.status.collectAsState()
     val importScope = androidx.compose.runtime.rememberCoroutineScope()
+    val restorePicker = androidx.activity.compose.rememberLauncherForActivityResult(
+        contract = androidx.activity.result.contract.ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri == null || backingUp) return@rememberLauncherForActivityResult
+        backingUp = true
+        importScope.launch {
+            val added = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                com.music.spotui.data.local.ListenHistoryBackup.restoreFromUri(context, uri)
+            }
+            backingUp = false
+            val msg = when {
+                added < 0 -> context.getString(R.string.stats_restore_backup_failed)
+                added == 0 -> context.getString(R.string.stats_restore_backup_none)
+                else -> context.getString(R.string.stats_restore_backup_done, added)
+            }
+            android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_LONG).show()
+            if (added > 0) historyRev++
+        }
+    }
+    val backupFolderPicker = androidx.activity.compose.rememberLauncherForActivityResult(
+        contract = androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree(),
+    ) { treeUri ->
+        if (treeUri == null || backingUp) return@rememberLauncherForActivityResult
+        backingUp = true
+        importScope.launch {
+            val restored = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                com.music.spotui.data.local.ListenHistoryBackup.setSafFolder(context, treeUri)
+            }
+            backingUp = false
+            val msg = if (restored > 0) {
+                historyRev++
+                context.getString(R.string.stats_restore_backup_done, restored)
+            } else {
+                context.getString(R.string.stats_backup_folder_saved)
+            }
+            android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_LONG).show()
+        }
+    }
     val importPicker = androidx.activity.compose.rememberLauncherForActivityResult(
         contract = androidx.activity.result.contract.ActivityResultContracts.OpenMultipleDocuments(),
     ) { uris ->
@@ -354,10 +401,20 @@ fun RecapScreen(navController: NavController) {
                 imageUrl = r.cover,
                 weeksInTop10 = streak.coerceAtLeast(if (r.count > 0) 1 else 0),
                 trendUp = idx < 3 && r.count >= 2,
+                playCount = r.count,
             )
         }
         val songItems = data.topTracks.mapIndexed { idx, r ->
             StatsSongItem(
+                rank = idx + 1,
+                title = r.name,
+                subtitle = r.subtitle,
+                imageUrl = r.cover,
+                playCount = r.count,
+            )
+        }
+        val albumItems = data.topAlbums.mapIndexed { idx, r ->
+            StatsAlbumItem(
                 rank = idx + 1,
                 title = r.name,
                 subtitle = r.subtitle,
@@ -372,6 +429,7 @@ fun RecapScreen(navController: NavController) {
             songTotal = data.uniqueTracks,
             artists = artistItems,
             songs = songItems,
+            albums = albumItems,
         )
         StatsDrilldown.shareSummary = buildString {
             append("Listening stats ($dateText): ${data.minutes} minutes listened")
@@ -385,8 +443,32 @@ fun RecapScreen(navController: NavController) {
     }
 
     if (showShare) {
+        val livePayload = remember(recap, pastWeeks, periodLabel, tab) {
+            if (tab == 1) {
+                com.music.spotui.ui.components.StatsSharePayload(
+                    dateLabel = periodLabel,
+                    artists = recap.topArtists.take(5).mapIndexed { idx, r ->
+                        com.music.spotui.ui.components.StatsShareArtist(idx + 1, r.name, r.cover, r.count)
+                    },
+                    songs = recap.topTracks.take(5).mapIndexed { idx, r ->
+                        com.music.spotui.ui.components.StatsShareSong(idx + 1, r.name, r.cover, r.count, r.subtitle)
+                    },
+                    albums = recap.topAlbums.take(5).mapIndexed { idx, r ->
+                        com.music.spotui.ui.components.StatsShareAlbum(idx + 1, r.name, r.subtitle, r.cover, r.count)
+                    },
+                    summaryText = buildString {
+                        append("Listening stats ($periodLabel): ${recap.minutes} minutes listened")
+                        recap.topArtists.firstOrNull()?.let { append("\nTop artist: ${it.name}") }
+                        recap.topTracks.firstOrNull()?.let { append("\nTop song: ${it.name}") }
+                        recap.topAlbums.firstOrNull()?.let { append("\nTop album: ${it.name}") }
+                    },
+                )
+            } else {
+                StatsDrilldown.snapshot.toSharePayload(StatsDrilldown.shareSummary)
+            }
+        }
         com.music.spotui.ui.components.StatsShareSheet(
-            payload = StatsDrilldown.snapshot.toSharePayload(StatsDrilldown.shareSummary),
+            payload = livePayload,
             initialPage = 0,
             onDismiss = { showShare = false },
         )
@@ -432,7 +514,7 @@ fun RecapScreen(navController: NavController) {
                 IconButton(onClick = { showShare = true }) {
                     Icon(Icons.Outlined.Share, stringResource(R.string.a11y_share), tint = AppText, modifier = Modifier.size(20.dp))
                 }
-                if (tab == 1 && hasImportedHistory) {
+                if (tab == 1) {
                     Box {
                         IconButton(onClick = { showPhoneMenu = true }) {
                             Icon(Icons.Filled.MoreVert, stringResource(R.string.content_description_context_menu), tint = AppText, modifier = Modifier.size(22.dp))
@@ -440,13 +522,26 @@ fun RecapScreen(navController: NavController) {
                         DropdownMenu(
                             expanded = showPhoneMenu,
                             onDismissRequest = { showPhoneMenu = false },
-                            containerColor = tone(0xFF1F1F1F),
+                            shape = RoundedCornerShape(16.dp),
+                            containerColor = tone(0xFF232323),
+                            tonalElevation = 0.dp,
+                            shadowElevation = 12.dp,
                         ) {
                             DropdownMenuItem(
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = androidx.compose.material.icons.Icons.Outlined.FileDownload,
+                                        contentDescription = null,
+                                        tint = AppText,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                },
                                 text = {
                                     Text(
                                         text = stringResource(if (importing) R.string.stats_import_history_progress else R.string.stats_import_history_title),
                                         color = AppText,
+                                        fontSize = 14.5.sp,
+                                        fontWeight = FontWeight.Medium,
                                     )
                                 },
                                 enabled = !importing,
@@ -455,6 +550,121 @@ fun RecapScreen(navController: NavController) {
                                     importPicker.launch(arrayOf("application/json", "text/plain", "*/*"))
                                 },
                             )
+                            DropdownMenuItem(
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = androidx.compose.material.icons.Icons.Outlined.Backup,
+                                        contentDescription = null,
+                                        tint = AppText,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                },
+                                text = {
+                                    Text(
+                                        stringResource(R.string.stats_backup_now_title),
+                                        color = AppText,
+                                        fontSize = 14.5.sp,
+                                        fontWeight = FontWeight.Medium,
+                                    )
+                                },
+                                enabled = !backingUp,
+                                onClick = {
+                                    showPhoneMenu = false
+                                    backingUp = true
+                                    importScope.launch {
+                                        val count = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                            com.music.spotui.data.local.ListenHistoryBackup.backupNow(context)
+                                        }
+                                        backingUp = false
+                                        val msg = if (count >= 0) context.getString(R.string.stats_backup_done, count)
+                                        else context.getString(R.string.stats_backup_failed)
+                                        android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
+                                    }
+                                },
+                            )
+                            DropdownMenuItem(
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = androidx.compose.material.icons.Icons.Outlined.Restore,
+                                        contentDescription = null,
+                                        tint = AppText,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                },
+                                text = {
+                                    Text(
+                                        stringResource(R.string.stats_restore_backup_title),
+                                        color = AppText,
+                                        fontSize = 14.5.sp,
+                                        fontWeight = FontWeight.Medium,
+                                    )
+                                },
+                                enabled = !backingUp,
+                                onClick = {
+                                    showPhoneMenu = false
+                                    restorePicker.launch(arrayOf("application/json", "text/plain", "*/*"))
+                                },
+                            )
+                            DropdownMenuItem(
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = androidx.compose.material.icons.Icons.Outlined.FolderOpen,
+                                        contentDescription = null,
+                                        tint = AppText,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                },
+                                text = {
+                                    Text(
+                                        stringResource(R.string.stats_backup_folder_title),
+                                        color = AppText,
+                                        fontSize = 14.5.sp,
+                                        fontWeight = FontWeight.Medium,
+                                    )
+                                },
+                                enabled = !backingUp,
+                                onClick = {
+                                    showPhoneMenu = false
+                                    backupFolderPicker.launch(com.music.spotui.data.local.ListenHistoryBackup.downloadsPotifyHintUri())
+                                },
+                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        com.music.spotui.data.local.ListenHistoryBackup.setEnabled(context, !backupStatus.enabled)
+                                    }
+                                    .padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
+                            ) {
+                                Icon(
+                                    imageVector = androidx.compose.material.icons.Icons.Outlined.Autorenew,
+                                    contentDescription = null,
+                                    tint = AppText,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                                Spacer(Modifier.width(12.dp))
+                                Text(
+                                    stringResource(R.string.stats_auto_backup_label),
+                                    color = AppText,
+                                    fontSize = 14.5.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Spacer(Modifier.width(12.dp))
+                                androidx.compose.material3.Switch(
+                                    checked = backupStatus.enabled,
+                                    onCheckedChange = { com.music.spotui.data.local.ListenHistoryBackup.setEnabled(context, it) },
+                                    colors = androidx.compose.material3.SwitchDefaults.colors(
+                                        checkedThumbColor = Color.Black,
+                                        checkedTrackColor = AppAccent,
+                                        uncheckedThumbColor = Color(0xFFB3B3B3),
+                                        uncheckedTrackColor = tone(0xFF3E3E3E),
+                                        uncheckedBorderColor = Color.Transparent,
+                                    ),
+                                    modifier = Modifier.height(28.dp),
+                                )
+                            }
                         }
                     }
                 }
@@ -517,46 +727,18 @@ fun RecapScreen(navController: NavController) {
                 // Always show the bar chart matching img5 style (weekly / monthly / yearly by selected period).
                 item { androidx.compose.runtime.key(historyRev) { PeriodMinutesChart(period = period) } }
 
-                if (!hasImportedHistory) {
-                    item(key = "import-spotify-history") {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 10.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(tone(0xFF1F1F1F))
-                                .clickable(enabled = !importing) {
-                                    importPicker.launch(arrayOf("application/json", "text/plain", "*/*"))
-                                }
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
-                        ) {
-                            Column(Modifier.weight(1f)) {
-                                Text(
-                                    text = stringResource(if (importing) R.string.stats_import_history_progress else R.string.stats_import_history_title),
-                                    color = AppText,
-                                    fontSize = 14.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                )
-                                Text(
-                                    text = stringResource(R.string.stats_import_history_detail),
-                                    color = Subtle,
-                                    fontSize = 12.sp,
-                                    lineHeight = 16.sp,
-                                    modifier = Modifier.padding(top = 2.dp),
-                                )
-                            }
-                        }
-                    }
-                }
-
                 if (recap.listens == 0) {
                     item {
                         Text(stringResource(R.string.recap_empty), color = Subtle, fontSize = 14.sp, modifier = Modifier.padding(16.dp))
                     }
                 }
 
-                fun phoneRanked(title: Int, list: List<ListenHistory.Ranked>, drillMode: String? = null) {
+                fun phoneRanked(
+                    title: Int,
+                    list: List<ListenHistory.Ranked>,
+                    drillMode: String? = null,
+                    onItemClick: (ListenHistory.Ranked) -> Unit,
+                ) {
                     if (list.isEmpty()) return
                     item {
                         Row(
@@ -584,13 +766,21 @@ fun RecapScreen(navController: NavController) {
                     }
                     items(list.take(10).size) { i ->
                         val r = list[i]
-                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(16.dp, 6.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onItemClick(r) }
+                                .padding(16.dp, 6.dp),
+                        ) {
                             Text("${i + 1}", color = Subtle, fontSize = 16.sp, modifier = Modifier.width(28.dp))
                             GlideImage(
                                 model = r.cover,
                                 contentDescription = null,
                                 contentScale = ContentScale.Crop,
-                                modifier = Modifier.size(48.dp).clip(RoundedCornerShape(4.dp)),
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .clip(if (drillMode == "artists") CircleShape else RoundedCornerShape(4.dp)),
                             )
                             Column(Modifier.padding(start = 12.dp).weight(1f)) {
                                 Text(r.name, color = AppText, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -606,9 +796,16 @@ fun RecapScreen(navController: NavController) {
                     }
                 }
 
-                phoneRanked(R.string.recap_top_tracks, recap.topTracks, drillMode = "songs")
-                phoneRanked(R.string.recap_top_artists, recap.topArtists, drillMode = "artists")
-                phoneRanked(R.string.recap_top_albums, recap.topAlbums)
+                phoneRanked(R.string.recap_top_tracks, recap.topTracks, drillMode = "songs") { r ->
+                    val artist = r.subtitle.substringBefore(',').trim()
+                    if (artist.isNotBlank()) navController.navigate(com.music.spotui.ui.navigation.artistRoute(artist))
+                }
+                phoneRanked(R.string.recap_top_artists, recap.topArtists, drillMode = "artists") { r ->
+                    if (r.name.isNotBlank()) navController.navigate(com.music.spotui.ui.navigation.artistRoute(r.name))
+                }
+                phoneRanked(R.string.recap_top_albums, recap.topAlbums) { r ->
+                    if (r.name.isNotBlank()) navController.navigate(com.music.spotui.ui.navigation.albumRoute(r.name, r.subtitle))
+                }
 
                 item {
                     Text(stringResource(R.string.recap_private_note), color = Color(0xFF7A7A7A), fontSize = 12.sp, modifier = Modifier.padding(16.dp, 24.dp))

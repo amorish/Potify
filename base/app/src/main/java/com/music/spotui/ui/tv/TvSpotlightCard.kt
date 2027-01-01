@@ -334,11 +334,9 @@ internal fun TvSpotlightPreviewBox(
                     .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onToggleSave),
             ) {
                 Icon(
-                    painter = if (saved) {
-                        androidx.compose.ui.graphics.vector.rememberVectorPainter(Icons.Rounded.CheckCircle)
-                    } else {
-                        painterResource(R.drawable.ic_add)
-                    },
+                    painter = painterResource(
+                        if (saved) R.drawable.ic_radio_heart_filled else R.drawable.ic_radio_heart,
+                    ),
                     contentDescription = stringResource(if (saved) R.string.tv_saved else R.string.tv_save),
                     tint = when {
                         saveFocused && saved -> TvAccent

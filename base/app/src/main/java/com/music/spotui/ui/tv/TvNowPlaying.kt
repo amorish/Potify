@@ -520,9 +520,17 @@ internal fun TvPlayerScreen(
                                         onClick = actions.toggleLike,
                                     )
                                 } else {
+                                    val addedIds by com.music.spotui.data.api.PlaylistMembership.addedIds.collectAsState()
+                                    val npId = SongPlayer.currentTrackId
+                                    val inOtherPl = npId.isNotBlank() && npId in addedIds
                                     TvActionPill(
-                                        painter = if (state.liked) rememberVectorPainter(Icons.Rounded.CheckCircle) else painterResource(R.drawable.ic_add),
-                                        label = stringResource(if (state.liked) R.string.tv_saved else R.string.tv_save),
+                                        painter = when {
+                                            state.liked -> painterResource(R.drawable.ic_radio_heart_filled)
+                                            inOtherPl -> rememberVectorPainter(Icons.Rounded.CheckCircle)
+                                            else -> painterResource(R.drawable.ic_radio_heart)
+                                        },
+                                        label = stringResource(if (state.liked || inOtherPl) R.string.tv_saved else R.string.tv_save),
+                                        selected = state.liked || inOtherPl,
                                         modifier = Modifier.padding(bottom = 14.dp).graphicsLayer { alpha = chromeAlpha },
                                         onClick = actions.toggleLike,
                                     )

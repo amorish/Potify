@@ -682,12 +682,12 @@ object CacheSongsChoicePref {
 
 /**
  * Show Apple Music transparent artist logo (or signature fallback when available) in place of the
- * plain artist name text on Artist pages. Off by default.
+ * plain artist name text on Artist pages. On by default.
  */
 object ArtistLogoPref {
     private const val KEY = "show_artist_logo"
     var on by androidx.compose.runtime.mutableStateOf(
-        runCatching { prefs(com.music.spotui.di.Graph.app).getBoolean(KEY, false) }.getOrDefault(false),
+        runCatching { prefs(com.music.spotui.di.Graph.app).getBoolean(KEY, true) }.getOrDefault(true),
     )
         private set
 

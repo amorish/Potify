@@ -3,6 +3,7 @@
 Each release on GitHub shows its section below. The app shows it too when it offers the update. Every detail: [docs/CHANGELOG-full.md](docs/CHANGELOG-full.md).
 
 ## 1.4.5
+<!-- hotfix:1 -->
 
 ### What's new
 

@@ -829,34 +829,61 @@ class Api constructor(
      * only has chapters, which is why its page used to show a cover and a title and nothing
      * else (B13).
      */
+    private val showCache = object : LinkedHashMap<String, Pair<Long, ShowPage>>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<Long, ShowPage>>?): Boolean = size > 16
+    }
+
     suspend fun getShowPage(showId: String): Flow<Response<ShowPage>> = flow {
-        emit(Response.Loading())
-        if (!readyToRead()) { emit(Response.Error(notSignedIn())); return@flow }
         val rawId = showId.substringAfterLast(':')
         val uri = if (showId.startsWith("spotify:")) showId else "spotify:show:$rawId"
         val bookUri = "spotify:audiobook:$rawId"
-        val head = if (!uri.startsWith("spotify:audiobook:")) {
-            try { api.podcasts.show(uri) } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
-        } else null
+        val cacheKey = uri
+        val cached = synchronized(showCache) { showCache[cacheKey] }?.takeIf { System.currentTimeMillis() - it.first < 10 * 60_000L }?.second
+        if (cached != null) {
+            emit(Response.Success(cached))
+            return@flow
+        }
+        emit(Response.Loading())
+        if (!readyToRead()) { emit(Response.Error(notSignedIn())); return@flow }
+
+        var head: app.myspoti.api.Show? = null
         val rows = ArrayList<SongsModel>()
         var failure: Throwable? = null
         var audiobook = uri.startsWith("spotify:audiobook:")
         var book: app.myspoti.api.Audiobook? = null
 
         if (!uri.startsWith("spotify:audiobook:")) {
-            try {
-                var offset = 0
-                loop@ for (page in 0 until MAX_EPISODE_PAGES) {
-                    val p = api.podcasts.episodes(uri, offset, 50)
-                    if (p.items.isEmpty()) break@loop
-                    rows += p.items.map(::episodeSong)
-                    emit(Response.Success(pageOf(rawId, head, book, rows, audiobook = false)))
-                    offset = p.nextOffset ?: break@loop
+            // Fetch show metadata and first episode page in parallel so the page renders in ~1 round-trip.
+            val (showRes, firstPageRes) = kotlinx.coroutines.coroutineScope {
+                val headJob = async {
+                    try { api.podcasts.show(uri) } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
                 }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                failure = e
+                val epJob = async {
+                    try { Result.success(api.podcasts.episodes(uri, 0, 50)) }
+                    catch (e: CancellationException) { throw e }
+                    catch (e: Exception) { Result.failure(e) }
+                }
+                headJob.await() to epJob.await()
+            }
+            head = showRes
+            val p0 = firstPageRes.getOrElse { e -> failure = e; null }
+            if (p0 != null && p0.items.isNotEmpty()) {
+                rows += p0.items.map(::episodeSong)
+                val firstSnapshot = pageOf(rawId, head, book, rows, audiobook = false)
+                synchronized(showCache) { showCache[cacheKey] = System.currentTimeMillis() to firstSnapshot }
+                emit(Response.Success(firstSnapshot))
+                // Eagerly fetch up to 2 more pages (150 episodes total) instead of 10 blocking sequential requests.
+                var offset = p0.nextOffset
+                var extraPages = 0
+                while (offset != null && extraPages < 2) {
+                    val next = try { api.podcasts.episodes(uri, offset, 50) }
+                        catch (e: CancellationException) { throw e }
+                        catch (_: Exception) { null } ?: break
+                    if (next.items.isEmpty()) break
+                    rows += next.items.map(::episodeSong)
+                    extraPages++
+                    offset = next.nextOffset
+                }
             }
         }
 
@@ -885,12 +912,12 @@ class Api constructor(
             for (cand in candidates) {
                 try {
                     var offset = 0
-                    loop@ for (page in 0 until MAX_EPISODE_PAGES) {
+                    loop@ for (page in 0 until 4) {
                         val p = api.podcasts.chapters(cand, offset, 50)
                         chaptersResponded = true
                         if (p.items.isEmpty()) break@loop
                         rows += p.items.map(::episodeSong)
-                        emit(Response.Success(pageOf(rawId, head, book, rows, audiobook = true)))
+                        if (page == 0) emit(Response.Success(pageOf(rawId, head, book, rows, audiobook = true)))
                         offset = p.nextOffset ?: break@loop
                     }
                     if (rows.isNotEmpty()) {
@@ -921,6 +948,7 @@ class Api constructor(
             return@flow
         }
         val page = pageOf(rawId, head, book, rows, audiobook)
+        synchronized(showCache) { showCache[cacheKey] = System.currentTimeMillis() to page }
         SongPlayer.registerContext(rows.map { it.url }, page.contextUri)
         emit(Response.Success(page))
     }

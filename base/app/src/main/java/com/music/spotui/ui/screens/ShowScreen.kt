@@ -1034,23 +1034,23 @@ private fun EpisodeCardRow(
         }
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(top = 10.dp)) {
             Icon(Icons.Default.MoreVert, stringResource(R.string.episode_options), tint = AppText.copy(alpha = 0.78f), modifier = Modifier.size(22.dp).pressable(0.9f, onClick = onMenu))
-            Spacer(Modifier.width(18.dp))
-            Icon(Icons.Outlined.Share, stringResource(R.string.a11y_share), tint = AppText.copy(alpha = 0.78f), modifier = Modifier.size(20.dp).pressable(0.9f, onClick = onShare))
-            Spacer(Modifier.width(12.dp))
+            Spacer(Modifier.width(16.dp))
+            Icon(Icons.Outlined.Share, stringResource(R.string.a11y_share), tint = AppText.copy(alpha = 0.78f), modifier = Modifier.size(22.dp).pressable(0.9f, onClick = onShare))
+            Spacer(Modifier.width(16.dp))
             EpisodeDownloadButton(episode, size = 22.dp)
-            Spacer(Modifier.width(10.dp))
+            Spacer(Modifier.width(16.dp))
             val epSaveBg = com.music.spotui.ui.components.animatedTint(if (saved) AppAccent else Color.Transparent, label = "epSaveBg")
             val epSaveBorder = com.music.spotui.ui.components.animatedTint(if (saved) Color.Transparent else AppText.copy(alpha = 0.65f), label = "epSaveBorder")
             val epSaveFg = com.music.spotui.ui.components.animatedTint(if (saved) Color.Black else AppText, label = "epSaveFg")
             Box(
                 contentAlignment = Alignment.Center,
-                modifier = Modifier.size(26.dp).clip(CircleShape)
+                modifier = Modifier.size(22.dp).clip(CircleShape)
                     .background(epSaveBg)
                     .border(1.5.dp, epSaveBorder, CircleShape)
                     .pressable(0.9f, onClick = onSaveToggle),
             ) {
                 com.music.spotui.ui.components.GlyphSwap(target = saved) { on ->
-                    Icon(if (on) Icons.Default.Check else Icons.Outlined.Add, stringResource(if (on) R.string.episode_unsave else R.string.episode_save), tint = epSaveFg, modifier = Modifier.size(16.dp))
+                    Icon(if (on) Icons.Default.Check else Icons.Outlined.Add, stringResource(if (on) R.string.episode_unsave else R.string.episode_save), tint = epSaveFg, modifier = Modifier.size(14.dp))
                 }
             }
             Spacer(Modifier.weight(1f))

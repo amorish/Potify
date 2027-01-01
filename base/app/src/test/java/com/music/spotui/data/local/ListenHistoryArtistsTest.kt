@@ -55,4 +55,33 @@ class ListenHistoryArtistsTest {
         assertEquals(1, recap.uniqueTracks)
         assertEquals(1, recap.uniqueArtists)
     }
+
+    @Test
+    fun backupRoundTripValidatesChecksumAndSalvagesCorruptOrJsonl() {
+        val dayMidnight = 1_765_584_000_000L
+        val acctA = listOf(
+            ListenHistory.Listen(dayMidnight + 1_000L, "spotify:track:1", "Track One", "Artist A", "Album A", "", 180_000L, ListenHistory.Source.SPOTIFY, listOf("Artist A")),
+            ListenHistory.Listen(dayMidnight + 2_000L, ListenHistory.CLIPS_KEY, "", "", "", "", 90_000L, ListenHistory.Source.CLIPS, emptyList()),
+        )
+        val encoded = ListenHistory.encodeBackupJson(mapOf("acct-a" to acctA), exportedAtMs = dayMidnight + 5_000L)
+        val decoded = ListenHistory.decodeBackupJson(encoded)
+        assertEquals(true, decoded.checksumValid)
+        assertEquals(false, decoded.unsupportedVersion)
+        assertEquals(2, decoded.totalCount)
+        assertEquals(2, decoded.accounts["acct-a"]?.size)
+
+        // Newer version must be rejected safely without overwriting.
+        val future = """{"format":"${ListenHistory.BACKUP_FORMAT}","version":${ListenHistory.BACKUP_VERSION + 1},"accounts":{}}"""
+        assertEquals(true, ListenHistory.decodeBackupJson(future).unsupportedVersion)
+
+        // Corrupt JSONL with a truncated tail still salvages valid lines.
+        val partialJsonl = """
+            {"at":${dayMidnight + 10_000L},"key":"spotify:track:9","title":"Good Song","artist":"Singer","album":"Alb","cover":"","ms":120000,"src":"SPOTIFY","artists":["Singer"]}
+            {"at":123,"broken":
+        """.trimIndent()
+        val salvaged = ListenHistory.decodeBackupJson(partialJsonl)
+        assertEquals(true, salvaged.salvaged)
+        assertEquals(1, salvaged.totalCount)
+        assertEquals("Good Song", salvaged.accounts[ListenHistory.DEFAULT_ACCOUNT_KEY]?.first()?.title)
+    }
 }

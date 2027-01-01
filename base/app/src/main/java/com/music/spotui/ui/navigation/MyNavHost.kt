@@ -119,6 +119,16 @@ fun MyNavHost(
             com.music.spotui.ui.screens.NewReleasesScreen(navHostController)
         }
 
+        page(
+            "${Routes.BrowseSection.route}/{key}",
+            arguments = listOf(navArgument("key") { defaultValue = "" }),
+        ) { entry ->
+            com.music.spotui.ui.screens.BrowseSectionScreen(
+                navController = navHostController,
+                sectionKey = entry.arguments?.getString("key").orEmpty(),
+            )
+        }
+
         page(Routes.Episodes.route) {
             com.music.spotui.ui.screens.EpisodesScreen(navHostController)
         }

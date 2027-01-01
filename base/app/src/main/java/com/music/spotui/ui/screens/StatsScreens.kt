@@ -339,6 +339,7 @@ internal data class StatsArtistItem(
     val uri: String? = null,
     val weeksInTop10: Int = 0,
     val trendUp: Boolean = false,
+    val playCount: Int? = null,
 )
 
 internal data class StatsSongItem(
@@ -350,6 +351,14 @@ internal data class StatsSongItem(
     val uri: String? = null,
 )
 
+internal data class StatsAlbumItem(
+    val rank: Int,
+    val title: String,
+    val subtitle: String,
+    val imageUrl: String,
+    val playCount: Int? = null,
+)
+
 internal data class StatsDetailSnapshot(
     val dateLabel: String = "",
     val phrase: String = "",
@@ -357,6 +366,7 @@ internal data class StatsDetailSnapshot(
     val songTotal: Int = 0,
     val artists: List<StatsArtistItem> = emptyList(),
     val songs: List<StatsSongItem> = emptyList(),
+    val albums: List<StatsAlbumItem> = emptyList(),
     /** True for Spotify Web API affinity lists (top N, not total unique listens). */
     val isAffinityList: Boolean = false,
 )
@@ -364,9 +374,16 @@ internal data class StatsDetailSnapshot(
 internal fun StatsDetailSnapshot.toSharePayload(summary: String): com.music.spotui.ui.components.StatsSharePayload =
     com.music.spotui.ui.components.StatsSharePayload(
         dateLabel = dateLabel,
-        artists = artists.take(5).map { com.music.spotui.ui.components.StatsShareArtist(it.rank, it.name, it.imageUrl) },
-        songs = songs.take(5).map { com.music.spotui.ui.components.StatsShareSong(it.rank, it.title, it.imageUrl, it.playCount) },
+        artists = artists.take(5).map {
+            com.music.spotui.ui.components.StatsShareArtist(it.rank, it.name, it.imageUrl, it.playCount)
+        },
+        songs = songs.take(5).map {
+            com.music.spotui.ui.components.StatsShareSong(it.rank, it.title, it.imageUrl, it.playCount, it.subtitle)
+        },
         summaryText = summary.ifBlank { dateLabel },
+        albums = albums.take(5).map {
+            com.music.spotui.ui.components.StatsShareAlbum(it.rank, it.title, it.subtitle, it.imageUrl, it.playCount)
+        },
     )
 
 /**
@@ -1370,8 +1387,9 @@ fun StatsDetailScreen(navController: NavController, mode: String, snapshotId: St
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable(enabled = !artist.uri.isNullOrBlank()) {
-                                artist.uri?.let { navController.navigate(artistRoute(artist.name, it.substringAfterLast(':'))) }
+                            .clickable(enabled = artist.name.isNotBlank()) {
+                                val id = artist.uri?.substringAfterLast(':').orEmpty()
+                                navController.navigate(artistRoute(artist.name, id))
                             }
                             .padding(horizontal = 16.dp, vertical = 12.dp),
                     ) {
@@ -1414,13 +1432,6 @@ fun StatsDetailScreen(navController: NavController, mode: String, snapshotId: St
                                 )
                             }
                         }
-                        IconButton(
-                            onClick = {
-                                artist.uri?.let { navController.navigate(artistRoute(artist.name, it.substringAfterLast(':'))) }
-                            },
-                        ) {
-                            Icon(Icons.Default.MoreVert, contentDescription = null, tint = StatsSubtle, modifier = Modifier.size(20.dp))
-                        }
                     }
                 }
             } else {
@@ -1429,8 +1440,13 @@ fun StatsDetailScreen(navController: NavController, mode: String, snapshotId: St
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable(enabled = !song.uri.isNullOrBlank()) {
-                                song.uri?.let { SongPlayer.playSong(it) }
+                            .clickable(enabled = !song.uri.isNullOrBlank() || song.subtitle.isNotBlank()) {
+                                val u = song.uri
+                                if (!u.isNullOrBlank()) {
+                                    SongPlayer.playSong(u)
+                                } else {
+                                    navController.navigate(artistRoute(song.subtitle.substringBefore(',').trim()))
+                                }
                             }
                             .padding(horizontal = 16.dp, vertical = 10.dp),
                     ) {
@@ -1484,9 +1500,6 @@ fun StatsDetailScreen(navController: NavController, mode: String, snapshotId: St
                                     modifier = Modifier.padding(top = 2.dp),
                                 )
                             }
-                        }
-                        IconButton(onClick = { song.uri?.let { SongPlayer.playSong(it) } }) {
-                            Icon(Icons.Default.MoreVert, contentDescription = null, tint = StatsSubtle, modifier = Modifier.size(20.dp))
                         }
                     }
                 }

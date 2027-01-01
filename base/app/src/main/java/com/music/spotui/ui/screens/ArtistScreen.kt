@@ -39,6 +39,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -56,6 +57,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -200,14 +202,25 @@ private fun ArtistOverviewContent(
         onDismiss = { showArtistMenu = false },
     )
 
-    // Follow + liked tracks straight from the user's Spotify library.
+    // Follow + liked tracks straight from the user's Spotify library + flat playlist membership.
     var following by remember(overview.id) { mutableStateOf(false) }
     var saved by remember(overview.id) { mutableStateOf<Set<String>>(emptySet()) }
+    val addedIds by com.music.spotui.data.api.PlaylistMembership.addedIds.collectAsState()
+    val addedCanon by com.music.spotui.data.api.PlaylistMembership.addedCanonical.collectAsState()
     // An artist of another provider (its id a whole uri): Spotify cannot follow it; its page reads, its songs play.
     val onSpotify = !overview.id.contains(':')
     LaunchedEffect(overview.id) {
         if (!onSpotify) return@LaunchedEffect
-        val uris = tracks.map { "spotify:track:${it.song.spotifyTrackId}" } + "spotify:artist:${overview.id}"
+        com.music.spotui.data.api.PlaylistMembership.ensureLoaded(context)
+    }
+    LaunchedEffect(overview.id, tracks) {
+        if (!onSpotify) return@LaunchedEffect
+        val trackUris = tracks.mapNotNull { t ->
+            t.song.spotifyTrackId.ifBlank {
+                t.song.url.substringAfterLast(':').takeIf { t.song.url.contains(":track:") }.orEmpty()
+            }.takeIf { it.isNotBlank() }?.let { "spotify:track:$it" }
+        }
+        val uris = trackUris + "spotify:artist:${overview.id}"
         val res = SongPlayer.libraryContains(uris)
         saved = res
         following = "spotify:artist:${overview.id}" in res
@@ -215,6 +228,9 @@ private fun ArtistOverviewContent(
     var showAllPopular by remember { mutableStateOf(false) }
     // The user's liked songs by this artist: from the session cache, else loaded once in the background.
     var likedByArtist by remember(overview.id) { mutableStateOf<List<com.music.spotui.data.entity.SongsModel>>(emptyList()) }
+    val likedFromCache = remember(likedByArtist) {
+        likedByArtist.mapNotNull { it.spotifyTrackId.takeIf(String::isNotBlank) }.toSet()
+    }
     LaunchedEffect(overview.id) {
         // Loaded once per session, shared by every artist page, after this page is shown.
         val all = com.music.spotui.data.api.Api.LikedCache.tracks
@@ -525,13 +541,23 @@ private fun ArtistOverviewContent(
             val popular = tracks.take(if (showAllPopular) 10 else 5)
             val popularKeys = rowKeys("pop", popular) { it.song.spotifyTrackId.ifBlank { it.song.title } }
             itemsIndexed(popular, key = { i, _ -> popularKeys[i] }) { index, item ->
+                val tid = item.song.spotifyTrackId.ifBlank {
+                    item.song.url.substringAfterLast(':').takeIf { item.song.url.contains(":track:") }.orEmpty()
+                }
+                val uri = if (tid.isNotBlank()) "spotify:track:$tid" else ""
+                val isLiked = tid.isNotBlank() && (SongPlayer.library[uri] ?: ((uri in saved) || (tid in likedFromCache)))
+                val isAdded = tid.isNotBlank() && (
+                    tid in addedIds ||
+                        com.music.spotui.data.api.PlaylistMembership.isLocalOrCanonical(item.song.title, item.song.singer, addedCanon)
+                    )
                 Box(animatedFilterRow()) {
                 com.music.spotui.ui.components.SwipeToQueue(item.song) {
                 PopularTrackRow(
                     item, index, artistViewModel,
-                    saved = SongPlayer.library["spotify:track:${item.song.spotifyTrackId}"] ?: ("spotify:track:${item.song.spotifyTrackId}" in saved),
+                    liked = isLiked,
+                    added = isAdded,
                     onToggleSaved = { on ->
-                        SongPlayer.setTrackSaved(item.song.spotifyTrackId, on)
+                        if (tid.isNotBlank()) SongPlayer.setTrackSaved(tid, on)
                     },
                     onMore = { menuSong = item.song },
                     onPlay = { playTrackAt(index) },
@@ -608,21 +634,49 @@ private fun ArtistOverviewContent(
                 ) {
                     Column {
                         if (overview.avatarImage.isNotBlank()) {
+                            var avatarAspect by remember(overview.avatarImage) { mutableStateOf<Float?>(null) }
                             Box(
                                 contentAlignment = Alignment.Center,
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .then(
+                                        if (avatarAspect != null) Modifier.aspectRatio(avatarAspect!!)
+                                        else Modifier.height(220.dp),
+                                    )
                                     .background(tone(0xFF141414)),
                             ) {
                                 GlideImage(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .heightIn(min = 200.dp, max = 380.dp),
+                                    modifier = Modifier.fillMaxSize(),
                                     model = overview.avatarImage,
-                                    contentScale = ContentScale.Fit,
+                                    contentScale = ContentScale.FillWidth,
                                     alignment = Alignment.Center,
                                     failure = placeholder(R.drawable.placeholder),
                                     contentDescription = "",
+                                    requestBuilderTransform = { req ->
+                                        req.listener(object : com.bumptech.glide.request.RequestListener<android.graphics.drawable.Drawable> {
+                                            override fun onLoadFailed(
+                                                e: com.bumptech.glide.load.engine.GlideException?,
+                                                model: Any?,
+                                                target: com.bumptech.glide.request.target.Target<android.graphics.drawable.Drawable>,
+                                                isFirstResource: Boolean,
+                                            ): Boolean = false
+
+                                            override fun onResourceReady(
+                                                resource: android.graphics.drawable.Drawable,
+                                                model: Any,
+                                                target: com.bumptech.glide.request.target.Target<android.graphics.drawable.Drawable>?,
+                                                dataSource: com.bumptech.glide.load.DataSource,
+                                                isFirstResource: Boolean,
+                                            ): Boolean {
+                                                val w = resource.intrinsicWidth
+                                                val h = resource.intrinsicHeight
+                                                if (w > 0 && h > 0) {
+                                                    avatarAspect = w.toFloat() / h.toFloat()
+                                                }
+                                                return false
+                                            }
+                                        })
+                                    },
                                 )
                             }
                         }
@@ -867,7 +921,8 @@ private fun PopularTrackRow(
     item: ArtistTrackUi,
     index: Int,
     artistViewModel: ArtistViewModel,
-    saved: Boolean,
+    liked: Boolean,
+    added: Boolean,
     onToggleSaved: (Boolean) -> Unit,
     onMore: () -> Unit,
     onPlay: () -> Unit,
@@ -916,8 +971,41 @@ private fun PopularTrackRow(
                 Text(text = item.playcount?.let { grouped(it) } ?: song.singer, color = AppText.copy(alpha = 0.7f), fontSize = 13.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
             }
         }
+        // Priority: if liked (even if also added to a playlist), show liked heart icon;
+        // otherwise if added to any playlist, show tick inside green circle (same size as heart).
         androidx.compose.animation.AnimatedVisibility(
-            visible = saved,
+            visible = added && !liked,
+            enter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(160)) +
+                androidx.compose.animation.scaleIn(androidx.compose.animation.core.tween(160), initialScale = 0.7f),
+            exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(120)) +
+                androidx.compose.animation.scaleOut(androidx.compose.animation.core.tween(120), targetScale = 0.7f),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier.size(22.dp),
+                ) {
+                    // Heart path occupies ~78% of its 256×256 viewport; match its exact optical diameter.
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(17.2.dp)
+                            .clip(CircleShape)
+                            .background(AppAccent),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Check,
+                            contentDescription = stringResource(R.string.artist_song_added),
+                            tint = Color.Black,
+                            modifier = Modifier.size(12.dp),
+                        )
+                    }
+                }
+                Spacer(Modifier.width(14.dp))
+            }
+        }
+        androidx.compose.animation.AnimatedVisibility(
+            visible = liked,
             enter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(160)) +
                 androidx.compose.animation.scaleIn(androidx.compose.animation.core.tween(160), initialScale = 0.7f),
             exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(120)) +
@@ -925,7 +1013,7 @@ private fun PopularTrackRow(
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 LikeButton(liked = true, size = 22.dp) { onToggleSaved(false) }
-                Spacer(Modifier.width(16.dp))
+                Spacer(Modifier.width(14.dp))
             }
         }
         Icon(

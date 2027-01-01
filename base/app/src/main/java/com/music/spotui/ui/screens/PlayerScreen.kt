@@ -72,6 +72,7 @@ import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -1865,20 +1866,34 @@ fun LikeButton(
     touch: androidx.compose.ui.unit.Dp = size,
     trackKey: Any? = null,
     unlikedTint: Color = Color.White,
+    addedToPlaylist: Boolean = false,
     onLongClick: (() -> Unit)? = null,
     onClick: () -> Unit,
 ) {
-    val pop = com.music.spotui.ui.components.rememberTogglePop(active = liked, itemKey = trackKey)
-    val progress by animateFloatAsState(
+    val showAddedTick = !liked && addedToPlaylist
+    val likedPop = com.music.spotui.ui.components.rememberTogglePop(active = liked, itemKey = trackKey)
+    val addedPop = com.music.spotui.ui.components.rememberTogglePop(active = showAddedTick, itemKey = trackKey)
+    val activePop = if (liked) likedPop else addedPop
+    var lastTrackKey by remember { mutableStateOf(trackKey) }
+    val sameTrack = lastTrackKey == trackKey
+    if (!sameTrack) lastTrackKey = trackKey
+    val likedProgress by animateFloatAsState(
         targetValue = if (liked) 1f else 0f,
-        animationSpec = if (pop.reduceMotion) androidx.compose.animation.core.snap()
+        animationSpec = if (!sameTrack || likedPop.reduceMotion) androidx.compose.animation.core.snap()
         else if (liked) spring(dampingRatio = 0.78f, stiffness = 620f)
         else tween(150),
         label = "likeProgress",
     )
+    val addedProgress by animateFloatAsState(
+        targetValue = if (showAddedTick) 1f else 0f,
+        animationSpec = if (!sameTrack || addedPop.reduceMotion) androidx.compose.animation.core.snap()
+        else if (showAddedTick) spring(dampingRatio = 0.78f, stiffness = 620f)
+        else tween(150),
+        label = "addedTickProgress",
+    )
     val mod = Modifier
         .size(maxOf(size, touch))
-        .graphicsLayer { scaleX = pop.scale; scaleY = pop.scale }
+        .graphicsLayer { scaleX = activePop.scale; scaleY = activePop.scale }
         .combinedClickable(
             interactionSource = remember { MutableInteractionSource() },
             indication = null,
@@ -1889,48 +1904,56 @@ fun LikeButton(
         .size(size)
     val accent = com.music.spotui.ui.theme.AppAccent
     Box(contentAlignment = Alignment.Center, modifier = mod) {
-        if (pop.burst > 0f && pop.burst < 1f) {
+        if (activePop.burst > 0f && activePop.burst < 1f) {
             Canvas(Modifier.size(size * 1.55f)) {
-                val r = (size.toPx() * 0.48f) * (0.92f + 0.56f * pop.burst)
-                val a = (1f - pop.burst) * 0.46f
-                val sw = (2.dp.toPx() * (1f - 0.7f * pop.burst)).coerceAtLeast(0.5f)
+                val r = (size.toPx() * 0.48f) * (0.92f + 0.56f * activePop.burst)
+                val a = (1f - activePop.burst) * 0.46f
+                val sw = (2.dp.toPx() * (1f - 0.7f * activePop.burst)).coerceAtLeast(0.5f)
                 drawCircle(color = accent.copy(alpha = a), radius = r, style = Stroke(width = sw))
             }
         }
-        val plusAlpha = (1f - progress * 2.4f).coerceIn(0f, 1f)
-        if (plusAlpha > 0.01f) {
-            val plusScale = 1f - 0.30f * progress
+        val activeOverlay = maxOf(likedProgress, addedProgress)
+        val outlineAlpha = (1f - activeOverlay * 2.2f).coerceIn(0f, 1f)
+        if (outlineAlpha > 0.01f) {
+            val outlineScale = 1f - 0.25f * activeOverlay
             Icon(
-                painterResource(id = R.drawable.ic_add),
-                contentDescription = if (!liked) stringResource(R.string.aligned_curation_context_menu_item_add_to_liked_songs) else null,
+                painterResource(id = R.drawable.ic_radio_heart),
+                contentDescription = if (!liked && !showAddedTick) stringResource(R.string.aligned_curation_context_menu_item_add_to_liked_songs) else null,
                 tint = unlikedTint,
                 modifier = Modifier
                     .size(size)
-                    .graphicsLayer { scaleX = plusScale; scaleY = plusScale; alpha = plusAlpha },
+                    .graphicsLayer { scaleX = outlineScale; scaleY = outlineScale; alpha = outlineAlpha },
             )
         }
-        if (progress > 0.01f) {
-            val discScale = 0.36f + 0.64f * progress
+        if (addedProgress > 0.01f) {
+            val discScale = 0.48f + 0.52f * addedProgress
+            // Heart path occupies ~78% of its 256×256 viewport; match its exact optical diameter.
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
-                    .size(size * 0.84f)
-                    .graphicsLayer { scaleX = discScale; scaleY = discScale; alpha = progress.coerceIn(0f, 1f) }
-                    .clip(CircleShape).background(com.music.spotui.ui.theme.AppAccent),
+                    .size(size * 0.78f)
+                    .graphicsLayer { scaleX = discScale; scaleY = discScale; alpha = addedProgress.coerceIn(0f, 1f) }
+                    .clip(CircleShape)
+                    .background(accent),
             ) {
-                val checkAlpha = ((progress - 0.14f) / 0.42f).coerceIn(0f, 1f)
-                if (checkAlpha > 0.01f) {
-                    val checkScale = 0.55f + 0.45f * progress
-                    Icon(
-                        PlayerIcons.check,
-                        contentDescription = if (liked) stringResource(R.string.remove_from_liked) else null,
-                        tint = Color.Black,
-                        modifier = Modifier
-                            .size(size * 0.58f)
-                            .graphicsLayer { scaleX = checkScale; scaleY = checkScale; alpha = checkAlpha },
-                    )
-                }
+                Icon(
+                    imageVector = PlayerIcons.check,
+                    contentDescription = stringResource(R.string.artist_song_added),
+                    tint = Color.Black,
+                    modifier = Modifier.size(size * 0.54f),
+                )
             }
+        }
+        if (likedProgress > 0.01f) {
+            val heartScale = 0.52f + 0.48f * likedProgress
+            Icon(
+                painterResource(id = R.drawable.ic_radio_heart_filled),
+                contentDescription = if (liked) stringResource(R.string.remove_from_liked) else null,
+                tint = accent,
+                modifier = Modifier
+                    .size(size)
+                    .graphicsLayer { scaleX = heartScale; scaleY = heartScale; alpha = likedProgress.coerceIn(0f, 1f) },
+            )
         }
     }
 }
@@ -2569,6 +2592,12 @@ fun AddButton(
     }
     // A song smart shuffle mixed in is not in the playlist: its + adds it there (Spotify's sparkle +).
     val current = song()
+    val addedIds by com.music.spotui.data.api.PlaylistMembership.addedIds.collectAsState()
+    val addedCanon by com.music.spotui.data.api.PlaylistMembership.addedCanonical.collectAsState()
+    LaunchedEffect(Unit) { com.music.spotui.data.api.PlaylistMembership.ensureLoaded(context) }
+    val curTrackId = current.spotifyTrackId.ifBlank {
+        current.url.substringAfterLast(':').takeIf { current.url.contains(":track:") }.orEmpty()
+    }
     // Saved somewhere, as in the official app: liked, or playing from one of the user's own
     // playlists (reported: songs of one's playlists showed a bare +, as if saved nowhere).
     val contextUri = SongPlayer.nowPlaying.value.contextUri
@@ -2578,11 +2607,17 @@ fun AddButton(
     }
     // A queued song plays with the list still as its context: only the list's own rows count.
     val fromList = SongPlayer.nowPlaying.value.provider.let { it.isBlank() || it == "context" }
+    val isPlayingCur = curTrackId.isNotBlank() && curTrackId == SongPlayer.currentTrackId
+    val inOtherPlaylist = !SmartShuffle.isRecommendation(curTrackId) && curTrackId.isNotBlank() && (
+        curTrackId in addedIds ||
+            com.music.spotui.data.api.PlaylistMembership.isLocalOrCanonical(current.title, current.singer, addedCanon) ||
+            (isPlayingCur && inOwnList && fromList)
+        )
     val saved = com.music.spotui.ui.components.savedSomewhere(
         liked = liked,
         isRecommendation = SmartShuffle.isRecommendation(current.spotifyTrackId),
         // The list is the player's: it says nothing of a row of a search result or an album.
-        isPlayingTrack = current.spotifyTrackId.isNotBlank() && current.spotifyTrackId == SongPlayer.currentTrackId,
+        isPlayingTrack = isPlayingCur,
         playingFromOwnList = inOwnList,
         fromList = fromList,
     )
@@ -2599,9 +2634,10 @@ fun AddButton(
     }
     LikeButton(
         liked = if (unlikeOnTap) liked else saved,
+        addedToPlaylist = inOtherPlaylist,
         size = size,
         touch = touch,
-        trackKey = current.spotifyTrackId.ifBlank { current.url },
+        trackKey = curTrackId.ifBlank { current.url },
         onLongClick = {
             com.music.spotui.di.Haptics.confirm()
             savedIn = song()
