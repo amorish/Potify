@@ -278,8 +278,12 @@ object UpdateChecker {
         if (!allowSameVersionHotfix || !isSameVersion(candidate.version, currentVersion)) return null
         val remoteSha = normalizeSha256(candidate.assetSha256)
         val localSha = normalizeSha256(localApkSha256)
+        val hasBothShas = remoteSha.length == 64 && localSha.length == 64
+        // If both digests are known and match, this exact APK is already installed — never re-prompt
+        // even if the release body carries a hotfix marker ahead of BuildConfig.HOTFIX_REV.
+        if (hasBothShas && remoteSha == localSha) return null
         val newerHotfixMarker = candidate.hotfixRev > currentHotfixRev
-        val replacedAsset = remoteSha.length == 64 && localSha.length == 64 && remoteSha != localSha
+        val replacedAsset = hasBothShas && remoteSha != localSha
         return if (newerHotfixMarker || replacedAsset) candidate.copy(isHotfix = true) else null
     }
 

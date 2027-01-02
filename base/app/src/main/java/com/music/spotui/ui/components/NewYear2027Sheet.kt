@@ -2,6 +2,10 @@
 package com.music.spotui.ui.components
 
 import android.content.Context
+import android.graphics.ImageDecoder
+import android.graphics.drawable.AnimatedImageDrawable
+import android.os.Build
+import android.widget.ImageView
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -58,10 +62,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.graphics.BlendMode
-import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalInspectionMode
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -680,8 +684,7 @@ internal fun NewYear2027SheetContent(
             }
         }
 
-        // Full uncropped ASCII artwork stage with soft multi-stop fade on both sides + top/bottom (zero hard cut).
-        val artScale = if (reduceMotion) 1f else (1.0f + 0.022f * kotlin.math.sin(timeSec * 0.9f))
+        // Full uncropped animated GIF stage with soft multi-stop fade on all sides (zero scale/position warping).
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier
@@ -689,44 +692,13 @@ internal fun NewYear2027SheetContent(
                 .height(228.dp)
                 .background(SheetSurface),
         ) {
-            Image(
-                painter = painterResource(R.drawable.ny2027_potify_art),
-                contentDescription = "Potify 2027",
-                contentScale = ContentScale.Fit,
+            NewYear2027GifArtwork(
+                reduceMotion = reduceMotion,
+                horizontalFade = 0.22f,
+                verticalFade = 0.18f,
                 modifier = Modifier
                     .fillMaxHeight()
-                    .graphicsLayer {
-                        scaleX = artScale
-                        scaleY = artScale
-                        compositingStrategy = CompositingStrategy.Offscreen
-                    }
-                    .drawWithContent {
-                        drawContent()
-                        // Wide soft feather on BOTH left and right edges.
-                        drawRect(
-                            brush = Brush.horizontalGradient(
-                                colorStops = arrayOf(
-                                    0.0f to Color.Transparent,
-                                    0.22f to Color.Black,
-                                    0.78f to Color.Black,
-                                    1.0f to Color.Transparent,
-                                ),
-                            ),
-                            blendMode = BlendMode.DstIn,
-                        )
-                        // Soft top and bottom dissolve into SheetSurface.
-                        drawRect(
-                            brush = Brush.verticalGradient(
-                                colorStops = arrayOf(
-                                    0.0f to Color.Transparent,
-                                    0.18f to Color.Black,
-                                    0.82f to Color.Black,
-                                    1.0f to Color.Transparent,
-                                ),
-                            ),
-                            blendMode = BlendMode.DstIn,
-                        )
-                    },
+                    .aspectRatio(837f / 833f),
             )
             if (!reduceMotion) {
                 Canvas(Modifier.fillMaxSize()) {
@@ -831,8 +803,7 @@ internal fun NewYear2027TvContent(
             .background(SheetSurface)
             .border(1.dp, Color.White.copy(alpha = 0.12f), shape),
     ) {
-        // Left showcase panel: unobstructed ASCII artwork softly feathered on all sides (zero overlap).
-        val tvArtScale = if (reduceMotion) 1f else (1.0f + 0.022f * kotlin.math.sin(timeSec * 0.9f))
+        // Left showcase panel: unobstructed animated GIF softly feathered on all sides (zero scale/position warping).
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier
@@ -841,42 +812,13 @@ internal fun NewYear2027TvContent(
                 .background(SheetSurface)
                 .padding(start = 12.dp),
         ) {
-            Image(
-                painter = painterResource(R.drawable.ny2027_potify_art),
-                contentDescription = "Potify 2027",
-                contentScale = ContentScale.Fit,
+            NewYear2027GifArtwork(
+                reduceMotion = reduceMotion,
+                horizontalFade = 0.18f,
+                verticalFade = 0.16f,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .graphicsLayer {
-                        scaleX = tvArtScale
-                        scaleY = tvArtScale
-                        compositingStrategy = CompositingStrategy.Offscreen
-                    }
-                    .drawWithContent {
-                        drawContent()
-                        drawRect(
-                            brush = Brush.horizontalGradient(
-                                colorStops = arrayOf(
-                                    0.0f to Color.Transparent,
-                                    0.18f to Color.Black,
-                                    0.80f to Color.Black,
-                                    1.0f to Color.Transparent,
-                                ),
-                            ),
-                            blendMode = BlendMode.DstIn,
-                        )
-                        drawRect(
-                            brush = Brush.verticalGradient(
-                                colorStops = arrayOf(
-                                    0.0f to Color.Transparent,
-                                    0.16f to Color.Black,
-                                    0.84f to Color.Black,
-                                    1.0f to Color.Transparent,
-                                ),
-                            ),
-                            blendMode = BlendMode.DstIn,
-                        )
-                    },
+                    .aspectRatio(837f / 833f),
             )
             if (!reduceMotion) {
                 Canvas(Modifier.fillMaxSize()) {
@@ -1174,6 +1116,88 @@ private fun PlatformTag(icon: ImageVector, label: String) {
                 fontWeight = FontWeight.Medium,
                 color = Color.White.copy(alpha = 0.72f),
             ),
+        )
+    }
+}
+
+/**
+ * Plays the real New Year ASCII GIF (`R.raw.ny2027_potify_art`) at a fixed position and size via
+ * Android's native [ImageDecoder] + [AnimatedImageDrawable], with gradient edge fades melting all
+ * four sides into [SheetSurface]. Falls back to the static frame when reduced motion is enabled,
+ * inside layout previews / Robolectric, or if decoding ever fails.
+ */
+@Composable
+private fun NewYear2027GifArtwork(
+    reduceMotion: Boolean,
+    horizontalFade: Float,
+    verticalFade: Float,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val isPreviewOrRobo = LocalInspectionMode.current ||
+        Build.FINGERPRINT.equals("robolectric", ignoreCase = true)
+    val animatedDrawable = remember(context, reduceMotion, isPreviewOrRobo) {
+        if (reduceMotion || isPreviewOrRobo) return@remember null
+        runCatching {
+            val source = ImageDecoder.createSource(context.resources, R.raw.ny2027_potify_art)
+            ImageDecoder.decodeDrawable(source) as? AnimatedImageDrawable
+        }.getOrNull()
+    }
+    androidx.compose.runtime.DisposableEffect(animatedDrawable) {
+        animatedDrawable?.apply {
+            repeatCount = AnimatedImageDrawable.REPEAT_INFINITE
+            start()
+        }
+        onDispose { animatedDrawable?.stop() }
+    }
+    Box(modifier = modifier) {
+        if (animatedDrawable != null) {
+            AndroidView(
+                factory = { ctx ->
+                    ImageView(ctx).apply {
+                        scaleType = ImageView.ScaleType.FIT_CENTER
+                        contentDescription = "Potify 2027"
+                        setImageDrawable(animatedDrawable)
+                    }
+                },
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else {
+            Image(
+                painter = painterResource(R.drawable.ny2027_potify_art),
+                contentDescription = "Potify 2027",
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+        // Soft edge fades over the artwork so both sides and top/bottom dissolve into SheetSurface.
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.horizontalGradient(
+                        colorStops = arrayOf(
+                            0.0f to SheetSurface,
+                            horizontalFade to Color.Transparent,
+                            1f - horizontalFade to Color.Transparent,
+                            1.0f to SheetSurface,
+                        ),
+                    ),
+                ),
+        )
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        colorStops = arrayOf(
+                            0.0f to SheetSurface,
+                            verticalFade to Color.Transparent,
+                            1f - verticalFade to Color.Transparent,
+                            1.0f to SheetSurface,
+                        ),
+                    ),
+                ),
         )
     }
 }

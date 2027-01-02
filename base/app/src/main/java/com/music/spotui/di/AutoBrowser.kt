@@ -94,11 +94,11 @@ object AutoBrowser {
      */
     suspend fun children(context: Context, parentId: String): List<MediaItem> {
         when {
-            parentId == ROOT -> return listOfNotNull(
+            parentId == ROOT -> return listOf(
                 tab(context, "home", R.string.aa_home, "aa_ic_home", STYLE_GRID),
-                tab(context, "library", R.string.aa_library, "aa_ic_library", STYLE_LIST),
-                if (com.music.spotui.data.api.Features.PODCASTS) tab(context, "podcasts", R.string.recents_filter_podcasts, "aa_ic_podcasts", STYLE_LIST) else null,
-                tab(context, "downloads", R.string.aa_downloads, "aa_ic_downloads", STYLE_LIST),
+                tab(context, "recents", R.string.aa_recent, "aa_ic_recents", STYLE_GRID),
+                tab(context, "library", R.string.aa_library, "aa_ic_library", STYLE_GRID),
+                tab(context, "downloads", R.string.aa_downloads, "aa_ic_downloads", STYLE_GRID),
             )
             parentId == "library" -> return libraryTab(context)
             parentId == "downloads" -> return downloadsTab(context)
@@ -111,6 +111,7 @@ object AutoBrowser {
         if (!awaitPlayer()) throw AudioNotReady("browse $parentId")
         return when {
             parentId == "home" -> homeTab(context)
+            parentId == "recents" -> runCatching { recentItems(context, limit = 24) }.getOrDefault(emptyList())
             parentId == "playlists" || parentId == "albums" -> {
                 val wantPlaylists = parentId == "playlists"
                 val entries = (firstResult { Graph.api.getLibrary() } ?: emptyList())
@@ -149,12 +150,18 @@ object AutoBrowser {
         return MediaItem(d, MediaItem.FLAG_BROWSABLE)
     }
 
-    private fun libraryTab(context: Context): List<MediaItem> = listOf(
-        browsable("liked", context.getString(R.string.collection_liked_songs_title), resource(context, "aa_ic_liked"), grid = false),
-        browsable("playlists", context.getString(R.string.aa_playlists), resource(context, "aa_ic_playlists"), grid = false),
-        browsable("albums", context.getString(R.string.aa_albums), resource(context, "aa_ic_albums"), grid = false),
-        browsable("artists", context.getString(R.string.aa_artists), resource(context, "aa_ic_artists"), grid = false),
-    )
+    private fun libraryTab(context: Context): List<MediaItem> = buildList {
+        add(browsable("liked", context.getString(R.string.collection_liked_songs_title), art(com.music.spotui.data.api.Api.HomeCache.LIKED_COVER) ?: resource(context, "aa_ic_liked"), grid = true))
+        add(browsable("playlists", context.getString(R.string.aa_playlists), resource(context, "aa_ic_playlists"), grid = true))
+        add(browsable("albums", context.getString(R.string.aa_albums), resource(context, "aa_ic_albums"), grid = true))
+        add(browsable("artists", context.getString(R.string.aa_artists), resource(context, "aa_ic_artists"), grid = true))
+        if (com.music.spotui.data.api.Features.PODCASTS) {
+            add(browsable("podcasts", context.getString(R.string.recents_filter_podcasts), resource(context, "aa_ic_podcasts"), grid = true))
+        }
+        if (com.music.spotui.radio.RadioFeaturePref.on) {
+            add(browsable(RADIO_HUB, context.getString(R.string.live_radio_title), resource(context, "aa_ic_radio"), grid = true))
+        }
+    }
 
     /**
      * "New episodes" (the episodes not played yet of the followed shows), then the followed shows
@@ -167,9 +174,9 @@ object AutoBrowser {
             val showPrefix = com.music.spotui.data.api.Api.SHOW_PREFIX
             when {
                 e.spotifyId == com.music.spotui.data.api.Api.NEW_EPISODES_ID ->
-                    browsable("newep", e.name, art(e.coverUri), subtitle = e.subtitle, grid = false)
+                    browsable("newep", e.name, art(e.coverUri), subtitle = e.subtitle, grid = true)
                 e.spotifyId.startsWith(showPrefix) ->
-                    browsable("sh:" + e.spotifyId.removePrefix(showPrefix), e.name, art(e.coverUri), subtitle = e.subtitle, grid = false, group = shows)
+                    browsable("sh:" + e.spotifyId.removePrefix(showPrefix), e.name, art(e.coverUri), subtitle = e.subtitle, grid = true, group = shows)
                 else -> null
             }
         }
@@ -195,7 +202,7 @@ object AutoBrowser {
                 RADIO_HUB,
                 context.getString(R.string.live_radio_title),
                 resource(context, "aa_ic_radio"),
-                grid = false,
+                grid = true,
                 group = context.getString(R.string.live_radio_title),
             )
         }
@@ -249,7 +256,7 @@ object AutoBrowser {
     }
 
     /** The account's recents (all devices): playlists, albums, artists and Liked Songs, as a group. */
-    private suspend fun recentItems(context: Context): List<MediaItem> {
+    private suspend fun recentItems(context: Context, limit: Int = HOME_RECENTS): List<MediaItem> {
         val entries = withTimeoutOrNull(TIMEOUT_MS) { MyspotiRuntime.api.recents.recentEntries(0, 50).items } ?: return emptyList()
         val title = context.getString(R.string.aa_recent)
         val seen = HashSet<String>()
@@ -265,7 +272,7 @@ object AutoBrowser {
             }
             if (id.isBlank() || !seen.add(mediaId)) return@mapNotNull null
             browsable(mediaId, c.title, art(c.images.best(300)?.url), subtitle = c.subtitle.orEmpty(), group = title)
-        }.take(HOME_RECENTS)
+        }.take(limit)
     }
 
     // ── Downloads (from the files, no session) ──
@@ -275,7 +282,7 @@ object AutoBrowser {
         val songs = OfflineStore.list()
         if (songs.isNotEmpty()) out += browsable(
             "dsongs", context.getString(R.string.aa_downloaded_songs), downloadedCover(context, songs.first()),
-            subtitle = songs.size.toString(), grid = false,
+            subtitle = songs.size.toString(), grid = true,
         )
         val lists = context.getString(R.string.aa_downloaded_lists)
         OfflineCollections.collections.values.sortedBy { it.name.lowercase() }.take(MAX_ITEMS).forEach { c ->
@@ -448,6 +455,13 @@ object AutoBrowser {
         if (at < 0) return
         val name = OfflineCollections.collections[listUri]?.name ?: Graph.app.getString(R.string.aa_downloaded_songs)
         onMain { LocalPlayer.play(local.map(store::toLocalTrack), at, shuffle = Graph.currentSongState.shuffle.value, context = name, contextUri = listUri) }
+    }
+
+    /** Starts Spotify radio seeded from the currently playing track (Android Auto Now Playing action). */
+    fun startCurrentRadio() {
+        val id = SongPlayer.currentTrackId
+        if (id.isBlank()) return
+        startRadio("spotify:track:$id", "spotify:track:$id")
     }
 
     /**

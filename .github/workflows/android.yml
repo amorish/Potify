@@ -111,12 +111,15 @@ jobs:
           else
             VERSION_CODE="$((MAJOR * 100000 + MINOR * 1000 + PATCH))"
           fi
+          HOTFIX_REV="$(awk -v v="$VERSION" '$0 == "## " v {f=1; next} /^## / && f {exit} f' ../CHANGELOG.md | sed -nE 's/.*<!--[[:space:]]*hotfix:[[:space:]]*([0-9]+)[[:space:]]*-->.*/\1/p' | head -n1)"
+          HOTFIX_REV="${HOTFIX_REV:-0}"
           # One build, every APK (ABI splits), same versionCode, named by :app:collectApks:
           # Potify-<version>-arm64.apk, -arm32.apk, -universal.apk, -TV.apk (betas: Potify-Beta-...).
           # The app's update check picks this phone's one (UpdateChecker.apkAsset).
           ./gradlew assembleRelease :app:collectApks \
             -PappVersionName="$VERSION" \
             -PappVersionCode="$VERSION_CODE" \
+            -PhotfixRev="$HOTFIX_REV" \
             -PupdateRepo="$GITHUB_REPOSITORY" \
             -PupdateFallbackUrl="${{ vars.UPDATE_FALLBACK_URL }}"
 

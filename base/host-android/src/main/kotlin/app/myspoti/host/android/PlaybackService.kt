@@ -55,6 +55,10 @@ data class NowPlayingInfo(
     val episode: Boolean = false,
     val streamed: Boolean = true,
     val speed: Float = 1f,
+    /** Optional Android Auto subtitle (e.g. "Artist · Lossless"); blank falls back to [artist]. */
+    val displaySubtitle: String = "",
+    /** Optional playlist/album context shown in Android Auto's Now Playing header. */
+    val contextTitle: String = "",
 ) {
     /**
      * Audio goes on, or is about to: a song plays or loads, or an ad break runs. An ad is shown
@@ -73,7 +77,8 @@ data class NowPlayingInfo(
 
     /** The session's metadata is the same (what it carries with its artwork, sent again only when it changes). */
     fun sameMetadata(other: NowPlayingInfo) = id == other.id && title == other.title && artist == other.artist &&
-        album == other.album && coverUrl == other.coverUrl && durationMs == other.durationMs
+        album == other.album && coverUrl == other.coverUrl && durationMs == other.durationMs &&
+        displaySubtitle == other.displaySubtitle && contextTitle == other.contextTitle
 
     /** The notification shows the same (its text, its cover, its play / pause and 15 s buttons): not posted again. */
     fun sameNotification(other: NowPlayingInfo) = title == other.title && artist == other.artist && album == other.album &&
@@ -120,6 +125,8 @@ interface PlaybackControls {
     fun setRepeatMode(mode: Int) {}
     /** Cycles playback speed for podcast episodes (1.0 -> 1.25 -> 1.5 -> 2.0 -> 1.0). */
     fun cycleSpeed() {}
+    /** Starts radio based on the currently playing song (Android Auto Now Playing action). */
+    fun startRadio() {}
     /** What plays is a podcast episode. */
     val isEpisode: Boolean get() = false
     /** Skips [deltaMs] within the episode; at its end, goes on to the next item. */
@@ -341,6 +348,7 @@ class PlaybackService : MediaBrowserServiceCompat() {
                 ACTION_LIKE -> command("like", wake = false) { setLiked(!(current?.liked ?: false)) }
                 ACTION_SHUFFLE -> command("shuffle", wake = false) { setShuffle(!(current?.shuffle ?: false)) }
                 ACTION_SPEED -> command("speed", wake = false) { cycleSpeed() }
+                ACTION_START_RADIO -> command("start radio") { startRadio() }
             }
         }
     }
@@ -362,6 +370,9 @@ class PlaybackService : MediaBrowserServiceCompat() {
             .putString(MediaMetadataCompat.METADATA_KEY_TITLE, info.title)
             .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, info.artist)
             .putString(MediaMetadataCompat.METADATA_KEY_ALBUM, info.album)
+            .putString(MediaMetadataCompat.METADATA_KEY_DISPLAY_TITLE, info.title)
+            .putString(MediaMetadataCompat.METADATA_KEY_DISPLAY_SUBTITLE, info.displaySubtitle.ifBlank { info.artist })
+            .putString(MediaMetadataCompat.METADATA_KEY_DISPLAY_DESCRIPTION, info.contextTitle)
             .putString(MediaMetadataCompat.METADATA_KEY_ALBUM_ART_URI, info.coverUrl)
             .putLong(MediaMetadataCompat.METADATA_KEY_DURATION, info.durationMs)
             .apply {
@@ -421,6 +432,8 @@ class PlaybackService : MediaBrowserServiceCompat() {
         if (info.episode) {
             val speedLabel = if (info.speed % 1f == 0f) "${info.speed.toInt()}×" else "${info.speed}×"
             stateBuilder.addCustomAction(ACTION_SPEED, speedLabel, R.drawable.msp_ic_speed)
+        } else if (info.id != NowPlayingInfo.AD_ID && info.id.isNotBlank()) {
+            stateBuilder.addCustomAction(ACTION_START_RADIO, getString(R.string.msp_start_radio), R.drawable.msp_ic_radio)
         }
         session.setPlaybackState(stateBuilder
             .setState(state, info.positionMs, if (info.playing && !info.buffering) info.speed else 0f)
@@ -747,7 +760,7 @@ class PlaybackService : MediaBrowserServiceCompat() {
             putBoolean("android.media.browse.SEARCH_SUPPORTED", true)
             // Without this the car ignores the list / grid hints of the folders (AutoBrowser).
             putBoolean("android.media.browse.CONTENT_STYLE_SUPPORTED", true)
-            putInt("android.media.browse.CONTENT_STYLE_BROWSABLE_HINT", 1)
+            putInt("android.media.browse.CONTENT_STYLE_BROWSABLE_HINT", 2)
             putInt("android.media.browse.CONTENT_STYLE_PLAYABLE_HINT", 1)
         })
     }
@@ -853,6 +866,7 @@ class PlaybackService : MediaBrowserServiceCompat() {
         private const val ACTION_LIKE = "like"
         private const val ACTION_SHUFFLE = "shuffle"
         private const val ACTION_SPEED = "speed"
+        private const val ACTION_START_RADIO = "start_radio"
         /** Everything the car, the lock screen and the notification may ask for. */
         private val ACTIONS = PlaybackStateCompat.ACTION_PLAY or PlaybackStateCompat.ACTION_PAUSE or PlaybackStateCompat.ACTION_PLAY_PAUSE or
             PlaybackStateCompat.ACTION_SKIP_TO_NEXT or PlaybackStateCompat.ACTION_SKIP_TO_PREVIOUS or

@@ -513,6 +513,7 @@ object SongPlayer {
             SongPlayer.setSpeed(next)
             pushNotification(null, boundState?.likeState?.value ?: false)
         }
+        override fun startRadio() { AutoBrowser.startCurrentRadio() }
         override val isEpisode: Boolean get() = SongPlayer.isEpisode
         override fun skipBy(deltaMs: Long) {
             // Past the end of the episode a +15 s is the normal end: on to the next item.
@@ -751,6 +752,18 @@ object SongPlayer {
         val title = if (ad) Graph.app.getString(app.myspoti.engine.R.string.ad_playing) else song?.title ?: st?.title?.value.orEmpty()
         val artist = if (ad) "" else song?.singer ?: st?.singer?.value.orEmpty()
         val cover = if (ad) null else song?.coverUri ?: st?.coverUri?.value
+        val qualityBadge = if (ad) "" else runCatching {
+            val downloadedLabel = Graph.app.getString(app.myspoti.engine.R.string.player_source_downloaded)
+            if (LocalPlayer.active.value) {
+                LocalPlayer.current()?.let { com.music.spotui.extensions.ExtensionAudio.sourceLabel(it, downloadedLabel) }
+                    ?.substringAfter("·")?.trim()
+                    ?.takeIf { it.isNotBlank() && it.length <= 20 }
+                    .orEmpty()
+            } else {
+                ""
+            }
+        }.getOrDefault("")
+        val displaySub = if (artist.isNotBlank() && qualityBadge.isNotBlank()) "$artist · $qualityBadge" else artist
         PlaybackService.update(Graph.app, NowPlayingInfo(
             id = if (ad) "spotify:ad" else _nowPlaying.value.uri,
             title = title,
@@ -775,6 +788,8 @@ object SongPlayer {
                 isEpisode -> _speed.value.toFloat().coerceIn(0.5f, 3.5f)
                 else -> 1f
             },
+            displaySubtitle = displaySub,
+            contextTitle = if (ad) "" else _nowPlaying.value.contextName,
         ))
         com.music.spotui.widget.NowPlayingWidget.show(Graph.app,
             title = title,

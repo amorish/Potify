@@ -155,6 +155,10 @@ class UpdateCheckerTest {
         assertTrue(UpdateChecker.resolveAvailableUpdate(hotfixByMarker, currentVersion = "1.4.4", currentHotfixRev = 1)?.isHotfix == true)
         assertEquals(null, UpdateChecker.resolveAvailableUpdate(hotfixByMarker, currentVersion = "1.4.4", currentHotfixRev = 2))
         assertEquals(null, UpdateChecker.resolveAvailableUpdate(hotfixByMarker, currentVersion = "1.4.4", allowSameVersionHotfix = false))
+
+        // Matching APK digest wins even when the release body's hotfix marker exceeds HOTFIX_REV.
+        val matchingDigestWithMarker = sameSha.copy(hotfixRev = 2)
+        assertEquals(null, UpdateChecker.resolveAvailableUpdate(matchingDigestWithMarker, currentVersion = "1.4.4", currentHotfixRev = 0, localApkSha256 = shaA))
     }
 
     @Test fun parsesForgejoOrGitHubReleasesArrayPayload() {
