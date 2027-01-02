@@ -279,6 +279,8 @@ class SilentAudioRenderer : BaseRenderer(C.TRACK_TYPE_AUDIO) {
     private var inputEnded = false
     /** The last sample taken off the stream (renderer time), C.TIME_UNSET before any. */
     private var lastSampleUs = C.TIME_UNSET
+    /** The next peeked sample strictly ahead of [positionUs], so Media3 sleeps instead of waking every 10 ms. */
+    private var nextSampleUs = C.TIME_UNSET
     private var positionUs = 0L
 
     /** Samples taken so far (tests). */
@@ -294,16 +296,27 @@ class SilentAudioRenderer : BaseRenderer(C.TRACK_TYPE_AUDIO) {
         this.positionUs = positionUs
         inputEnded = false
         lastSampleUs = C.TIME_UNSET
+        nextSampleUs = C.TIME_UNSET
     }
 
     override fun onEnabled(joining: Boolean, mayRenderStartOfStream: Boolean) {
         formatRead = false
+        nextSampleUs = C.TIME_UNSET
     }
 
     override fun onDisabled() {
         formatRead = false
         inputEnded = false
         lastSampleUs = C.TIME_UNSET
+        nextSampleUs = C.TIME_UNSET
+    }
+
+    override fun getDurationToProgressUs(positionUs: Long, elapsedRealtimeUs: Long): Long = when {
+        !formatRead -> 30_000L
+        inputEnded && (lastSampleUs == C.TIME_UNSET || positionUs >= lastSampleUs) -> 200_000L
+        inputEnded -> (lastSampleUs - positionUs).coerceIn(20_000L, 500_000L)
+        nextSampleUs != C.TIME_UNSET && nextSampleUs > positionUs -> (nextSampleUs - positionUs).coerceIn(20_000L, 500_000L)
+        else -> 40_000L
     }
 
     override fun render(positionUs: Long, elapsedRealtimeUs: Long) {
@@ -320,12 +333,19 @@ class SilentAudioRenderer : BaseRenderer(C.TRACK_TYPE_AUDIO) {
             // A look first: a sample ahead of the position stays on the stream until its time.
             when (readSource(formatHolder, buffer, SampleStream.FLAG_PEEK or SampleStream.FLAG_OMIT_SAMPLE_DATA)) {
                 C.RESULT_FORMAT_READ -> continue
-                C.RESULT_NOTHING_READ -> return
+                C.RESULT_NOTHING_READ -> { nextSampleUs = C.TIME_UNSET; return }
             }
-            if (!buffer.isEndOfStream && buffer.timeUs > positionUs) return
+            if (!buffer.isEndOfStream && buffer.timeUs > positionUs) {
+                nextSampleUs = buffer.timeUs
+                return
+            }
             formatHolder.clear()
             buffer.clear()
-            if (readSource(formatHolder, buffer, SampleStream.FLAG_OMIT_SAMPLE_DATA) != C.RESULT_BUFFER_READ) return
+            if (readSource(formatHolder, buffer, SampleStream.FLAG_OMIT_SAMPLE_DATA) != C.RESULT_BUFFER_READ) {
+                nextSampleUs = C.TIME_UNSET
+                return
+            }
+            nextSampleUs = C.TIME_UNSET
             if (buffer.isEndOfStream) inputEnded = true
             else { lastSampleUs = buffer.timeUs; samplesTaken++ }
         }

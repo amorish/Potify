@@ -50,6 +50,8 @@ data class NowPlayingInfo(
     val buffering: Boolean = false,
     val liked: Boolean = false,
     val shuffle: Boolean = false,
+    val smartShuffle: Boolean = false,
+    val repeatMode: Int = 0,
     val episode: Boolean = false,
     val streamed: Boolean = true,
     val speed: Float = 1f,
@@ -65,7 +67,8 @@ data class NowPlayingInfo(
 
     /** Everything but the position: a moving position alone is not a new state. */
     fun sameAs(other: NowPlayingInfo) = sameMetadata(other) && playing == other.playing && buffering == other.buffering &&
-        liked == other.liked && shuffle == other.shuffle && episode == other.episode && streamed == other.streamed &&
+        liked == other.liked && shuffle == other.shuffle && smartShuffle == other.smartShuffle &&
+        repeatMode == other.repeatMode && episode == other.episode && streamed == other.streamed &&
         kotlin.math.abs(speed - other.speed) < 0.01f
 
     /** The session's metadata is the same (what it carries with its artwork, sent again only when it changes). */
@@ -113,6 +116,10 @@ interface PlaybackControls {
     fun playFromSearch(query: String)
     fun setRemoteVolume(volume: Int)
     fun setShuffle(on: Boolean) {}
+    /** 0 = off, 1 = context/all, 2 = track repeat. */
+    fun setRepeatMode(mode: Int) {}
+    /** Cycles playback speed for podcast episodes (1.0 -> 1.25 -> 1.5 -> 2.0 -> 1.0). */
+    fun cycleSpeed() {}
     /** What plays is a podcast episode. */
     val isEpisode: Boolean get() = false
     /** Skips [deltaMs] within the episode; at its end, goes on to the next item. */
@@ -315,6 +322,15 @@ class PlaybackService : MediaBrowserServiceCompat() {
         override fun onSetShuffleMode(shuffleMode: Int) = command("shuffle mode $shuffleMode", wake = false) {
             setShuffle(shuffleMode != PlaybackStateCompat.SHUFFLE_MODE_NONE)
         }
+        // The car's own repeat button (Android Auto cycles NONE -> ALL -> ONE).
+        override fun onSetRepeatMode(repeatMode: Int) = command("repeat mode $repeatMode", wake = false) {
+            val mapped = when (repeatMode) {
+                PlaybackStateCompat.REPEAT_MODE_ONE -> 2
+                PlaybackStateCompat.REPEAT_MODE_ALL, PlaybackStateCompat.REPEAT_MODE_GROUP -> 1
+                else -> 0
+            }
+            setRepeatMode(mapped)
+        }
         override fun onSkipToQueueItem(id: Long) = command("queue row $id") { skipToQueueItem(id) }
         override fun onPlayFromSearch(query: String, extras: Bundle?) = command("play from search") {
             // "Play music" with no words (Assistant, the car's voice button) is a plain play, not a search.
@@ -324,6 +340,7 @@ class PlaybackService : MediaBrowserServiceCompat() {
             when (action) {
                 ACTION_LIKE -> command("like", wake = false) { setLiked(!(current?.liked ?: false)) }
                 ACTION_SHUFFLE -> command("shuffle", wake = false) { setShuffle(!(current?.shuffle ?: false)) }
+                ACTION_SPEED -> command("speed", wake = false) { cycleSpeed() }
             }
         }
     }
@@ -379,15 +396,33 @@ class PlaybackService : MediaBrowserServiceCompat() {
             info.playing -> PlaybackStateCompat.STATE_PLAYING
             else -> PlaybackStateCompat.STATE_PAUSED
         }
-        session.setShuffleMode(if (info.shuffle) PlaybackStateCompat.SHUFFLE_MODE_ALL else PlaybackStateCompat.SHUFFLE_MODE_NONE)
-        session.setPlaybackState(PlaybackStateCompat.Builder()
+        session.setShuffleMode(if (info.shuffle || info.smartShuffle) PlaybackStateCompat.SHUFFLE_MODE_ALL else PlaybackStateCompat.SHUFFLE_MODE_NONE)
+        session.setRepeatMode(
+            when (info.repeatMode) {
+                1 -> PlaybackStateCompat.REPEAT_MODE_ALL
+                2, 3 -> PlaybackStateCompat.REPEAT_MODE_ONE
+                else -> PlaybackStateCompat.REPEAT_MODE_NONE
+            },
+        )
+        val shuffleOn = info.shuffle || info.smartShuffle
+        val shuffleLabel = when {
+            info.smartShuffle -> getString(R.string.msp_shuffle_smart)
+            info.shuffle -> getString(R.string.msp_shuffle_off)
+            else -> getString(R.string.msp_shuffle_on)
+        }
+        val stateBuilder = PlaybackStateCompat.Builder()
             .setActions(if (info.episode) ACTIONS or SKIP_ACTIONS else ACTIONS)
             // Like on the left of previous / play / next, shuffle on the right: five buttons, so
             // play / pause sits in the middle (lock screen, Samsung Now Bar, Android 13+ shade).
             .addCustomAction(ACTION_LIKE, getString(if (info.liked) R.string.msp_unlike else R.string.msp_like),
                 if (info.liked) R.drawable.msp_ic_liked else R.drawable.msp_ic_like)
-            .addCustomAction(ACTION_SHUFFLE, getString(if (info.shuffle) R.string.msp_shuffle_off else R.string.msp_shuffle_on),
-                if (info.shuffle) R.drawable.msp_ic_shuffle_on else R.drawable.msp_ic_shuffle)
+            .addCustomAction(ACTION_SHUFFLE, shuffleLabel,
+                if (shuffleOn) R.drawable.msp_ic_shuffle_on else R.drawable.msp_ic_shuffle)
+        if (info.episode) {
+            val speedLabel = if (info.speed % 1f == 0f) "${info.speed.toInt()}×" else "${info.speed}×"
+            stateBuilder.addCustomAction(ACTION_SPEED, speedLabel, R.drawable.msp_ic_speed)
+        }
+        session.setPlaybackState(stateBuilder
             .setState(state, info.positionMs, if (info.playing && !info.buffering) info.speed else 0f)
             .setActiveQueueItemId(QueueSync.activeRow(queue, activeQueueId, info.title, info.artist))
             .build())
@@ -753,7 +788,7 @@ class PlaybackService : MediaBrowserServiceCompat() {
     /** The song played last, as the one playable item of the resumption root: a tap plays on ([RESUME_ID]). */
     private fun recentItems(): MutableList<MediaBrowserCompat.MediaItem> {
         val info = current?.takeIf { it.title.isNotBlank() } ?: return mutableListOf()
-        val icon = info.coverUrl?.takeIf { it.startsWith("http") }
+        val icon = info.coverUrl?.takeIf { it.startsWith("http") || it.startsWith("content://") }
         return mutableListOf(MediaBrowserCompat.MediaItem(MediaDescriptionCompat.Builder()
             .setMediaId(RESUME_ID).setTitle(info.title).setSubtitle(info.artist).setIconUri(icon?.let(Uri::parse))
             .build(), MediaBrowserCompat.MediaItem.FLAG_PLAYABLE))
@@ -817,12 +852,13 @@ class PlaybackService : MediaBrowserServiceCompat() {
         private const val NOTIFICATION_ID = 1
         private const val ACTION_LIKE = "like"
         private const val ACTION_SHUFFLE = "shuffle"
+        private const val ACTION_SPEED = "speed"
         /** Everything the car, the lock screen and the notification may ask for. */
         private val ACTIONS = PlaybackStateCompat.ACTION_PLAY or PlaybackStateCompat.ACTION_PAUSE or PlaybackStateCompat.ACTION_PLAY_PAUSE or
             PlaybackStateCompat.ACTION_SKIP_TO_NEXT or PlaybackStateCompat.ACTION_SKIP_TO_PREVIOUS or
             PlaybackStateCompat.ACTION_SEEK_TO or PlaybackStateCompat.ACTION_PLAY_FROM_MEDIA_ID or
             PlaybackStateCompat.ACTION_PLAY_FROM_SEARCH or PlaybackStateCompat.ACTION_SKIP_TO_QUEUE_ITEM or
-            PlaybackStateCompat.ACTION_SET_SHUFFLE_MODE
+            PlaybackStateCompat.ACTION_SET_SHUFFLE_MODE or PlaybackStateCompat.ACTION_SET_REPEAT_MODE
         /** Added while an episode plays: the notification's 15 s buttons and the keys of the same name. */
         private val SKIP_ACTIONS = PlaybackStateCompat.ACTION_FAST_FORWARD or PlaybackStateCompat.ACTION_REWIND
         private val http = OkHttpClient()

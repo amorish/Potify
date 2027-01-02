@@ -167,6 +167,26 @@ class MirrorAudioRendererTest {
         assertEquals(6_500_000.0, position().toDouble(), 20_000.0)
     }
 
+    @Test
+    fun silentRendererSleepsUntilNextSampleInsteadOfPolling10Ms() {
+        val stream = FakeStream(longArrayOf(0L, 250_000L, 900_000L))
+        val silent = SilentAudioRenderer()
+        silent.init(0, PlayerId.UNSET, FakeClock())
+        silent.enable(
+            RendererConfiguration.DEFAULT, arrayOf(AAC), stream, 0L,
+            false, true, 0L, 0L,
+            MediaSource.MediaPeriodId(Any()),
+        )
+        silent.setCurrentStreamFinal()
+        silent.start()
+        silent.render(0L, 0L)
+        assertEquals(250_000L, silent.getDurationToProgressUs(0L, 0L))
+        silent.render(250_000L, 250_000L)
+        assertEquals(500_000L, silent.getDurationToProgressUs(250_000L, 250_000L))
+        silent.render(900_000L, 900_000L)
+        assertEquals(200_000L, silent.getDurationToProgressUs(900_000L, 900_000L))
+    }
+
     private companion object {
         val AAC: Format = Format.Builder().setSampleMimeType(MimeTypes.AUDIO_AAC).setChannelCount(2).setSampleRate(44_100).build()
     }

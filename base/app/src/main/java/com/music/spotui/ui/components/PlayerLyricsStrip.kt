@@ -125,12 +125,25 @@ internal fun CurrentLyricLine(
             )
         }
     }
+    val instrumentalProgress by remember(lyricsState, frame) {
+        derivedStateOf {
+            frame.value
+            val lyrics = loadedLyrics ?: return@derivedStateOf null
+            if (!lyrics.synced || lyrics.lines.isEmpty()) return@derivedStateOf null
+            val pos = currentPosition().coerceAtLeast(0L)
+            val rawIdx = lyrics.lines.indexOfLast { it.timeMs <= pos + 180L }
+            val window = com.music.spotui.ui.screens.instrumentalGapWindow(lyrics.lines, rawIdx, pos, leadMs = 180L)
+                ?: return@derivedStateOf null
+            ((pos - window.first).toFloat() / (window.second - window.first).coerceAtLeast(1L).toFloat()).coerceIn(0f, 1f)
+        }
+    }
+    val isInstrumental = instrumentalProgress != null
     Box(
         modifier = modifier
             .fillMaxWidth()
             .height(lyricPreviewHeight())
             .then(
-                if (activeLine != null) {
+                if (activeLine != null || isInstrumental) {
                     Modifier.clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
@@ -154,8 +167,8 @@ internal fun CurrentLyricLine(
         )
         AnimatedContent(
             modifier = Modifier.clipToBounds(),
-            targetState = activeLine,
-            contentKey = { it?.index },
+            targetState = activeLine?.takeUnless { isInstrumental },
+            contentKey = { if (it != null) "l:${it.index}" else if (isInstrumental) "inst" else "none" },
             transitionSpec = {
                 val from = initialState
                 val to = targetState
@@ -219,6 +232,25 @@ internal fun CurrentLyricLine(
                         }
                     }
                     Spacer(Modifier.width(4.dp))
+                    Icon(
+                        imageVector = Icons.Rounded.ChevronRight,
+                        contentDescription = null,
+                        tint = Color.White.copy(alpha = 0.55f),
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            } else if (isInstrumental) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    com.music.spotui.ui.screens.InstrumentalBreakDots(
+                        inactiveColor = Color.White.copy(alpha = 0.36f),
+                        activeColor = Color.White,
+                        progress = instrumentalProgress ?: 0f,
+                        dotSize = 7.dp,
+                    )
+                    Spacer(Modifier.weight(1f))
                     Icon(
                         imageVector = Icons.Rounded.ChevronRight,
                         contentDescription = null,

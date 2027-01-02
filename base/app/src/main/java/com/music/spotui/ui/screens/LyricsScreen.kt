@@ -11,6 +11,7 @@ import android.content.Context
 import android.content.Intent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
@@ -377,8 +378,83 @@ private suspend fun smoothScrollToLine(
 }
 
 /**
- * Keeps the active line about a third down the view, like Spotify. A manual scroll
- * pauses the follow for 3 s.
+ * Computes the active instrumental break window `(startMs, endMs)` for intro or middle gaps
+ * where music plays without lyrics (never for unloaded/unsynced/trailing silence).
+ */
+internal fun instrumentalGapWindow(lines: List<LyricLine>, activeIdx: Int, positionMs: Long, leadMs: Long = LINE_LEAD_MS): Pair<Long, Long>? {
+    if (lines.isEmpty()) return null
+    val first = lines.first()
+    if (activeIdx < 0) {
+        return if (first.timeMs >= 3_500L && positionMs < first.timeMs - leadMs) {
+            0L to first.timeMs
+        } else null
+    }
+    if (activeIdx !in lines.indices) return null
+    val cur = lines[activeIdx]
+    val next = lines.getOrNull(activeIdx + 1) ?: return null
+    if (next.timeMs <= cur.timeMs) return null
+    if (isInstrumentalPlaceholder(cur.text)) {
+        return cur.timeMs to next.timeMs
+    }
+    val wordEnd = cur.words?.lastOrNull()?.endMs?.takeIf { it > cur.timeMs }
+    if (wordEnd != null) {
+        val gapStart = wordEnd + 300L
+        return if (next.timeMs - wordEnd >= 3_500L && positionMs >= gapStart && positionMs < next.timeMs - leadMs) {
+            gapStart to next.timeMs
+        } else null
+    }
+    // Line-timed lyrics fallback: estimate vocal line length so guitar solos / bridges still show the 3 circles.
+    val estVocalMs = (cur.text.trim().length * 65L).coerceIn(2_000L, 4_200L)
+    val estEnd = cur.timeMs + estVocalMs
+    val gapStart = estEnd + 200L
+    return if (next.timeMs - estEnd >= 3_800L && positionMs >= gapStart && positionMs < next.timeMs - leadMs) {
+        gapStart to next.timeMs
+    } else null
+}
+
+/**
+ * Lyric-letter-style three-circle instrumental indicator: progresses sequentially left-to-right
+ * from muted lyric shade ([inactiveColor]) to crisp highlight white ([activeColor]) strictly with
+ * playback progress (never a looping loading/buffer spinner).
+ */
+@Composable
+internal fun InstrumentalBreakDots(
+    inactiveColor: Color,
+    activeColor: Color,
+    progress: Float,
+    dotSize: androidx.compose.ui.unit.Dp = 10.dp,
+    modifier: Modifier = Modifier,
+) {
+    val p = progress.coerceIn(0f, 1f)
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(dotSize * 0.72f),
+        modifier = modifier,
+    ) {
+        repeat(3) { i ->
+            val segStart = i / 3f
+            val dotFill = ((p - segStart) * 3f).coerceIn(0f, 1f)
+            val color = lerp(inactiveColor, activeColor, dotFill)
+            val scale = 0.92f + 0.10f * dotFill
+            Box(
+                modifier = Modifier
+                    .size(dotSize)
+                    .graphicsLayer { scaleX = scale; scaleY = scale }
+                    .clip(androidx.compose.foundation.shape.CircleShape)
+                    .background(color),
+            )
+        }
+    }
+}
+
+internal fun isInstrumentalPlaceholder(text: String): Boolean {
+    val t = text.trim()
+    return t.isEmpty() || t == "♪" || t == "•••" || t == "..." || t == "♫"
+}
+
+/**
+ * Keeps the active line about a third down the view, like Spotify, and always resets cleanly
+ * to the top (index 0) before the first timestamped line starts. A manual scroll pauses follow for 3 s.
  */
 @Composable
 private fun AutoFollow(
@@ -386,6 +462,7 @@ private fun AutoFollow(
     activeIndex: Int,
     offsetPx: Int,
     enabled: Boolean,
+    resetKey: Any,
     stagger: com.music.spotui.ui.look.LyricsStagger? = null,
 ) {
     val reduce = com.music.spotui.ui.look.rememberReduceMotion()
@@ -395,11 +472,20 @@ private fun AutoFollow(
             if (it is DragInteraction.Start || it is DragInteraction.Stop) userScrollAt = System.currentTimeMillis()
         }
     }
-    // The first placement is instant: the screen opens (container transform) already on the
-    // current line instead of scrolling there from the top while it grows.
-    var placed by remember(listState) { mutableStateOf(false) }
-    LaunchedEffect(activeIndex, enabled) {
-        if (!enabled || activeIndex < 0) return@LaunchedEffect
+    var placed by remember(listState, resetKey) { mutableStateOf(false) }
+    LaunchedEffect(activeIndex, enabled, resetKey) {
+        if (!enabled) return@LaunchedEffect
+        if (activeIndex < 0) {
+            if (!placed) {
+                placed = true
+                listState.scrollToItem(0, 0)
+            } else {
+                val wait = 3000 - (System.currentTimeMillis() - userScrollAt)
+                if (wait > 0) delay(wait)
+                smoothScrollToLine(listState, 0, 0, reduce, null)
+            }
+            return@LaunchedEffect
+        }
         if (!placed) { placed = true; listState.scrollToItem(activeIndex, -offsetPx); return@LaunchedEffect }
         val wait = 3000 - (System.currentTimeMillis() - userScrollAt)
         if (wait > 0) delay(wait)
@@ -1099,7 +1185,9 @@ fun LyricsScreen(
                 LaunchedEffect(amStagger, amStyle) {
                     if (amStyle) amStagger.run()
                 }
-                val rowOffset = (if (notes.isNotEmpty() && !hintSeen) 1 else 0) + (if (!l.synced) 1 else 0)
+                val firstLineMs = l.lines.firstOrNull()?.timeMs ?: 0L
+                val showIntroDots = l.synced && !selecting && firstLineMs >= 3_500L && position() < firstLineMs - LINE_LEAD_MS
+                val rowOffset = (if (notes.isNotEmpty() && !hintSeen) 1 else 0) + (if (!l.synced) 1 else 0) + (if (showIntroDots) 1 else 0)
                 // Lines near the current one rise in one after the other, the first just
                 // above it; the rest of the screen's lines have no visible entrance.
                 val staggerBase = remember(l) { (active - 4).coerceAtLeast(0) }
@@ -1110,6 +1198,7 @@ fun LyricsScreen(
                         activeIndex = if (active >= 0) active + rowOffset else -1,
                         offsetPx = offsetPx,
                         enabled = l.synced && !selecting,
+                        resetKey = l,
                         stagger = if (amStyle && !selecting) amStagger else null,
                     )
                     LazyColumn(
@@ -1133,11 +1222,38 @@ fun LyricsScreen(
                                 modifier = Modifier.padding(bottom = 8.dp).revealIn(reveal, 0.35f, 22f),
                             )
                         }
+                        if (showIntroDots) item(key = "intro-dots") {
+                            val introEnd = firstLineMs.coerceAtLeast(1L).toFloat()
+                            InstrumentalBreakDots(
+                                inactiveColor = palette.text,
+                                activeColor = palette.highlight,
+                                progress = (position() / introEnd).coerceIn(0f, 1f),
+                                dotSize = 10.dp,
+                                modifier = Modifier.padding(vertical = 10.dp, horizontal = if (amStyle) 10.dp else 0.dp),
+                            )
+                        }
                         itemsIndexed(l.lines, key = { i, _ -> i }) { i, line ->
                             val isSelected = picked?.let { i in it } == true
                             val canExtend = picked != null && (picked!!.last - picked!!.first + 1) < LyricsViewModel.MAX_SHARED_LINES
                             val isSuggested = selecting && canExtend && line.text.trim().isNotEmpty() && line.text.trim() != "♪" &&
                                 (i == picked!!.first - 1 || i == picked!!.last + 1)
+                            val placeholder = !selecting && l.synced && isInstrumentalPlaceholder(line.text)
+                            val posNow = position()
+                            val gapWindow = if (!selecting && l.synced && i == active) {
+                                instrumentalGapWindow(l.lines, i, posNow)
+                            } else null
+                            val gapProgress = gapWindow?.let { (s, e) ->
+                                ((posNow - s).toFloat() / (e - s).coerceAtLeast(1L).toFloat()).coerceIn(0f, 1f)
+                            } ?: 0f
+                            if (placeholder && i == active && gapWindow != null) {
+                                InstrumentalBreakDots(
+                                    inactiveColor = palette.text,
+                                    activeColor = palette.highlight,
+                                    progress = gapProgress,
+                                    dotSize = 10.dp,
+                                    modifier = Modifier.padding(vertical = 10.dp, horizontal = if (amStyle) 10.dp else 0.dp),
+                                )
+                            } else {
                             LyricLineText(
                                 line = line,
                                 state = lineState(l, i, active),
@@ -1180,6 +1296,16 @@ fun LyricsScreen(
                                     }
                                     .revealIn(reveal, 0.35f + 0.045f * (i - staggerBase).coerceIn(0, 8), 22f),
                             )
+                            if (!placeholder && gapWindow != null) {
+                                InstrumentalBreakDots(
+                                    inactiveColor = palette.text,
+                                    activeColor = palette.highlight,
+                                    progress = gapProgress,
+                                    dotSize = 9.dp,
+                                    modifier = Modifier.padding(top = 12.dp, bottom = 4.dp, start = if (amStyle) 10.dp else 0.dp),
+                                )
+                            }
+                            }
                         }
                         l.provider?.let { p ->
                             item {

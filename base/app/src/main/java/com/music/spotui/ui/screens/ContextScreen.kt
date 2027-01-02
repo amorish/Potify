@@ -699,6 +699,12 @@ private fun ContextContent(navController: NavController, vm: ContextViewModel, p
         ((p.type == "liked" || p.type == "liked-artist") && np.contextUri.contains(":collection"))
     val saved by vm.savedUris
     val contextSaved by vm.contextSaved
+    val addedIds by com.music.spotui.data.api.PlaylistMembership.addedIds.collectAsState()
+    val addedCanonical by com.music.spotui.data.api.PlaylistMembership.addedCanonical.collectAsState()
+    val isLikedCtx = p.type == "liked" || p.type == "liked-artist"
+    LaunchedEffect(isLikedCtx) {
+        if (isLikedCtx) com.music.spotui.data.api.PlaylistMembership.ensureLoaded(context)
+    }
 
     var tintTarget by remember {
         mutableStateOf(
@@ -1587,6 +1593,10 @@ private fun ContextContent(navController: NavController, vm: ContextViewModel, p
                 animationSpec = androidx.compose.animation.core.tween(if (isFreshLiked) 240 else 700),
                 label = "likedInsertGlow",
             )
+            val inOtherPlaylist = isLikedCollection && (
+                (song.spotifyTrackId.isNotBlank() && song.spotifyTrackId in addedIds) ||
+                    com.music.spotui.data.api.PlaylistMembership.isLocalOrCanonical(song.title, song.singer, addedCanonical)
+                )
             com.music.spotui.ui.components.SwipeToQueue(
                 song,
                 rowMod.background(SpotifyGreen.copy(alpha = highlightAlpha)),
@@ -1594,7 +1604,9 @@ private fun ContextContent(navController: NavController, vm: ContextViewModel, p
                 song = song,
                 showCover = p.type != "album",
                 isCurrent = song.id == currentSongId,
-                saved = if (isLikedCollection) false else com.music.spotui.di.trackSaved(song, saved),
+                saved = if (isLikedCollection) inOtherPlaylist else com.music.spotui.di.trackSaved(song, saved),
+                isAddedBadge = isLikedCollection,
+                savedContentDescription = stringResource(if (isLikedCollection) R.string.artist_song_added else R.string.liked_song),
                 offline = com.music.spotui.data.offline.OfflineStore.statusOf(song.spotifyTrackId),
                 offlineBlocked = offlineBlocked,
                 addedBy = vm.adders.value.let { a -> a["row:" + song.rowUid] ?: a["song:" + song.spotifyTrackId] },
@@ -1904,8 +1916,11 @@ private fun TrackRow(
     offline: com.music.spotui.data.offline.OfflineStatus?,
     onClick: () -> Unit,
     onMore: () -> Unit,
-    /** The green check tapped: where the song is saved, to take it out (as in the official app). */
+    /** The green check/heart tapped: where the song is saved, to take it out (as in the official app). */
     onSaved: () -> Unit = {},
+    /** True inside Liked Songs (shows green-circle tick for playlist membership); false elsewhere (shows green heart for liked). */
+    isAddedBadge: Boolean = false,
+    savedContentDescription: String = "",
     addedBy: app.myspoti.api.PlaylistMember? = null,
     /** The song can be moved: a drag on this handle carries it. */
     handle: Modifier? = null,
@@ -1999,16 +2014,30 @@ private fun TrackRow(
             exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(120)) +
                 androidx.compose.animation.scaleOut(androidx.compose.animation.core.tween(120), targetScale = 0.7f),
         ) {
-            // A 40 dp target around the 20 dp disc: the disc alone was too small to hit (reported).
+            // A 40 dp target around the 22 dp heart / 17.2 dp disc: the glyph alone was too small to hit.
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier.size(40.dp).clip(CircleShape).clickable(onClick = onSaved),
             ) {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier.size(20.dp).clip(CircleShape).background(com.music.spotui.ui.theme.AppAccent),
-                ) {
-                    Icon(Icons.Default.Check, contentDescription = stringResource(R.string.liked_song), tint = Color.Black, modifier = Modifier.size(13.dp))
+                if (isAddedBadge) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.size(17.2.dp).clip(CircleShape).background(com.music.spotui.ui.theme.AppAccent),
+                    ) {
+                        Icon(
+                            Icons.Default.Check,
+                            contentDescription = savedContentDescription.ifBlank { stringResource(R.string.artist_song_added) },
+                            tint = Color.Black,
+                            modifier = Modifier.size(12.dp),
+                        )
+                    }
+                } else {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_radio_heart_filled),
+                        contentDescription = savedContentDescription.ifBlank { stringResource(R.string.liked_song) },
+                        tint = com.music.spotui.ui.theme.AppAccent,
+                        modifier = Modifier.size(22.dp),
+                    )
                 }
             }
             // No gap: the ⋮'s touch square starts 12 dp before its glyph.

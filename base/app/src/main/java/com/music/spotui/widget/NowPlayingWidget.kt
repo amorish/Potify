@@ -95,6 +95,7 @@ class NowPlayingWidget : AppWidgetProvider() {
         @Volatile private var coverFetchJob: Job? = null
         @Volatile private var shortcuts: List<ShortcutItem> = emptyList()
         @Volatile private var likedTileBitmap: Bitmap? = null
+        @Volatile private var likedCoverLoaded = false
         @Volatile private var cachedPlayIcon: Pair<Int, Bitmap>? = null
         @Volatile private var cachedPauseIcon: Pair<Int, Bitmap>? = null
         private val tileBitmaps = ConcurrentHashMap<String, Bitmap>()
@@ -158,8 +159,15 @@ class NowPlayingWidget : AppWidgetProvider() {
 
         private fun loadShortcutsAsync(app: Context) {
             io.launch {
+                if (!likedCoverLoaded) {
+                    fetchBitmap(Api.HomeCache.LIKED_COVER)?.let { raw ->
+                        likedTileBitmap = roundSquareBitmap(raw, TILE_PX, 14f)
+                        likedCoverLoaded = true
+                        raw.recycle()
+                    }
+                }
                 val resolved = readShortcutItems(app)
-                val allReady = resolved.all {
+                val allReady = (!resolved.any { it.uri == LIKED_SONGS_URI } || likedCoverLoaded) && resolved.all {
                     it.uri == LIKED_SONGS_URI || it.coverUrl.isBlank() || tileBitmaps.containsKey(bitmapCacheKey(it))
                 }
                 if (resolved == shortcuts && allReady) {
@@ -425,6 +433,7 @@ class NowPlayingWidget : AppWidgetProvider() {
         }
 
         private fun likedBitmap(context: Context): Bitmap {
+            if (likedCoverLoaded) likedTileBitmap?.let { return it }
             likedTileBitmap?.let { return it }
             val out = Bitmap.createBitmap(TILE_PX, TILE_PX, Bitmap.Config.ARGB_8888)
             val canvas = Canvas(out)
@@ -444,7 +453,7 @@ class NowPlayingWidget : AppWidgetProvider() {
                 heart.setTint(0xFFFFFFFF.toInt())
                 heart.draw(canvas)
             }
-            likedTileBitmap = out
+            // Keep fallback temporary until the original Liked Songs cover finishes loading.
             return out
         }
 

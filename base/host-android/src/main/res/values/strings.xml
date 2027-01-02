@@ -8,6 +8,8 @@
     <string name="msp_unlike">Unlike</string>
     <string name="msp_shuffle_on">Shuffle on</string>
     <string name="msp_shuffle_off">Shuffle off</string>
+    <string name="msp_shuffle_smart">Smart Shuffle</string>
+    <string name="msp_speed">Speed</string>
     <string name="msp_channel_playback">Playback</string>
     <string name="msp_back_15">Back 15 seconds</string>
     <string name="msp_forward_15">Forward 15 seconds</string>

@@ -73,14 +73,17 @@ object AutoBrowser {
             override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ContextPageModel>) = size > MAX_PAGES
         })
     private const val MAX_PAGES = 30
+    /** Cached Live Radio stations listed for Android Auto so a tap plays immediately by uuid. */
+    private val radioStations = java.util.Collections.synchronizedMap(HashMap<String, com.music.spotui.radio.RadioStation>())
     /** How long a long list keeps coming in after its first page was shown ([contextPage]). */
     private const val FULL_LIST_MS = 120_000L
     private const val LIKED_URI = "spotify:collection:tracks"
+    private const val RADIO_HUB = "radio_hub"
     /** [ContextPageModel.type] of a show's episodes listed here. */
     private const val SHOW = "show"
 
     /** The account signs out: nothing it listed stays for the next one. */
-    fun clearSession() = pages.clear()
+    fun clearSession() { pages.clear(); radioStations.clear() }
     private val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
 
     /**
@@ -101,6 +104,7 @@ object AutoBrowser {
             parentId == "downloads" -> return downloadsTab(context)
             parentId == "dsongs" -> return downloadedSongs("")
             parentId.startsWith("dl:") -> return downloadedSongs(parentId.removePrefix("dl:"))
+            parentId == RADIO_HUB -> return radioHub(context)
         }
         // No connection: a downloaded list opens from its files, the web page is not needed.
         if (!OfflineStore.isOnline(context)) offlineContext(parentId)?.let { return it }
@@ -181,16 +185,57 @@ object AutoBrowser {
         return page.tracks.map { playable(page.uri, it) }
     }
 
-    /** Recently played, then the home feed's shelves (mixes, jump back in, …), each a titled group. */
+    /** Recently played, optional Live Radio hub, then the home feed's shelves, each a titled group. */
     private suspend fun homeTab(context: Context): List<MediaItem> = kotlinx.coroutines.coroutineScope {
         val recents = async { runCatching { recentItems(context) }.getOrDefault(emptyList()) }
         val feed = async { runCatching { firstResult { Graph.api.getHomeFeed() } }.getOrNull() }
         val out = ArrayList<MediaItem>(recents.await())
+        if (com.music.spotui.radio.RadioFeaturePref.on) {
+            out += browsable(
+                RADIO_HUB,
+                context.getString(R.string.live_radio_title),
+                resource(context, "aa_ic_radio"),
+                grid = false,
+                group = context.getString(R.string.live_radio_title),
+            )
+        }
         feed.await()?.sections?.take(HOME_SHELVES)?.forEach { section ->
             val title = section.title.ifBlank { context.getString(R.string.aa_home) }
             section.items.mapNotNull { homeItem(it, title) }.take(HOME_PER_SHELF).let(out::addAll)
         }
         out
+    }
+
+    /** Live Radio favorites + top stations for driving (stays within Auto's 4-tab root limit). */
+    private suspend fun radioHub(context: Context): List<MediaItem> {
+        val out = ArrayList<MediaItem>()
+        val favs = com.music.spotui.radio.RadioFavoritesStore.list().take(20)
+        val favTitle = context.getString(R.string.live_radio_title)
+        favs.forEach { st ->
+            radioStations[st.stationUuid] = st
+            out += radioStationItem(context, st, favTitle)
+        }
+        val top = withTimeoutOrNull(TIMEOUT_MS) {
+            runCatching { com.music.spotui.radio.RadioBrowserApi.search(limit = 20).stations }.getOrNull()
+        }.orEmpty()
+        val seen = favs.map { it.stationUuid }.toHashSet()
+        top.filter { seen.add(it.stationUuid) }.take(20).forEach { st ->
+            radioStations[st.stationUuid] = st
+            out += radioStationItem(context, st, context.getString(R.string.aa_start_radio))
+        }
+        return out
+    }
+
+    private fun radioStationItem(context: Context, st: com.music.spotui.radio.RadioStation, group: String): MediaItem {
+        val subtitle = listOfNotNull(st.country.takeIf { it.isNotBlank() }, st.codec.takeIf { it.isNotBlank() }).joinToString(" · ")
+        val d = MediaDescriptionCompat.Builder()
+            .setMediaId("r|${st.stationUuid}|")
+            .setTitle(st.name)
+            .setSubtitle(subtitle)
+            .setIconUri(resource(context, "aa_ic_radio"))
+            .setExtras(hints(STYLE_LIST, group))
+            .build()
+        return MediaItem(d, MediaItem.FLAG_PLAYABLE)
     }
 
     private fun homeItem(item: HomeItem, group: String): MediaItem? = when (item) {
@@ -301,6 +346,17 @@ object AutoBrowser {
         }
         val episodes = context.getString(R.string.show_tab_episodes)
         r.episodes.take(8).forEach { out += playable("", it, episodes) }
+        if (com.music.spotui.radio.RadioFeaturePref.on) {
+            val q = query.trim().lowercase()
+            val radioGroup = context.getString(R.string.live_radio_title)
+            com.music.spotui.radio.RadioFavoritesStore.list()
+                .filter { q.isNotEmpty() && (it.name.lowercase().contains(q) || it.tags.any { t -> t.lowercase().contains(q) }) }
+                .take(5)
+                .forEach { st ->
+                    radioStations[st.stationUuid] = st
+                    out += radioStationItem(context, st, radioGroup)
+                }
+        }
         return out
     }
 
@@ -331,7 +387,13 @@ object AutoBrowser {
             "t" -> playTrack(parts[1].ifBlank { null }, parts[2])
             "d" -> playDownloaded(parts[1], parts[2])
             "radio" -> startRadio(parts[1], parts[2])
+            "r" -> playLiveRadio(parts[1])
         }
+    }
+
+    private fun playLiveRadio(uuid: String) {
+        val station = radioStations[uuid] ?: com.music.spotui.radio.RadioFavoritesStore.favorites[uuid]?.station ?: return
+        onMain { com.music.spotui.radio.RadioPlayer.play(station) }
     }
 
     private fun onMain(block: () -> Unit) { android.os.Handler(android.os.Looper.getMainLooper()).post(block) }
@@ -481,8 +543,16 @@ object AutoBrowser {
 
     private fun playable(contextUri: String, s: SongsModel, group: String? = null): MediaItem {
         val d = MediaDescriptionCompat.Builder().setMediaId("t|$contextUri|${s.url}")
-            .setTitle(s.title).setSubtitle(s.singer).setIconUri(art(s.coverUri)).setExtras(hints(STYLE_LIST, group)).build()
+            .setTitle(s.title).setSubtitle(s.singer).setIconUri(artForSong(s)).setExtras(hints(STYLE_LIST, group)).build()
         return MediaItem(d, MediaItem.FLAG_PLAYABLE)
+    }
+
+    /** Offline-first cover URI so downloaded songs keep artwork inside Android Auto even with no signal. */
+    private fun artForSong(s: SongsModel): Uri? {
+        val id = s.spotifyTrackId.ifBlank { s.url.removePrefix("spotify:track:") }
+        val local = OfflineStore.tracks[id]
+        if (local != null) return ArtworkProvider.uriForDownloaded(local)
+        return art(s.coverUri)
     }
 
     private fun radioItem(context: Context, seed: String, fallbackSong: String, name: String): MediaItem {
@@ -509,9 +579,18 @@ class ArtworkProvider : android.content.ContentProvider() {
             return uriFor(t.coverUrl)
         }
 
+        /** Resolves Spotify image/mosaic URIs to HTTPS CDN URLs before checking [allowed]. */
+        internal fun resolveSpotifyImageUrl(url: String): String = when {
+            url.startsWith("spotify:image:") -> "https://i.scdn.co/image/" + url.removePrefix("spotify:image:")
+            url.startsWith("spotify:mosaic:") -> "https://mosaic.scdn.co/640/" + url.removePrefix("spotify:mosaic:").split(':').joinToString("")
+            else -> url
+        }
+
         fun uriFor(url: String?): Uri? {
-            if (url.isNullOrBlank() || !allowed(url)) return null
-            return Uri.Builder().scheme("content").authority(AUTHORITY).appendPath("img").appendQueryParameter("u", url).build()
+            if (url.isNullOrBlank()) return null
+            val resolved = resolveSpotifyImageUrl(url)
+            if (!allowed(resolved)) return null
+            return Uri.Builder().scheme("content").authority(AUTHORITY).appendPath("img").appendQueryParameter("u", resolved).build()
         }
 
         /**
@@ -520,7 +599,7 @@ class ArtworkProvider : android.content.ContentProvider() {
          * which would open the local path and hand this app's private files to any caller
          * (the provider is exported, for Android Auto).
          */
-        private fun allowed(url: String): Boolean {
+        internal fun allowed(url: String): Boolean {
             val u = Uri.parse(url)
             return u.scheme == "https" && u.host in allowedHosts
         }

@@ -107,7 +107,7 @@ object ListenHistoryBackup {
 
     private fun canUseDirectDownloads(): Boolean =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            Environment.isExternalStorageManager()
+            runCatching { Environment.isExternalStorageManager() }.getOrDefault(false)
         } else {
             false
         }

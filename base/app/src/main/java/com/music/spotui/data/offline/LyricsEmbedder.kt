@@ -982,7 +982,7 @@ object LyricsEmbedder {
                     else -> false
                 }
             }.getOrDefault(false)
-            if (ok && public && ext.equals("flac", ignoreCase = true) && lrc.isNotBlank()) {
+            if (public && lrc.isNotBlank()) {
                 runCatching { writeSidecarLrc(file, lrc) }
             }
             ok

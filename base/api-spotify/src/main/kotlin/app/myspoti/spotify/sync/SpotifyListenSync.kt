@@ -669,12 +669,13 @@ class SpotifyListenSync(
         }
     }
 
-    /** Between events the two clocks can part slowly: looked at again every [DRIFT_CHECK_MS], while it runs. */
+    /** Between events the two clocks can part slowly: looked at again every [DRIFT_CHECK_MS] while playing, slower when paused. */
     private fun startDriftCheck() {
         driftJob?.cancel()
         driftJob = scope.launch {
             while (true) {
-                delay(DRIFT_CHECK_MS)
+                val active = host.local()?.audible == true
+                delay(if (active) DRIFT_CHECK_MS else PAUSED_DRIFT_CHECK_MS)
                 if (host.local()?.audible == true) poke()
             }
         }
@@ -724,6 +725,8 @@ class SpotifyListenSync(
         const val STALL_MS = 1_000L
         /** The slow check of the drift between two events (the page reports changes, not its clock). */
         const val DRIFT_CHECK_MS = 20_000L
+        /** Longer sleep while local playback is paused/silent (zero drift happens while paused). */
+        const val PAUSED_DRIFT_CHECK_MS = 60_000L
         /** A play the page did not take is sent once more at once, then again later (see [ListenSyncRules.backoffMs]). */
         const val MAX_RETRIES = 1
         /** After the echo window, before the state hidden by it is judged again. */

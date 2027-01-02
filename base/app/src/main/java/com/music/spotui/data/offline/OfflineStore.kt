@@ -164,25 +164,26 @@ object OfflineStore {
         initNetworkWatch(context)
         if (::root.isInitialized) return
         refreshPublicMode(context)
-        // Only the private store's files: a file in the Download folder must never be encrypted.
-        val plain = load(File(context.filesDir, "offline")).filter { it.parentFile == audioDir }
-        // Songs downloaded before encryption existed: encrypted once, in the background. One file at a
-        // time under [folderLock], and not after the folder was moved (another account's in its place,
-        // where a file of the same name would be read as this one's): what is left goes at the next launch.
-        // Skipped while visible files are on: new songs go to Download/ in plain, and the old private
-        // files are encrypted again at the next launch with the setting off.
+        // Populate persisted index immediately so Downloads renders on frame 0 without waiting on file stats.
+        val plain = load(File(context.filesDir, "offline"), verifyFiles = false).filter { it.parentFile == audioDir }
+        // Verify files + sweep leftovers and encrypt older private downloads in the background.
         val start = moves
-        if (!isPublicAudio && plain.isNotEmpty()) Thread {
-            for (f in plain) {
-                val done = synchronized(folderLock) {
-                    if (moves != start) return@synchronized false
-                    runCatching { OfflineCrypto.encryptInPlace(context.applicationContext, f) }
-                        .onFailure { android.util.Log.w("Offline", "could not encrypt ${f.name}: ${it.message}") }
-                    true
-                }
-                if (!done) break
+        Thread {
+            synchronized(folderLock) {
+                if (moves == start) verifyAndPruneLoaded(start)
             }
-        }.apply { name = "offline-encrypt"; priority = Thread.MIN_PRIORITY }.start()
+            if (!isPublicAudio && plain.isNotEmpty()) {
+                for (f in plain) {
+                    val done = synchronized(folderLock) {
+                        if (moves != start) return@synchronized false
+                        runCatching { OfflineCrypto.encryptInPlace(context.applicationContext, f) }
+                            .onFailure { android.util.Log.w("Offline", "could not encrypt ${f.name}: ${it.message}") }
+                        true
+                    }
+                    if (!done) break
+                }
+            }
+        }.apply { name = "offline-verify-encrypt"; priority = Thread.MIN_PRIORITY }.start()
     }
 
     /** Held while a downloaded file is encrypted in place, and while the downloads folder is moved. */
@@ -200,8 +201,8 @@ object OfflineStore {
         load(File(context.filesDir, "offline"))
     }
 
-    /** Reads the downloads in [dir] into [tracks]; returns the audio files of the songs found. */
-    internal fun load(dir: File): List<File> {
+    /** Reads the downloads in [dir] into [tracks]; when [verifyFiles] is false, skips blocking file-stat pruning for instant startup. */
+    internal fun load(dir: File, verifyFiles: Boolean = true): List<File> {
         root = dir
         tracks.clear()
         localIdIndex.clear()
@@ -220,6 +221,15 @@ object OfflineStore {
             readIndex(backupFile)
         }
         val list = read?.tracks.orEmpty()
+        if (!verifyFiles) {
+            lastReadComplete = read != null && read.complete && read.file == indexFile
+            lastReadFromBackup = read != null && read.complete && read.file != indexFile
+            list.forEach {
+                tracks[it.trackId] = it
+                localIdIndex[localIdOf(it.trackId)] = it
+            }
+            return list.map { audioFile(it) }
+        }
         // A public file cannot be checked without All files access: the entry is kept rather
         // than dropped from the index (it comes back when access is granted again).
         val kept = list.filter { t -> (t.public && !isPublicAudio) || audioFile(t).isFile }
@@ -245,6 +255,46 @@ object OfflineStore {
             if (read != null && read.complete) writeIndex()
         }
         return kept.map { audioFile(it) }
+    }
+
+    @Volatile private var lastReadComplete = false
+    @Volatile private var lastReadFromBackup = false
+
+    private fun verifyAndPruneLoaded(expectedMove: Int) {
+        if (moves != expectedMove) return
+        val snapshot = tracks.values.toList()
+        val missing = snapshot.filter { t -> !(t.public && !isPublicAudio) && !audioFile(t).isFile }
+        if (missing.isNotEmpty()) {
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                if (moves != expectedMove) return@post
+                var changed = false
+                for (t in missing) {
+                    if (tracks[t.trackId]?.file == t.file && !audioFile(t).isFile) {
+                        tracks.remove(t.trackId)
+                        localIdIndex.remove(localIdOf(t.trackId))
+                        changed = true
+                    }
+                }
+                if (changed && lastReadComplete) writeIndex()
+            }
+        }
+        val kept = snapshot.filter { t -> (t.public && !isPublicAudio) || audioFile(t).isFile }
+        val names = kept.filter { !it.public }.map { it.file }.toSet()
+        val publicNames = kept.filter { it.public }.map { it.file }.toSet()
+        val covers = kept.map { it.cover }.toSet()
+        if (moves != expectedMove) return
+        if (lastReadComplete) {
+            audioDir.listFiles()?.forEach { if (it.name !in names && tracks.values.none { t -> !t.public && t.file == it.name }) it.delete() }
+            if (isPublicAudio) publicSongDir.listFiles()?.forEach { if (it.name !in publicNames && tracks.values.none { t -> t.public && t.file == it.name }) it.delete() }
+            coverDir.listFiles()?.forEach { if (it.name !in covers && tracks.values.none { t -> t.cover == it.name }) it.delete() }
+            val lyrics = kept.map { lyricsName(it.trackId) }.toSet()
+            lyricsDir.listFiles()?.forEach { if (it.name !in lyrics && !tracks.containsKey(it.name.removeSuffix(".json"))) it.delete() }
+        } else {
+            keepAside(audioDir, names, File(recoveredDir, "audio"))
+            if (isPublicAudio) keepAside(publicSongDir, publicNames, File(recoveredDir, "public-audio"))
+            keepAside(coverDir, covers, File(recoveredDir, "covers"))
+            if (lastReadFromBackup) writeIndex()
+        }
     }
 
     /**

@@ -312,6 +312,22 @@ fun SongOptionsSheet(
                     },
                 )
                 add(PinnableMenuItem("credits", Icons.Outlined.Info, stringResource(R.string.track_credits), enabled = hasId) { showCredits = true })
+                if (!isRadio && episodeKey == null && hasId && song.spotifyTrackId == SongPlayer.currentTrackId) {
+                    val loopActive = com.music.spotui.di.SegmentLoop.isActiveFor(song.spotifyTrackId) ||
+                        com.music.spotui.di.SegmentLoop.hasStartFor(song.spotifyTrackId)
+                    add(
+                        PinnableMenuItem(
+                            "segment_loop",
+                            iconRes = R.drawable.ic_repeat,
+                            label = com.music.spotui.di.SegmentLoop.labelFor(song.spotifyTrackId),
+                            tint = if (loopActive) com.music.spotui.ui.theme.AppAccent else AppText,
+                        ) {
+                            val msg = com.music.spotui.di.SegmentLoop.cycleAt(song.spotifyTrackId, SongPlayer.getCurrentPosition())
+                            if (msg.isNotBlank()) toast(msg)
+                            onDismiss()
+                        },
+                    )
+                }
                 if (hasId && episodeKey == null) {
                     val hidden = com.music.spotui.data.preferences.HiddenSongs.isHidden(song.spotifyTrackId)
                     add(

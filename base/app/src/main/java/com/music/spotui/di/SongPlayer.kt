@@ -411,7 +411,24 @@ object SongPlayer {
             }
         }
         scope.launch {
+            val alternateTried = java.util.Collections.synchronizedSet(HashSet<String>())
             MyspotiRuntime.spotify.player.refused.collect {
+                val curId = currentTrackId
+                val curSong = boundState?.let {
+                    SongsModel(0, it.title.value, it.album.value, it.singer.value, it.coverUri.value, "")
+                }
+                if (curId.isNotBlank() && curSong != null && curSong.title.isNotBlank() && alternateTried.add(curId) &&
+                    !MyspotiRuntime.spotify.player.drmMissing.value
+                ) {
+                    val alt = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        findAlternateEdition(curId, curSong.title, curSong.singer)
+                    }
+                    if (alt != null) {
+                        AppLog.d("alternate edition: replacing refused $curId -> ${alt.url}")
+                        main.post { SongPlayer.playSong(alt.url) }
+                        return@collect
+                    }
+                }
                 // No Widevine in this WebView: the refusal is the WebView's, not the account's.
                 val message = if (MyspotiRuntime.spotify.player.drmMissing.value) app.myspoti.engine.R.string.drm_missing else app.myspoti.engine.R.string.play_refused
                 android.widget.Toast.makeText(Graph.app, message, android.widget.Toast.LENGTH_LONG).show()
@@ -474,7 +491,28 @@ object SongPlayer {
         override fun playFromMediaId(mediaId: String) = AutoBrowser.play(mediaId)
         override fun playFromSearch(query: String) { scope.launch { AutoBrowser.playFromSearch(query) } }
         override fun setRemoteVolume(volume: Int) = SongPlayer.setRemoteVolume(volume)
-        override fun setShuffle(on: Boolean) = SongPlayer.setShuffle(on)
+        override fun setShuffle(on: Boolean) {
+            if (!on && com.music.spotui.ui.screens.SmartShuffle.on.value != null) {
+                com.music.spotui.ui.screens.SmartShuffle.on.value = null
+                com.music.spotui.ui.screens.SmartShuffle.recommended.value = emptySet()
+            }
+            SongPlayer.setShuffle(on)
+        }
+        override fun setRepeatMode(mode: Int) {
+            SongPlayer.setRepeatMode(mode)
+            pushNotification(null, boundState?.likeState?.value ?: false)
+        }
+        override fun cycleSpeed() {
+            if (!SongPlayer.isEpisode) return
+            val next = when {
+                _speed.value < 1.15 -> 1.25
+                _speed.value < 1.40 -> 1.5
+                _speed.value < 1.85 -> 2.0
+                else -> 1.0
+            }
+            SongPlayer.setSpeed(next)
+            pushNotification(null, boundState?.likeState?.value ?: false)
+        }
         override val isEpisode: Boolean get() = SongPlayer.isEpisode
         override fun skipBy(deltaMs: Long) {
             // Past the end of the episode a +15 s is the normal end: on to the next item.
@@ -537,6 +575,7 @@ object SongPlayer {
             id = uri, title = title, artist = p.getString("singer", "").orEmpty(), album = p.getString("album", "").orEmpty(),
             coverUrl = p.getString("cover", "").orEmpty().ifBlank { null }, durationMs = durationMs, positionMs = positionMs,
             playing = false, liked = state.likeState.value, shuffle = state.shuffle.value == true,
+            repeatMode = _repeatMode.value,
             episode = uri.startsWith("spotify:episode:") || uri.startsWith("spotify:chapter:"),
         ))
         com.music.spotui.widget.NowPlayingWidget.show(
@@ -726,6 +765,8 @@ object SongPlayer {
             // The car and the lock screen flip what they read here: the local queue's own on an
             // extension's song, or their shuffle button could only ever turn it on (reported).
             shuffle = isShuffleOn(),
+            smartShuffle = !ad && com.music.spotui.ui.screens.SmartShuffle.on.value != null,
+            repeatMode = _repeatMode.value,
             episode = !ad && isEpisode,
             streamed = streamedNow(),
             speed = when {
@@ -1228,7 +1269,13 @@ object SongPlayer {
     private fun publishCarQueue(q: EngineQueue, contextName: String) {
         val rows = (q.queued + q.nextUp).take(CAR_QUEUE_MAX)
         carQueue = rows
-        fun entry(id: Long, s: SongsModel) = app.myspoti.host.android.QueueEntry(id, s.title, s.singer, ArtworkProvider.uriFor(s.coverUri)?.toString())
+        fun entry(id: Long, s: SongsModel): app.myspoti.host.android.QueueEntry {
+            val localTrack = com.music.spotui.data.offline.OfflineStore.tracks[s.spotifyTrackId]
+            val iconUri = (localTrack?.let(ArtworkProvider::uriForDownloaded) ?: ArtworkProvider.uriFor(s.coverUri))?.toString()
+            val isSmart = com.music.spotui.ui.screens.SmartShuffle.isRecommendation(s.spotifyTrackId)
+            val subtitle = if (isSmart) "★ ${s.singer}" else s.singer
+            return app.myspoti.host.android.QueueEntry(id, s.title, subtitle, iconUri)
+        }
         val entries = listOfNotNull(q.current?.let { entry(0L, it) }) + rows.mapIndexed { i, item -> entry(i + 1L, item.song) }
         PlaybackService.updateQueue(
             title = contextName.ifBlank { Graph.app.getString(app.myspoti.engine.R.string.next_up) },
@@ -1245,6 +1292,20 @@ object SongPlayer {
     private var listenTickAt = 0L
     private var listenWasPlaying = false
 
+    /** Looks up a playable alternate edition (re-release/single/album copy) when Spotify refuses a track URI. */
+    private suspend fun findAlternateEdition(originalId: String, title: String, artist: String): SongsModel? {
+        val wantKey = com.music.spotui.ui.vibes.VibesFeedLogic.canonicalTrackKey(title, artist)
+        if (wantKey.isEmpty()) return null
+        val resp = runCatching { Graph.api.searchEverything("$title $artist").first { it !is com.music.spotui.data.api.Response.Loading } }
+            .getOrNull() as? com.music.spotui.data.api.Response.Success ?: return null
+        return resp.data.songs.firstOrNull { cand ->
+            cand.playable &&
+                cand.spotifyTrackId.isNotBlank() &&
+                cand.spotifyTrackId != originalId &&
+                com.music.spotui.ui.vibes.VibesFeedLogic.canonicalTrackKey(cand.title, cand.singer) == wantKey
+        }
+    }
+
     /** Adds the time played since the last call; a new [key] closes the previous listen. */
     private fun trackListen(key: String, song: SongsModel?, source: com.music.spotui.data.local.ListenHistory.Source, isPlaying: Boolean) {
         val now = SystemClock.elapsedRealtime()
@@ -1252,6 +1313,14 @@ object SongPlayer {
         if (key != listenKey) {
             commitCurrentListen()
             listenKey = key; listenSong = song; listenSource = source; listenPlayedMs = 0
+            if (SegmentLoop.trackId.isNotBlank() && SegmentLoop.trackId != currentTrackId) {
+                main.post { SegmentLoop.clear() }
+            }
+        }
+        if (isPlaying && currentTrackId.isNotBlank()) {
+            SegmentLoop.seekBackIfNeeded(currentTrackId, getCurrentPosition())?.let { target ->
+                main.post { SongPlayer.seekTo(target) }
+            }
         }
         listenTickAt = now
         listenWasPlaying = isPlaying

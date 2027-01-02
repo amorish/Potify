@@ -9,6 +9,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animateIntAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -50,12 +51,17 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -83,6 +89,7 @@ import com.music.spotui.ui.theme.AppSans
 import com.music.spotui.ui.theme.AppText
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.net.HttpURLConnection
@@ -436,26 +443,42 @@ private fun rememberStats(context: Context): Pair<Int, Int> {
     return stars to downloads
 }
 
-/** Shows the once-per-install redesigned New Year 2027 editorial sheet on phones/tablets. */
+/** Shows the once-per-install redesigned New Year 2027 editorial sheet on phones/tablets with smooth slide-down dismiss. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun NewYear2027Host() {
     val context = LocalContext.current
     var visible by remember { mutableStateOf(NewYear2027Pref.shouldShow(context)) }
     if (!visible) return
-    val dismiss = {
-        NewYear2027Pref.markSeen(context)
-        visible = false
+    val scope = rememberCoroutineScope()
+    var closing by remember { mutableStateOf(false) }
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val smoothDismiss: () -> Unit = {
+        if (!closing) {
+            closing = true
+            NewYear2027Pref.markSeen(context)
+            scope.launch {
+                try {
+                    runCatching { sheetState.hide() }
+                } finally {
+                    visible = false
+                }
+            }
+        }
     }
     val accent = AppAccent
     val reduceMotion = rememberReduceMotion()
     val (stars, downloads) = rememberStats(context)
     val sim = remember(accent) { FireworkSim(accent).apply { seedShow(steps = 18) } }
     val frameTick = rememberFireworkTick(sim, reduceMotion)
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     ModalBottomSheet(
-        onDismissRequest = dismiss,
+        onDismissRequest = {
+            if (!closing) {
+                NewYear2027Pref.markSeen(context)
+                visible = false
+            }
+        },
         sheetState = sheetState,
         containerColor = SheetSurface,
         scrimColor = Color.Black.copy(alpha = 0.68f),
@@ -470,23 +493,44 @@ fun NewYear2027Host() {
             sim = sim,
             timeSec = frameTick / 1_000_000_000f,
             animateNumbers = true,
-            onDismiss = dismiss,
+            onDismiss = smoothDismiss,
         )
     }
 }
 
-/** Shows the once-per-install widescreen New Year 2027 celebration dialog on Android TV. */
+/** Shows the once-per-install widescreen New Year 2027 celebration dialog on Android TV with smooth enter/exit fade & scale. */
 @Composable
 fun NewYear2027TvHost() {
     val context = LocalContext.current
     var visible by remember { mutableStateOf(NewYear2027Pref.shouldShow(context)) }
     if (!visible) return
-    val dismiss = {
-        NewYear2027Pref.markSeen(context)
-        visible = false
+    val scope = rememberCoroutineScope()
+    var shown by remember { mutableStateOf(false) }
+    var closing by remember { mutableStateOf(false) }
+    val reduceMotion = rememberReduceMotion()
+    LaunchedEffect(Unit) { shown = true }
+    val ease = remember { CubicBezierEasing(0.22f, 1f, 0.36f, 1f) }
+    val alpha by animateFloatAsState(
+        targetValue = if (shown && !closing) 1f else 0f,
+        animationSpec = tween(if (reduceMotion) 0 else if (closing) 240 else 280, easing = ease),
+        label = "tvNyAlpha",
+    )
+    val scale by animateFloatAsState(
+        targetValue = if (shown && !closing) 1f else if (closing) 0.94f else 0.96f,
+        animationSpec = tween(if (reduceMotion) 0 else if (closing) 240 else 280, easing = ease),
+        label = "tvNyScale",
+    )
+    val smoothDismiss: () -> Unit = {
+        if (!closing) {
+            closing = true
+            NewYear2027Pref.markSeen(context)
+            scope.launch {
+                if (!reduceMotion) delay(250)
+                visible = false
+            }
+        }
     }
     val accent = AppAccent
-    val reduceMotion = rememberReduceMotion()
     val (stars, downloads) = rememberStats(context)
     val sim = remember(accent) { FireworkSim(accent).apply { seedShow(steps = 18) } }
     val frameTick = rememberFireworkTick(sim, reduceMotion)
@@ -494,19 +538,19 @@ fun NewYear2027TvHost() {
     LaunchedEffect(Unit) { runCatching { delay(120); ctaFocus.requestFocus() } }
 
     Dialog(
-        onDismissRequest = dismiss,
+        onDismissRequest = smoothDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
-        BackHandler(onBack = dismiss)
+        BackHandler(onBack = smoothDismiss)
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.72f))
+                .background(Color.Black.copy(alpha = 0.72f * alpha))
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
-                    onClick = dismiss,
+                    onClick = smoothDismiss,
                 )
                 .padding(horizontal = 48.dp, vertical = 36.dp),
         ) {
@@ -519,12 +563,18 @@ fun NewYear2027TvHost() {
                 timeSec = frameTick / 1_000_000_000f,
                 animateNumbers = true,
                 ctaFocus = ctaFocus,
-                onDismiss = dismiss,
-                modifier = Modifier.clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = {},
-                ),
+                onDismiss = smoothDismiss,
+                modifier = Modifier
+                    .graphicsLayer {
+                        this.alpha = alpha
+                        scaleX = scale
+                        scaleY = scale
+                    }
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {},
+                    ),
             )
         }
     }
@@ -549,136 +599,142 @@ internal fun NewYear2027SheetContent(
             .background(SheetSurface)
             .navigationBarsPadding(),
     ) {
-        // Dedicated atmospheric sky stage: fireworks sparkle cleanly above copy with zero overlap.
-        Box(
+        // Clean top header bar above artwork so masthead, year chip, and close button are always razor-sharp.
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(192.dp)
-                .drawBehind {
-                    drawRect(
-                        Brush.verticalGradient(
-                            colorStops = arrayOf(
-                                0.0f to SkyTop,
-                                0.48f to SkyHorizon,
-                                0.85f to Color(0xFF121815),
-                                1.0f to SheetSurface,
-                            ),
-                        ),
-                    )
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            colors = listOf(accent.copy(alpha = 0.22f), Color.Transparent),
-                            center = Offset(size.width * 0.50f, size.height * 0.28f),
-                            radius = size.width * 0.62f,
-                        ),
-                        radius = size.width * 0.62f,
-                        center = Offset(size.width * 0.50f, size.height * 0.28f),
-                    )
-                },
+                .background(SheetSurface)
+                .padding(horizontal = 24.dp, vertical = 12.dp),
         ) {
+            Box(
+                Modifier
+                    .align(Alignment.CenterHorizontally)
+                    .width(36.dp)
+                    .height(4.dp)
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.28f)),
+            )
+            Spacer(Modifier.height(14.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_potify_mark),
+                        contentDescription = "Potify",
+                        tint = accent,
+                        modifier = Modifier.size(width = 22.dp, height = 14.dp),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "POTIFY",
+                        style = TextStyle(
+                            fontFamily = AppSans,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 1.8.sp,
+                            color = Color.White.copy(alpha = 0.90f),
+                        ),
+                    )
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.06f))
+                            .border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape)
+                            .padding(horizontal = 10.dp, vertical = 4.dp),
+                    ) {
+                        Text(
+                            text = "2026 → 2027",
+                            style = TextStyle(
+                                fontFamily = AppSans,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                letterSpacing = 0.4.sp,
+                                fontFeatureSettings = "tnum",
+                                color = IceSpark,
+                            ),
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(30.dp)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.08f))
+                            .clickable(onClick = onDismiss),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Close",
+                            tint = Color.White.copy(alpha = 0.80f),
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                }
+            }
+        }
+
+        // Full uncropped ASCII artwork stage with soft multi-stop fade on both sides + top/bottom (zero hard cut).
+        val artScale = if (reduceMotion) 1f else (1.0f + 0.022f * kotlin.math.sin(timeSec * 0.9f))
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(228.dp)
+                .background(SheetSurface),
+        ) {
+            Image(
+                painter = painterResource(R.drawable.ny2027_potify_art),
+                contentDescription = "Potify 2027",
+                contentScale = ContentScale.Fit,
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .graphicsLayer {
+                        scaleX = artScale
+                        scaleY = artScale
+                        compositingStrategy = CompositingStrategy.Offscreen
+                    }
+                    .drawWithContent {
+                        drawContent()
+                        // Wide soft feather on BOTH left and right edges.
+                        drawRect(
+                            brush = Brush.horizontalGradient(
+                                colorStops = arrayOf(
+                                    0.0f to Color.Transparent,
+                                    0.22f to Color.Black,
+                                    0.78f to Color.Black,
+                                    1.0f to Color.Transparent,
+                                ),
+                            ),
+                            blendMode = BlendMode.DstIn,
+                        )
+                        // Soft top and bottom dissolve into SheetSurface.
+                        drawRect(
+                            brush = Brush.verticalGradient(
+                                colorStops = arrayOf(
+                                    0.0f to Color.Transparent,
+                                    0.18f to Color.Black,
+                                    0.82f to Color.Black,
+                                    1.0f to Color.Transparent,
+                                ),
+                            ),
+                            blendMode = BlendMode.DstIn,
+                        )
+                    },
+            )
             if (!reduceMotion) {
                 Canvas(Modifier.fillMaxSize()) {
                     sim.draw(this, timeSec)
                 }
             }
-            // Bottom blend veil so fireworks dissolve organically into the carbon sheet.
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .height(92.dp)
-                    .align(Alignment.BottomCenter)
-                    .background(
-                        Brush.verticalGradient(
-                            colorStops = arrayOf(
-                                0.0f to Color.Transparent,
-                                0.42f to SheetSurface.copy(alpha = 0.30f),
-                                0.78f to SheetSurface.copy(alpha = 0.82f),
-                                1.0f to SheetSurface,
-                            ),
-                        ),
-                    ),
-            )
-
-            // Drag handle + masthead row aligned to the same 24.dp content rails.
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 24.dp, vertical = 12.dp),
-            ) {
-                Box(
-                    Modifier
-                        .align(Alignment.CenterHorizontally)
-                        .width(36.dp)
-                        .height(4.dp)
-                        .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.28f)),
-                )
-                Spacer(Modifier.height(16.dp))
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_potify_mark),
-                            contentDescription = "Potify",
-                            tint = accent,
-                            modifier = Modifier.size(width = 22.dp, height = 14.dp),
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = "POTIFY",
-                            style = TextStyle(
-                                fontFamily = AppSans,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = 1.8.sp,
-                                color = Color.White.copy(alpha = 0.90f),
-                            ),
-                        )
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(Color.Black.copy(alpha = 0.36f))
-                                .border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape)
-                                .padding(horizontal = 10.dp, vertical = 4.dp),
-                        ) {
-                            Text(
-                                text = "2026 → 2027",
-                                style = TextStyle(
-                                    fontFamily = AppSans,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    letterSpacing = 0.4.sp,
-                                    fontFeatureSettings = "tnum",
-                                    color = IceSpark,
-                                ),
-                            )
-                        }
-                        Spacer(Modifier.width(8.dp))
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .size(30.dp)
-                                .clip(CircleShape)
-                                .background(Color.White.copy(alpha = 0.08f))
-                                .clickable(onClick = onDismiss),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Close,
-                                contentDescription = "Close",
-                                tint = Color.White.copy(alpha = 0.80f),
-                                modifier = Modifier.size(16.dp),
-                            )
-                        }
-                    }
-                }
-            }
         }
+        Spacer(Modifier.height(10.dp))
 
         // Left-aligned editorial content strictly on an 8/16/24.dp vertical rhythm.
         Column(
@@ -775,137 +831,107 @@ internal fun NewYear2027TvContent(
             .background(SheetSurface)
             .border(1.dp, Color.White.copy(alpha = 0.12f), shape),
     ) {
-        // Left sky showcase panel with continuous fireworks & oversized year monogram.
+        // Left showcase panel: unobstructed ASCII artwork softly feathered on all sides (zero overlap).
+        val tvArtScale = if (reduceMotion) 1f else (1.0f + 0.022f * kotlin.math.sin(timeSec * 0.9f))
         Box(
+            contentAlignment = Alignment.Center,
             modifier = Modifier
-                .weight(0.43f)
+                .weight(0.46f)
                 .fillMaxHeight()
-                .drawBehind {
-                    drawRect(
-                        Brush.linearGradient(
-                            colors = listOf(SkyTop, SkyHorizon, Color(0xFF0E1813)),
-                            start = Offset.Zero,
-                            end = Offset(size.width, size.height),
-                        ),
-                    )
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            colors = listOf(accent.copy(alpha = 0.24f), Color.Transparent),
-                            center = Offset(size.width * 0.45f, size.height * 0.34f),
-                            radius = size.width * 0.85f,
-                        ),
-                        radius = size.width * 0.85f,
-                        center = Offset(size.width * 0.45f, size.height * 0.34f),
-                    )
-                },
+                .background(SheetSurface)
+                .padding(start = 12.dp),
         ) {
+            Image(
+                painter = painterResource(R.drawable.ny2027_potify_art),
+                contentDescription = "Potify 2027",
+                contentScale = ContentScale.Fit,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .graphicsLayer {
+                        scaleX = tvArtScale
+                        scaleY = tvArtScale
+                        compositingStrategy = CompositingStrategy.Offscreen
+                    }
+                    .drawWithContent {
+                        drawContent()
+                        drawRect(
+                            brush = Brush.horizontalGradient(
+                                colorStops = arrayOf(
+                                    0.0f to Color.Transparent,
+                                    0.18f to Color.Black,
+                                    0.80f to Color.Black,
+                                    1.0f to Color.Transparent,
+                                ),
+                            ),
+                            blendMode = BlendMode.DstIn,
+                        )
+                        drawRect(
+                            brush = Brush.verticalGradient(
+                                colorStops = arrayOf(
+                                    0.0f to Color.Transparent,
+                                    0.16f to Color.Black,
+                                    0.84f to Color.Black,
+                                    1.0f to Color.Transparent,
+                                ),
+                            ),
+                            blendMode = BlendMode.DstIn,
+                        )
+                    },
+            )
             if (!reduceMotion) {
                 Canvas(Modifier.fillMaxSize()) {
                     sim.draw(this, timeSec)
                 }
             }
-            // Right-edge fade dissolves the sky completely into the matte dark copy panel.
+            // Right-edge fade melts the showcase seamlessly into the right editorial panel.
             Box(
                 Modifier
                     .fillMaxHeight()
-                    .width(116.dp)
+                    .width(54.dp)
                     .align(Alignment.CenterEnd)
                     .background(
                         Brush.horizontalGradient(
                             colorStops = arrayOf(
                                 0.0f to Color.Transparent,
-                                0.38f to SheetSurface.copy(alpha = 0.26f),
-                                0.74f to SheetSurface.copy(alpha = 0.76f),
+                                0.55f to SheetSurface.copy(alpha = 0.55f),
                                 1.0f to SheetSurface,
                             ),
                         ),
                     ),
             )
-            // Bottom readability gradient behind the year monogram.
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .height(140.dp)
-                    .align(Alignment.BottomStart)
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(Color.Transparent, Color(0xB80B1310)),
-                        ),
-                    ),
-            )
-            Column(
-                verticalArrangement = Arrangement.SpaceBetween,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 28.dp, vertical = 26.dp),
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_potify_mark),
-                        contentDescription = "Potify",
-                        tint = accent,
-                        modifier = Modifier.size(width = 24.dp, height = 16.dp),
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = "POTIFY",
-                        style = TextStyle(
-                            fontFamily = AppSans,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 2.sp,
-                            color = Color.White.copy(alpha = 0.9f),
-                        ),
-                    )
-                }
-                Column {
-                    Text(
-                        text = "2026 → 2027",
-                        style = TextStyle(
-                            fontFamily = AppSans,
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            letterSpacing = 0.6.sp,
-                            fontFeatureSettings = "tnum",
-                            color = accent,
-                        ),
-                    )
-                    Spacer(Modifier.height(2.dp))
-                    Text(
-                        text = "2027",
-                        style = TextStyle(
-                            fontFamily = AppSans,
-                            fontSize = 64.sp,
-                            lineHeight = 64.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            letterSpacing = (-2.4).sp,
-                            fontFeatureSettings = "tnum",
-                            color = Color.White,
-                        ),
-                    )
-                }
-            }
         }
 
         // Right editorial panel built for 10-foot viewing and crisp D-pad interaction.
         Column(
             verticalArrangement = Arrangement.Center,
             modifier = Modifier
-                .weight(0.57f)
+                .weight(0.54f)
                 .fillMaxHeight()
                 .padding(horizontal = 32.dp, vertical = 30.dp),
         ) {
-            Text(
-                text = "NEW YEAR EDITION",
-                style = TextStyle(
-                    fontFamily = AppSans,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 1.6.sp,
-                    color = accent,
-                ),
-            )
-            Spacer(Modifier.height(8.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_potify_mark),
+                    contentDescription = "Potify",
+                    tint = accent,
+                    modifier = Modifier.size(width = 22.dp, height = 14.dp),
+                )
+                Text(
+                    text = "POTIFY  ·  2026 → 2027",
+                    style = TextStyle(
+                        fontFamily = AppSans,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 1.4.sp,
+                        fontFeatureSettings = "tnum",
+                        color = accent,
+                    ),
+                )
+            }
+            Spacer(Modifier.height(10.dp))
             Text(
                 text = "Happy New Year.",
                 style = TextStyle(

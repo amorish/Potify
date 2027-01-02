@@ -13,6 +13,7 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.border
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.MoreVert
@@ -136,6 +137,7 @@ fun HomeScreen(navController: NavController){
         val feed = (home as? Response.Success)?.data
         val hasFeed = feed != null && feed.sections.isNotEmpty()
         val offline = com.music.spotui.data.offline.OfflineStore.isOfflineNow
+        Box(Modifier.fillMaxSize()) {
         // The feed fades in over the placeholder instead of replacing it in one frame.
         com.music.spotui.ui.components.LoadedFade(!hasFeed && !offline) { waiting ->
         when {
@@ -190,6 +192,45 @@ fun HomeScreen(navController: NavController){
                             textAlign = TextAlign.Center,
                         )
                     }
+                }
+            }
+        }
+        }
+        val sessionExpired = if (app.myspoti.host.android.MyspotiRuntime.isStarted) {
+            app.myspoti.host.android.MyspotiRuntime.host.loginRequired.collectAsState().value
+        } else {
+            false
+        }
+        if (sessionExpired && !com.music.spotui.di.SessionActions.signedOut.value) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .statusBarsPadding()
+                    .padding(top = 60.dp, start = 16.dp, end = 16.dp)
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color(0xF0261F17))
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+            ) {
+                Box(Modifier.size(8.dp).clip(CircleShape).background(Color(0xFFFFB74D)))
+                Text(
+                    text = "Spotify session ended — sign in again to refresh.",
+                    color = AppText,
+                    fontSize = 13.sp,
+                    modifier = Modifier.weight(1f),
+                    maxLines = 2,
+                )
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(com.music.spotui.ui.theme.AppAccent)
+                        .clickable { app.myspoti.host.android.MyspotiRuntime.host.openLogin() }
+                        .padding(horizontal = 14.dp, vertical = 6.dp),
+                ) {
+                    Text("Sign in", color = Color.Black, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
                 }
             }
         }
@@ -484,11 +525,25 @@ private fun HomeHeaderRow(navController: NavController, facet: String, facets: L
     ) {
         val avatarUrl = com.music.spotui.data.api.ProfileCache.imageUrl
         val profileName = com.music.spotui.data.api.ProfileCache.name
+        val avatarHaptics = androidx.compose.ui.platform.LocalHapticFeedback.current
+        var showAccountsQuick by remember { mutableStateOf(false) }
+        if (showAccountsQuick) {
+            com.music.spotui.ui.components.AccountsSheet(
+                onDismiss = { showAccountsQuick = false },
+                onLeave = { showAccountsQuick = false },
+            )
+        }
         Box(
             modifier = Modifier
-                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
-                    if (sidebar != null) sidebar.open() else showProfile = true
-                }
+                .combinedClickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = { if (sidebar != null) sidebar.open() else showProfile = true },
+                    onLongClick = {
+                        avatarHaptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                        showAccountsQuick = true
+                    },
+                )
                 .padding(start = 16.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
         ) {
             com.music.spotui.ui.components.ProfileAvatar(
